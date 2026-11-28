@@ -9,9 +9,10 @@
 //    شاشة نتيجة يُنهي ما هو فيه بهدوء ثم ينضم؛ وقبول دعوة لم تعد متاحة يعرض رسالة واضحة.
 // الواجهة الخارجية (الشاشات وبدء المباراة) يمرّرها main.js عبر initInvites(hooks).
 import { sendGameInvite, listenForInvites, watchInviteRoom, replyToInvite, listenForInviteReplies,
-         removeInviteReply, clearMyInviteReplies, clearInviteIf, withdrawInvite } from "../invite.js?v=1795741688";
-import { onlineManager } from "../firebase.js?v=1795741688";
-import { getCurrentUser } from "../auth.js?v=1795741688";
+         removeInviteReply, clearMyInviteReplies, clearInviteIf, withdrawInvite } from "../invite.js?v=1795826993";
+import { onlineManager } from "../firebase.js?v=1795826993";
+import { getCurrentUser } from "../auth.js?v=1795826993";
+import { isJoinableRoomCode } from "../core/roomCode.js?v=1795826993";
 
 export const INVITE_TTL_SEC = 60;        // مهلة الرد على الدعوة (عند صاحبها: عدّ تنازلي في شاشة الانتظار)
 const ROOM_GONE_GRACE_MS   = 10000;      // غرفة دعوة اختفت: انقطاع لحظي عند صاحبها؟ تعود كما كانت — ننتظرها قليلاً
@@ -214,7 +215,8 @@ function roomValidFor(inv, room) {
 }
 
 function onIncoming(inv) {
-  const usable = !!inv && typeof inv === "object" && !!inv.fromUid && !!inv.roomCode && inv.fromUid !== myUid();
+  // 3.3ج-6 (مراجعة): رقم الغرفة في الدعوة يكتبه صديق — بالشكل الصحيح فقط قبل أي قراءة (لا مسار مصطنع)
+  const usable = !!inv && typeof inv === "object" && !!inv.fromUid && isJoinableRoomCode(inv.roomCode) && inv.fromUid !== myUid();
   const key = usable ? `${inv.fromUid}|${inv.roomCode}` : null;
   // نفس الدعوة (أعاد صاحبها إرسالها بعد انقطاع لحظي): نحدّث نسختها فقط
   if (_in && key && _in.key === key) { _in.inv = inv; return; }

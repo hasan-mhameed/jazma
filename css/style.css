@@ -548,6 +548,9 @@ h1 {
   margin-bottom: 16px;
   transition: border-color 0.2s;
 }
+/* 3.3ج-6: الكود حروف وأرقام — يظهر كبيراً ومن اليسار وهو يُكتب (يُقبل بأي حالة) */
+#room-code-input { text-transform: uppercase; letter-spacing: 0.08em; }
+#room-code-input::placeholder { text-transform: none; letter-spacing: normal; }
 #player-name-input:focus,
 #room-code-input:focus {
   outline: none;
@@ -597,9 +600,11 @@ h1 {
 
 /* لوبي الانتظار */
 #room-code-display {
-  font-size: 3rem;
+  font-size: clamp(1.4rem, 7.5vw, 2.4rem);   /* 3.3ج-6: 9 خانات (K7Q4-M3XP) بدل 6 — تتسع لجوال 360px (مراجعة ج-6) */
   font-weight: 900;
-  letter-spacing: 0.6rem;
+  letter-spacing: 0.15rem;
+  white-space: nowrap;
+  direction: ltr;
   color: #4ade80;
   background: #12261e;
   border-radius: 12px;
@@ -2285,3 +2290,6 @@ h1 {
   padding: 0 5px;
   flex-shrink: 0;
 }
+
+/* 3.3ج-6: كود الغرفة الجماعية (K7Q4-M3XP) من اليسار */
+#multi-code-display { direction: ltr; }

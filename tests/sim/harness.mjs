@@ -398,7 +398,10 @@ const REAL = { 'firebase.js': '/js/firebase.js', 'onlineGame.js': '/js/ui/online
   'turnManager.js': '/js/ui/turnManager.js',    // النص الظاهر فوق اللوحة (فحص v35.7)
   'inviteUI.js': '/js/ui/inviteUI.js', 'invite.js': '/js/invite.js',    // دعوات الأصدقاء (v35.9)
   'presence.js': '/js/presence.js',     // الحضور الحقيقي: ما يكتبه هو ما يراه الأصدقاء (v35.9)
-  'safeText.js': '/js/ui/safeText.js' }; // تهريب النصوص الحقيقي (v36.0 — 1.10)
+  'safeText.js': '/js/ui/safeText.js',  // تهريب النصوص الحقيقي (v36.0 — 1.10)
+  'roomCode.js': '/js/core/roomCode.js' }; // رقم الغرفة 8 خانات (3.3ج-6)
+// 3.3ج-6: شكل رقم الغرفة الجديد (8 خانات من 31 رمزاً بلا 0/O و1/I/L)
+export const isRoomCodeShape = (c) => /^[2-9A-HJKMNP-Z]{8}$/.test(String(c));
 
 export class World {
   constructor() { this.server = new Server(this); this.clients = []; this.timeline = []; this.errors = []; this.quiet = false; }
@@ -445,6 +448,7 @@ class Client {
     const g = {
       document: doc,
       navigator: { clipboard: { writeText() { return Promise.resolve(); } }, onLine: true },
+      crypto: { getRandomValues: (a) => globalThis.crypto.getRandomValues(a) },   // 3.3ج-6: رقم الغرفة والتذكرة من crypto كالمتصفح
       setTimeout: (f, ms, ...a) => clock.setTimeout(() => self.safe(() => f(...a)), ms),
       clearTimeout: id => clock.clearTimeout(id),
       setInterval: (f, ms, ...a) => clock.setInterval(() => self.safe(() => f(...a)), ms),
@@ -647,14 +651,17 @@ class Client {
     chip.click();
     this.el('multi-create-confirm').click();
   }
-  codeShown() { return this.el('multi-code-display').textContent; }
+  // الرقم كما يُعرض (K7Q4-M3XP) بلا الشرطة = رقم الغرفة نفسه (3.3ج-6)؛ codeText: النص المعروض كما هو
+  codeShown() { return this.el('multi-code-display').textContent.replace(/-/g, ''); }
+  codeText() { return this.el('multi-code-display').textContent; }
   // ── الغرفة الثنائية بالكود (v35.8) ──
   createDuoRoom() {
     this.el('player-name-input').value = this.name;
     this.event('act', 'إنشاء غرفة ثنائية بالكود');
     this.el('create-room-btn').click();
   }
-  duoCodeShown() { return this.el('room-code-display').textContent; }
+  duoCodeShown() { return this.el('room-code-display').textContent.replace(/-/g, ''); }
+  duoCodeText() { return this.el('room-code-display').textContent; }
   cancelDuoRoom() { this.event('act', 'إلغاء الغرفة الثنائية'); this.el('cancel-room-btn').click(); }
   joinCode(code) {
     this.el('player-name-input').value = this.name;

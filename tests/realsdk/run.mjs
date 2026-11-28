@@ -248,15 +248,25 @@ async function roomCodeCollisionReal() {
   const W = await duoWorld(['A', 'B', 'C']);
   const { S, M, room } = W;
   S.rules = memberOnlyRooms(PROJECT_RULES);
-  const TAKEN = '111111';
+  const TAKEN = 'TAKEN234';   // 3.3ج-6: بالشكل الجديد (8 خانات)
   S.setAt('rooms/' + TAKEN, { cfg: { rows: 4, cols: 4 }, status: 'playing', p1name: 'غريب', p1uid: 'uX', p2name: 'آخر', p2uid: 'uY',
     createdAt: Date.now(), move: { key: 'h1', by: 1, seq: 1 } });
   const before = JSON.stringify(room(TAKEN));
-  const forceOnce = () => { const orig = Math.random; let once = true; Math.random = () => { if (once) { once = false; return 11111.5 / 900000; } return orig(); }; return () => { Math.random = orig; }; };
+  // 3.3ج-6: الرقم من crypto.getRandomValues — أول طلب بحجم رقم الغرفة (16 بايت) يُعطى بايتات TAKEN
+  const forceOnce = () => {
+    const c = globalThis.crypto, orig = c.getRandomValues, own = Object.prototype.hasOwnProperty.call(c, 'getRandomValues');
+    const CH = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'; let once = true;
+    c.getRandomValues = function (a) {
+      if (once && a.length === 16) { once = false; a.fill(0); [...TAKEN].forEach((ch, i) => { a[i] = CH.indexOf(ch); }); return a; }
+      return orig.call(c, a);
+    };
+    return () => { if (own) c.getRandomValues = orig; else delete c.getRandomValues; };
+  };
   let restore = forceOnce(), code = null;
   try { code = await M.A.createRoom(CFG, 'أحمد'); } catch (e) { r.ok(false, 'createRoom رمى: ' + e.message); } finally { restore(); }
   await wait(200);
   r.ok(code && code !== TAKEN && room(code)?.p1uid === 'uA' && room(code)?.status === 'waiting', `الثنائي: غرفة برقم آخر (${code})`);
+  r.ok(/^[2-9A-HJKMNP-Z]{8}$/.test(String(code)), `(3.3ج-6) الرقم 8 خانات من حروف وأرقام بلا المتشابهة (${code})`);
   r.ok(S.denied.some(d => String(d.p).includes(TAKEN)), 'الكتابة فوق غرفة الغريب رُفضت فعلاً (الفحص اختبر شيئاً)');
   r.ok(JSON.stringify(room(TAKEN)) === before, 'غرفة الغريب لم تُمسّ');
   let joined = null; try { joined = await M.B.joinRoom(code, 'باسل'); } catch (e) { r.ok(false, 'الانضمام رمى: ' + e.message); }

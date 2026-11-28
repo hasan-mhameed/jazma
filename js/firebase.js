@@ -3,7 +3,8 @@ import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/fir
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp,
          query, orderByChild, orderByValue, limitToFirst, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1795741688";
+import { getCurrentUser }   from "./auth.js?v=1795826993";
+import { genRoomCode }      from "./core/roomCode.js?v=1795826993";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -18,9 +19,8 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db  = getDatabase(app);
 
-function genCode() {
-  return Math.floor(100000 + Math.random() * 900000).toString();
-}
+// 3.3ج-6: 8 خانات من حروف وأرقام (كانت 6 أرقام تُمسح كلها في دقائق) — core/roomCode.js
+const genCode = genRoomCode;
 // رفض قواعد الأمان (الكتابة: permission_denied؛ القراءة: "Permission denied")
 const isDenied = (e) => /permission[_ ]denied/i.test(String((e && (e.code || e.message)) || e));
 // 3.3ب-1: رقم غرفة جديد صادف غرفة قائمة لغيري — كانت الكتابة تحلّ فوقها (تخرب مباراته)، وبعد قفل الغرف (3.3ب-2)
@@ -68,6 +68,9 @@ function isOrphanRoomNode(room) {
 const OPEN_LIMIT = 10;                 // حدّ القواعد لقراءة الفهرس
 const JOIN_TRIES = 5;                  // غرف نجرّب دخولها في البحث الواحد
 const ROOM_TTL   = 60 * 60 * 1000;     // عمر الغرفة قبل تنظيفها (كما في القواعد)
+// 3.3ج-6 (مراجعة L3): الغرفة الخاصة لا تنتظر أكثر من 55 دقيقة — بعد الساعة يُقرأ رقمها من ageCode (وهي جاهزة للتنظيف)،
+// والقواعد لا تسمح بالانضمام لغرفة عمرها فوق ساعة. فالمنتظر يُبلَّغ ويُلغيها قبلها، ولا يعيدها بعدها
+const HOST_WAIT_MAX = ROOM_TTL - 5 * 60 * 1000;
 const DUO_KIND   = "d";
 const multiKind  = (max) => "m" + max;
 const openPath   = (kind, rows, code) => `openRooms/${kind}/${rows}/${code}`;
@@ -85,12 +88,12 @@ function ageWrites(code, tok = newAgeTok()) {
 const agePairNull = (tok) => (tok ? { [`ageList/${tok}`]: null, [`ageCode/${tok}`]: null } : {});
 // وقت الخادم كما يقدّره الجهاز — استعلام التنظيف يُسمح له بما تجاوز الساعة بساعة الخادم لا بساعة الجهاز.
 // المستمع يبدأ عند أول تنظيف لا عند تحميل الوحدة (لا اتصال بالخادم قبل أن تحتاجه الصفحة)
-let _srvOffset = 0, _srvOffsetPromise = null;
+let _srvOffset = 0, _srvOffsetPromise = null, _srvKnown = false;
 function serverOffsetReady() {
   if (!_srvOffsetPromise) _srvOffsetPromise = new Promise(res => {
     try {
       onValue(ref(db, ".info/serverTimeOffset"), s => {
-        const v = s.val(); _srvOffset = typeof v === "number" ? v : 0; res(true);
+        const v = s.val(); _srvOffset = typeof v === "number" ? v : 0; _srvKnown = true; res(true);
       }, () => res(false));
     } catch { res(false); }
   });
@@ -128,6 +131,9 @@ const OPEN_PAGES = 3;
 async function* openRoomPages(kind, rows) {
   const known = await Promise.race([serverOffsetReady(), new Promise(res => setTimeout(() => res(false), 1500))]);
   const stale = known ? srvNow() - ROOM_TTL - 120000 : -Infinity;   // بلا وقت الخادم لا نحكم بالقِدم (قد نمحو حديثاً)
+  // 3.3ج-6 (مراجعة): القواعد لا تسمح بالانضمام لغرفة عمرها فوق ساعة — مدخلٌ قارب الساعة (عمر غرفته مثله أو أكبر) نتخطّاه
+  // بلا محاولة (كانت تُرفض مرتين بتحذيرين) ولا محو (قد تكون ما زالت تُدخل دقيقة أو اثنتين)
+  const tooOld = known ? srvNow() - ROOM_TTL + 120000 : -Infinity;
   const seen = new Set();
   let from = null;
   for (let p = 0; p < OPEN_PAGES; p++) {
@@ -135,7 +141,7 @@ async function* openRoomPages(kind, rows) {
     const fresh = page.filter(e => !seen.has(e.code));
     fresh.forEach(e => seen.add(e.code));
     const live = [];
-    for (const e of fresh) { if (e.t < stale) dropOpenEntry(kind, rows, e.code); else live.push(e); }
+    for (const e of fresh) { if (e.t < stale) dropOpenEntry(kind, rows, e.code); else if (e.t >= tooOld) live.push(e); }
     if (live.length) yield live;
     if (page.length < OPEN_LIMIT || !fresh.length) return;
     from = page[page.length - 1];
@@ -220,6 +226,9 @@ export class OnlineManager {
     this._duoHostData = null;   // بيانات إنشاء غرفتي المنتظرة — لإعادتها إن اختفت وأنا أنتظر فيها
     this._restoringCode = null; // إعادة غرفتي المختفية جارية
     this._ageTok = null;        // 3.3ج-5ج: تذكرة عمر غرفتي الثنائية المنتظرة { code, tok } — تُمحى مع الإعادة والإلغاء
+    this._hostSince = 0;        // 3.3ج-6: متى بدأ انتظاري في غرفتي الخاصة (ساعة الجهاز — للمدة فقط)
+    this._hostTimer = null;
+    this._cbHostExpired = null; // الواجهة: انتهت مدة انتظار غرفتي الخاصة
   }
 
   // ══ إنشاء غرفة ══════════════════════════════════════════════
@@ -273,6 +282,10 @@ export class OnlineManager {
     // ونسلّحه مرة ثانية بعد الإنشاء (مراجعة v35.8): انقطاع لحظي والإنشاء في الطريق يستهلك الأمر الأول عند
     // الخادم (يمسح غرفة لم تُنشأ بعد)، ثم يُعاد إرسال الإنشاء بعد العودة فتبقى غرفة بلا أمر مسح. التكرار لا يضر.
     try { onDisconnect(ref(db, `rooms/${code}`)).remove().catch(() => {}); } catch {}
+    // 3.3ج-6: مدة الانتظار القصوى للغرفة الخاصة (انظر HOST_WAIT_MAX)
+    this._hostSince = Date.now();
+    try { clearTimeout(this._hostTimer); } catch {}
+    this._hostTimer = setTimeout(() => this._hostExpire(code), HOST_WAIT_MAX);
 
     this._listenForPlayer2(code);
     this._listenForMoves(code);
@@ -567,7 +580,10 @@ export class OnlineManager {
     }).then(res => {
       // 3.3ج-5ب: غرفتي العامة عادت تنتظر — مدخلها في الفهرس من جديد (مُحي حين دخلها المنضمّ الذي ألغى)
       const v = res && res.committed && res.snapshot ? res.snapshot.val() : null;
-      if (pub && v && v.status === "waiting" && this._stillHostingDuo(code)) this._putMyOpen(DUO_KIND, v.cfg && v.cfg.rows, code);
+      // 3.3ج-6 (مراجعة): غرفة قاربت الساعة لا تُفهرس من جديد — القواعد لا تسمح بمدخل لغرفة عمرها فوق ساعة (كتابة مرفوضة
+      // بتحذير)، ولا يدخلها أحد بعد الساعة أصلاً. فقط حين نعرف وقت الخادم (وإلا نحاول كالسابق)
+      const nearTtl = _srvKnown && v && typeof v.createdAt === "number" && srvNow() - v.createdAt > ROOM_TTL - 120000;
+      if (pub && v && v.status === "waiting" && this._stillHostingDuo(code) && !nearTtl) this._putMyOpen(DUO_KIND, v.cfg && v.cfg.rows, code);
     }).catch(() => {}).finally(() => { if (this._reopeningCode === code) this._reopeningCode = null; });
   }
   // ما زلت أنتظر في غرفتي الثنائية هذه (لم تبدأ مباراة، ولم ألغِ)
@@ -596,8 +612,18 @@ export class OnlineManager {
   // مفتوحة تنتظر، فلا يجدها باحث ولا صديق معه الكود ("الغرفة غير موجودة!") ونحن ننتظر للأبد. وقد يُنفَّذ الأمر
   // متأخراً بعد عودتنا (اتصال قديم لاحظ الخادم سقوطه لاحقاً)، أو يمسحها منظّف الغرف — المستمع يرى الاختفاء كله.
   // أمر المسح يُسلَّح أولاً على الاتصال الحالي (كالإنشاء)، والإعادة بمعاملة: فقط إن كانت غير موجودة فعلاً.
+  // 3.3ج-6: انتهت مدة انتظار غرفتي الخاصة — الواجهة تلغيها وتُبلغ (لا تبقى تنتظر غرفة لا يدخلها أحد). المؤقّت يُسلَّح
+  // في createRoom وحدها (الغرفة الخاصة)، وغرفة أخرى بعدها برقم آخر لا يمسّها
+  _hostExpire(code) {
+    if (!this._stillHostingDuo(code)) return;
+    try { this._cbHostExpired && this._cbHostExpired(code); } catch {}
+  }
+  onHostExpired(cb) { this._cbHostExpired = cb; }
   async _restoreDuoRoom(code) {
     if (this._restoringCode === code || !this._duoHostData) return;
+    // 3.3ج-6 (مراجعة L3): غرفة خاصة تجاوزت مدة الانتظار لا تُعاد — رقمها صار يُقرأ، والإعادة كانت تجعلها "حديثة"
+    // فيدخلها من عرفه. ننهي الانتظار بدلها
+    if (!this._duoHostData.public && this._hostSince && Date.now() - this._hostSince > HOST_WAIT_MAX) { this._hostExpire(code); return; }
     this._restoringCode = code;
     const data = this._duoHostData;
     try {
@@ -1553,6 +1579,8 @@ export class OnlineManager {
   // بعد نهاية المباراة عندي: مغادرة صامتة — وإلا يكتب الفائز leftBy فوق غرفة انتهت فيقرأها
   // من انقطع ثم عاد كأن خصمه انسحب (v35.6). الافتراضي true للمستدعين القدامى.
   leaveRoom(opts = {}) {
+    try { clearTimeout(this._hostTimer); } catch {}   // 3.3ج-6: مؤقّت مدة الانتظار (الفحص برقم الغرفة يكفي، وهذا أنظف)
+    this._hostTimer = null;
     // انسحاب جارٍ ينتظر حسم خروجي: نقرة خروج ثانية (المسار الهادئ) كانت تلغي أوامر الانقطاع كلها —
     // ومعها ختمي الذي يضمن خروجي لو أُغلقت الصفحة قبل الحسم (مقعد عالق). الآن تنتظر المغادرة نفسها.
     // (مراجعة v35.7 الثالثة)

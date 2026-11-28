@@ -10,6 +10,7 @@ import { ALL } from './render.mjs';
 import { APP_ALL } from './app.mjs';
 import { RULES_ALL } from './rules.mjs';
 import { SW_ALL } from './sw.mjs';
+import { ROOMCODE_ALL } from './roomCode.mjs';
 
 const only = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7);
 let bad = 0;
@@ -36,8 +37,8 @@ for (const t of RULES_ALL) {
   if (r.fail) bad++;
 }
 
-console.log('\n⚙️ service worker (3.3ج-5ج)');
-for (const t of SW_ALL) {
+console.log('\n⚙️ service worker (3.3ج-5ج) ورقم الغرفة (3.3ج-6)');
+for (const t of [...SW_ALL, ...ROOMCODE_ALL]) {
   const r = await t();
   if (only && !r.title.includes(only) && only !== 'sw') continue;
   console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);

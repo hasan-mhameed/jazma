@@ -1,17 +1,18 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1795741688";
-import { setMyPresence, presenceNote } from "../presence.js?v=1795741688";
-import { updateScoreboard } from "./scoreboard.js?v=1795741688";
-import { config } from "../config/config.js?v=1795741688";
-import { onlineManager } from "../firebase.js?v=1795741688";
-import { applyOnlineMove, skipInactiveTurn, waitForRender } from "./boardRenderer.js?v=1795741688";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1795741688";
-import { state } from "../core/state.js?v=1795741688";
-import { getCurrentUser } from "../auth.js?v=1795741688";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1795741688";
-import { renderTurnText } from "./turnManager.js?v=1795741688";
-import { esc } from "./safeText.js?v=1795741688";
+import { audioManager } from "../audio/audioManager.js?v=1795826993";
+import { setMyPresence, presenceNote } from "../presence.js?v=1795826993";
+import { updateScoreboard } from "./scoreboard.js?v=1795826993";
+import { config } from "../config/config.js?v=1795826993";
+import { onlineManager } from "../firebase.js?v=1795826993";
+import { applyOnlineMove, skipInactiveTurn, waitForRender } from "./boardRenderer.js?v=1795826993";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1795826993";
+import { state } from "../core/state.js?v=1795826993";
+import { getCurrentUser } from "../auth.js?v=1795826993";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1795826993";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1795826993";
+import { renderTurnText } from "./turnManager.js?v=1795826993";
+import { esc } from "./safeText.js?v=1795826993";
 
 export function initOnlineGame({ onGameStart, gameSetupApi }) {
   const stepName        = document.getElementById("online-step-name");
@@ -147,6 +148,27 @@ export function initOnlineGame({ onGameStart, gameSetupApi }) {
 
   function showError(msg) { onlineError.textContent = msg; onlineError.classList.remove("hidden"); }
 
+  // 3.3ج-6: خانة الكود من هنا أيضاً — صفحة قديمة محفوظة (index.html بخانة 6) مع هذا الكود كانت تقطع الرقم الجديد.
+  // 40 خانة: الرقم يُلصق غالباً من محادثة بنص حوله (يُستخرج منه)
+  if (roomCodeInput) {
+    try {
+      roomCodeInput.maxLength = 40;
+      roomCodeInput.placeholder = "كود الغرفة (8 خانات)";
+      roomCodeInput.dir = "ltr";
+      roomCodeInput.spellcheck = false;
+      roomCodeInput.setAttribute("autocapitalize", "characters");
+      roomCodeInput.setAttribute("autocorrect", "off");
+    } catch {}
+  }
+  const BAD_CODE = "❗ الكود 8 خانات: حروف إنجليزية وأرقام (مثل K7Q4-M3XP)";
+
+  // 3.3ج-6: انتهت مدة انتظار غرفتي الخاصة (55 دقيقة) — نلغيها ونرجع بشرح (رقمها يصير يُقرأ بعد ساعة)
+  onlineManager.onHostExpired(async () => {
+    try { await onlineManager.leaveRoom(); } catch {}
+    showStep("name");
+    showError("⏱️ انتهت مدة انتظار الغرفة (ساعة تقريباً) — أنشئ غرفة جديدة وشارك كودها");
+  });
+
   function getPlayerName() {
     const name = playerNameInput.value.trim();
     if (!name) { showError("❗ أدخل اسمك أولاً!"); return null; }
@@ -174,7 +196,7 @@ export function initOnlineGame({ onGameStart, gameSetupApi }) {
       const code = await busyOp(() => onlineManager.createRoom(config, name));
       // تُركت الغرفة أثناء إنشائها (v35.9): لا شاشة انتظار فوق ما بعدها
       if (onlineManager.roomCode !== code) return;
-      roomCodeDisplay.textContent = code;
+      roomCodeDisplay.textContent = formatRoomCode(code);   // 3.3ج-6: K7Q4-M3XP
       roomCodeDisplay.classList.remove("hidden");
       copyCodeBtn.classList.remove("hidden");
       document.getElementById("lobby-share-hint").classList.remove("hidden");
@@ -196,8 +218,9 @@ export function initOnlineGame({ onGameStart, gameSetupApi }) {
   const spectateBtn = document.getElementById("spectate-btn");
   spectateBtn?.addEventListener("click", async () => {
     if (_opBusy > 0) return;
-    const code = (roomCodeInput?.value || "").trim();
+    const code = normalizeRoomCode(roomCodeInput?.value);   // 3.3ج-6: بأي حالة حروف، بالشرطة أو بدونها
     if (!code) { showError("أدخل كود المباراة أولاً"); return; }
+    if (!isJoinableRoomCode(code)) { showError(BAD_CODE); return; }
     spectateBtn.disabled = true;
     try {
       showStep("playing");   // من داخل النطاق الصحيح
@@ -211,8 +234,8 @@ export function initOnlineGame({ onGameStart, gameSetupApi }) {
   joinRoomBtn?.addEventListener("click", async () => {
     if (_opBusy > 0) return;
     const name = getPlayerName(); if (!name) return;
-    const code = roomCodeInput.value.trim();
-    if (code.length !== 6) { showError("❗ الكود يجب أن يكون 6 أرقام"); return; }
+    const code = normalizeRoomCode(roomCodeInput.value);   // 3.3ج-6: بأي حالة حروف، بالشرطة أو بدونها
+    if (!isJoinableRoomCode(code)) { showError(BAD_CODE); return; }
     joinRoomBtn.disabled = true;
     _opBusy++;
     try {
@@ -222,7 +245,7 @@ export function initOnlineGame({ onGameStart, gameSetupApi }) {
         // انضمام لغرفة جماعية
         const res = await onlineManager.joinMultiRoom(code, name);
         _isMultiHost = false;
-        multiCodeDisplay.textContent = code;
+        multiCodeDisplay.textContent = formatRoomCode(code);
         setupMultiLobby();
         showStep("multiLobby");
       } else {
@@ -990,7 +1013,7 @@ export function initOnlineGame({ onGameStart, gameSetupApi }) {
       const { code, left } = await busyOp(() => onlineManager.createMultiRoom(config, name, _multiMaxPlayers));
       if (left || onlineManager.roomCode !== code) return;   // تُركت أثناء إنشائها (v35.9)
       _isMultiHost = true;
-      multiCodeDisplay.textContent = code;
+      multiCodeDisplay.textContent = formatRoomCode(code);
       setupMultiLobby();
       showStep("multiLobby");
     } catch (e) { showError(e.message || "تعذّر إنشاء الغرفة"); }

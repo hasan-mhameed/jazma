@@ -1,6 +1,6 @@
 // سيناريوهات المحاكي: تأكيدات موجّهة + مستكشف عشوائي بثوابت
 // كل دالة ترجع { pass, fail, notes[] } — لا تطبع إلا عند verbose
-import { World, clock } from './harness.mjs';
+import { World, clock, isRoomCodeShape } from './harness.mjs';
 
 const waitFor = async (w, cond, ms = 40000) => { for (let t = 0; t < ms && !cond(); t += 100) await w.run(100); return cond(); };
 const names = c => (c.el('approval-players').innerHTML.match(/<span>([^<]+)<\/span>/g) || []).map(x => x.replace(/<\/?span>/g, ''));
@@ -180,7 +180,7 @@ const crownOf = c => c.lobbyList().find(p => p.host)?.num;
 async function makeCodeRoom(w, host, max) {
   host.createCodeRoom(max); await w.run(400);
   const code = host.codeShown();
-  if (!/^\d{6}$/.test(code)) throw new Error('لم يُنشأ كود: ' + code);
+  if (!isRoomCodeShape(code)) throw new Error('لم يُنشأ كود: ' + code);
   return code;
 }
 
@@ -699,7 +699,7 @@ export async function duoCodeRaces(verbose = false) {
     const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
     A.createDuoRoom(); await w.run(500);
     const code = A.duoCodeShown();
-    r.ok(/^\d{6}$/.test(code), 'أُنشئت الغرفة وظهر كودها');
+    r.ok(isRoomCodeShape(code), 'أُنشئت الغرفة وظهر كودها');
     B.joinCode(code); C.joinCode(code);                        // نفس اللحظة
     await w.run(6000);
     const inRoom = [B, C].filter(c => c.matches.some(m => m.room === code));

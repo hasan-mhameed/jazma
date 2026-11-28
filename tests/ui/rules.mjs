@@ -105,7 +105,9 @@ export function rulesMatrix() {
   const duoPlaying = { ...duoWaiting, status: 'playing', p2name: 'ب', p2uid: 'B', public: false };
   const lobby = { cfg: { rows: 4, cols: 4 }, status: 'lobby', multi: true, maxPlayers: 3, hostUid: 'A', players: { A: { name: 'أ', num: 1, active: true } },
     playerCount: 1, turn: 1, move: { key: '', by: 0, seq: 0 }, createdAt: T0 };
-  const withRooms = (rooms) => { const b = JSON.parse(JSON.stringify(base)); b.rooms = JSON.parse(JSON.stringify(rooms)); return b; };
+  // 3.3ج-6: لكل غرفة عمرها (حديث) — القواعد لا تسمح بالانضمام لغرفة بلا عمر أو عمرها فوق ساعة
+  const withRooms = (rooms) => { const b = JSON.parse(JSON.stringify(base)); b.rooms = JSON.parse(JSON.stringify(rooms));
+    b.roomAge = Object.fromEntries(Object.keys(rooms).map(c => [c, { t: T0, k: 'f' + c }])); return b; };
   const RW = (uid, writes, root, now = T0 + 60_000) => checkWrite(NEW, writes, { uid, root, now }).ok;
   const rooms0 = withRooms({ '111111': duoWaiting, '222222': duoPlaying, '333333': lobby });
   // القراءة (3.3ج-5ب): الغرفة برقمها لكل مسجّل (الانضمام والمشاهدة بالكود والدعوات) — وشجرة الغرف كلها لا أحد
@@ -554,12 +556,14 @@ export function rulesMatrix() {
     const lobbyAB = { ...pubLobby, players: { A: { name: 'أ', num: 1, active: true }, B: { name: 'ب', num: 2, active: true } }, playerCount: 2 };
     const ix = withRooms({ '111111': pubDuo, '222222': duoPlaying, '333333': pubLobby, '666666': duoWaiting,
       '121212': pubDuo, '131313': { ...duoPlaying, createdAt: T0 - HOUR - 120_000 }, '141414': lobbyAB, '151515': pubDuo, '161616': pubLobby,
-      '474747': { ...pubLobby, maxPlayers: 4 }, '484848': { ...duoPlaying, createdAt: NOWX } });
+      '474747': { ...pubLobby, maxPlayers: 4 }, '484848': { ...duoPlaying, createdAt: NOWX }, '171717': pubDuo });
     ix.openRooms = { d: { 4: { '111111': { t: T0, u: 'A' }, '222222': { t: T0, u: 'A' }, '999999': { t: T0, u: 'A' },
       '121212': { t: NOWX - HOUR - 1000, u: 'A' } }, 5: { '111111': { t: T0, u: 'A' } } },
       m3: { 4: { '333333': { t: T0, u: 'A' }, '141414': { t: T0, u: 'A' }, '474747': { t: T0, u: 'A' } } } };
     // 3.3ج-5ج: العمر { t، k: التذكرة } مع تذكرته في ageList وageCode
-    const ages = { '111111': T0, '222222': T0, '333333': T0, '999999': T0, '131313': T0 - HOUR - 120_000, '484848': T0 - HOUR - 120_000 };
+    const ages = { '111111': T0, '222222': T0, '333333': T0, '999999': T0, '131313': T0 - HOUR - 120_000, '484848': T0 - HOUR - 120_000,
+      '121212': T0, '141414': T0, '151515': T0, '161616': T0, '474747': T0, '666666': T0,
+      '171717': NOWX - HOUR - 1 };   // 3.3ج-6: غرفة عامة تنتظر وعمرها فوق ساعة — لا تُفهرَس ومدخلها يمحوه أي أحد
     ix.roomAge = {}; ix.ageList = {}; ix.ageCode = {};
     for (const [c, t] of Object.entries(ages)) { ix.roomAge[c] = { t, k: 'old' + c }; ix.ageList['old' + c] = t; ix.ageCode['old' + c] = c; }
     const X = (uid, writes) => checkWrite(NEW, writes, { uid, root: ix, now: NOWX }).ok;
@@ -607,6 +611,13 @@ export function rulesMatrix() {
       && !X('A', [['rooms/444444', { ...pubLobby, maxPlayers: 4 }], ...AG('444444'), ['openRooms/m3/4/444444', E()]])
       && X('A', [['rooms/444444', { ...pubLobby, maxPlayers: 4 }], ...AG('444444'), ['openRooms/m4/4/444444', E()]]),
       '5ب: مدخل بحجم لا يطابق غرفته، أو لثنائية بلا اسم منشئ، أو لوبي 4 تحت نوع 3 — قُبل (أو المطابق رُفض)');
+    // (مراجعة ج-6) "مفتوحة" = يدخلها الباحث فعلاً — وقواعد الانضمام لا تسمح بغرفة عمرها فوق ساعة: فلا مدخل لها، ومدخلها يمحوه أي أحد
+    {
+      const b = JSON.parse(JSON.stringify(ix)); b.openRooms.d[4]['171717'] = { t: NOWX - 1000, u: 'A' };
+      r.ok(!X('A', [['openRooms/d/4/171717', E()]]) && checkWrite(NEW, [['openRooms/d/4/171717', null]], { uid: 'V', root: b, now: NOWX }).ok
+        && !checkWrite(NEW, [['openRooms/d/4/111111', null]], { uid: 'V', root: b, now: NOWX }).ok,
+        '6: مدخل لغرفة عمرها فوق ساعة قُبل، أو محوه رُفض لغريب (أو مُحي مدخل غرفة حديثة)');
+    }
     // (مراجعة R1) غرفة "تنتظر" بعلامة نهاية أو مقاعد جماعية لا يدخلها أحد (قاعدة الانضمام) — فلا مدخل لها، ومدخلها القديم يمحوه أي أحد
     const marked = ['leftBy', 'abortedBy', 'dropped1', 'dropped2'].map(f => ({ ...pubDuo, [f]: f === 'leftBy' || f === 'abortedBy' ? 1 : true }))
       .concat([{ ...pubDuo, players: { A: { name: 'أ', num: 1, active: true } } }]);
@@ -713,6 +724,25 @@ export function rulesMatrix() {
       '5ج: تذكرة غرفة حيّة (أو غرفة حديثة) تُمحى — غرفة لا يجدها التنظيف');
     r.ok(!X('V', [['ageList/tStale', null]]) && !X('V', [['ageCode/tStale', null]]) && !X('V', [['ageCode/tA', null]]),
       '5ج: نصف تذكرة يُمحى (رقم بلا وقت يبقى للأبد، أو وقت بلا رقم)');
+  }
+  // ── 3.3ج-6 (مراجعة L3): لا انضمام لغرفة عمرها فوق ساعة أو بلا عمر — رقمها يصير يُقرأ بعد الساعة، فلا يدخلها من عرفه ──
+  {
+    const NOWX = T0 + 60_000, HOUR = 3_600_000;
+    const joinDuo = { ...duoWaiting, status: 'playing', p2uid: 'V', p2name: 'ض' };
+    const joinLobby = { ...lobby, players: { ...lobby.players, V: { name: 'ض', num: 2, active: true } }, playerCount: 2 };
+    const at = (t) => { const b = withRooms({ '111111': duoWaiting, '333333': lobby });
+      if (t === null) b.roomAge = {}; else b.roomAge = { '111111': { t, k: 'a' }, '333333': { t, k: 'b' } }; return b; };
+    const J = (root, code, room) => checkWrite(NEW, [['rooms/' + code, room]], { uid: 'V', root, now: NOWX }).ok;
+    r.ok(J(at(NOWX - HOUR + 1000), '111111', joinDuo) && J(at(NOWX - HOUR + 1000), '333333', joinLobby),
+      '6: انضمام لغرفة عمرها أقل من ساعة رُفض');
+    r.ok(!J(at(NOWX - HOUR), '111111', joinDuo) && !J(at(NOWX - HOUR - 1), '111111', joinDuo) && !J(at(null), '111111', joinDuo)
+      && !J(at(NOWX - HOUR), '333333', joinLobby) && !J(at(NOWX - HOUR - 1), '333333', joinLobby) && !J(at(null), '333333', joinLobby),
+      '6: انضمام (ثنائي أو جماعي) لغرفة عمرها ساعة فأكثر أو بلا عمر قُبل');
+    // اللاعب في غرفته القديمة يكمل (الحدّ للانضمام فقط) — والمشاهدة كما هي
+    const old = at(NOWX - 2 * HOUR); old.rooms['222222'] = duoPlaying; old.roomAge['222222'] = { t: NOWX - 2 * HOUR, k: 'c' };
+    r.ok(checkWrite(NEW, [['rooms/222222/move', { key: 'h_0_0', by: 1, seq: 1 }]], { uid: 'A', root: old, now: NOWX }).ok
+      && checkWrite(NEW, [['rooms/222222/spectators/V', { name: 'م', at: NOWX }]], { uid: 'V', root: old, now: NOWX }).ok,
+      '6: لاعب يكمل مباراته في غرفة قديمة، أو مشاهد يدخلها — رُفض');
   }
   // ولماذا كان لا بدّ منها: القواعد السابقة ترفض الطلب والحذف والقبول
   r.ok(!W(OLD, 'A', [['users/B/friendRequests/A', { name: 'أ' }]]) && !W(OLD, 'A', [['users/B/friends/A', null]])

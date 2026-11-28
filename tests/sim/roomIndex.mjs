@@ -1,6 +1,6 @@
 // 3.3ج-5ب: الغرف لا تُقرأ كلها — فهرس الغرف المفتوحة وأعمار الغرف، بالكود الحقيقي (firebase.js + onlineGame.js) فوق القواعد
 // كل دالة ترجع { pass, fail, notes[] }
-import { World, clock } from './harness.mjs';
+import { World, clock, isRoomCodeShape } from './harness.mjs';
 import { canRead } from '../shared/rulesEngine.mjs';
 
 const waitFor = async (w, cond, ms = 40000) => { for (let t = 0; t < ms && !cond(); t += 100) await w.run(100); return cond(); };
@@ -242,7 +242,7 @@ export async function cleanupByAge(verbose = false) {
   const A = await w.client('أحمد'), B = await w.client('باسل');
   A.createDuoRoom(); await w.run(1200);
   const fresh = A.duoCodeShown();
-  r.ok(/^\d{6}$/.test(fresh) && ageBound(w, fresh), `غرفة خاصة حديثة بعمرها وتذكرتها (${fresh})`);
+  r.ok(isRoomCodeShape(fresh) && ageBound(w, fresh), `غرفة خاصة حديثة بعمرها وتذكرتها (${fresh})`);
   const freshTok = ageTok(w, fresh);
   const old = clock.now - 2 * 3600 * 1000;
   w.server.setAt('rooms/777777', { cfg: { rows: 4, cols: 4 }, status: 'playing', p1name: 'س', p1uid: 'uid_س', p2name: 'ص', p2uid: 'uid_ص',
@@ -302,7 +302,7 @@ export async function privateCodeHidden(verbose = false) {
   const A = await w.client('أحمد');
   A.createDuoRoom(); await w.run(1200);
   const code = A.duoCodeShown();
-  r.ok(/^\d{6}$/.test(code) && ageBound(w, code), `غرفة خاصة بتذكرتها (${code})`);
+  r.ok(isRoomCodeShape(code) && ageBound(w, code), `غرفة خاصة بتذكرتها (${code})`);
   // ما يراه فضولي بالقواعد نفسها على حالة الخادم: القائمة باستعلامها المسموح، ثم رقم كل تذكرة فيها
   const HOUR = 3600 * 1000;
   const R = (path, query = null, now = clock.now) => canRead(w.server.rules, path, { uid: 'uid_فضولي', root: w.server.root, now, query });
@@ -316,3 +316,29 @@ export async function privateCodeHidden(verbose = false) {
   noDenied(r, w); noErr(r, w);
   w.dispose(); return r;
 }
+
+// ── 5ج) 3.3ج-6: مدخل قارب الساعة — القواعد لا تسمح بالانضمام لغرفة عمرها فوق ساعة، فالباحث يتخطّاه بلا محاولة ──
+export async function nearExpiryEntries(verbose = false) {
+  const r = suite('3.3ج-6: مدخل فهرس قارب الساعة يُتخطّى بلا محاولة انضمام (لا رفض ولا تحذير)، والأقدم من ساعة ودقيقتين يُمحى'); r.verbose = verbose;
+  const w = new World(); w.quiet = true; w.startSampler(100);
+  const MIN = 60 * 1000;
+  const B = await w.client('باسل');
+  const seed = (code, ageMin) => {
+    const t = clock.now - ageMin * MIN;
+    w.server.setAt('rooms/' + code, { cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'س', p1uid: 'uid_س' + code, p2name: '', p2uid: '',
+      createdAt: t, move: { key: '', by: 0, seq: 0 } });
+    seedAge(w, code, t);
+    w.server.setAt(`openRooms/d/4/${code}`, { t, u: 'uid_س' + code });
+  };
+  seed('NEAR2345', 59); seed('OVER2345'.replace('O', 'Q'), 61); seed('GONE2345', 63);
+  const tx = []; const orig = w.server.transaction.bind(w.server);
+  w.server.transaction = (client, path, fn) => { tx.push({ who: client.name, path }); return orig(client, path, fn); };
+  await B.startSearch(2); await w.run(2500);
+  r.ok(!tx.some(t => /NEAR2345|QVER2345|GONE2345/.test(t.path)), `لم تُجرَّب معاملة انضمام على غرفة قاربت الساعة أو تجاوزتها (${tx.map(t => t.path).join(',')})`);
+  r.ok(w.server.getAt('openRooms/d/4/NEAR2345') !== null && w.server.getAt('openRooms/d/4/QVER2345') !== null, 'مدخلا 59 و61 دقيقة تُركا (لا محو لما قد يُدخل)');
+  r.ok(w.server.getAt('openRooms/d/4/GONE2345') === null, 'مدخل 63 دقيقة مُحي');
+  r.ok(B.om.roomCode && B.om.playerNum === 1 && !/NEAR|QVER|GONE/.test(B.om.roomCode), 'أنشأ الباحث غرفته');
+  noDenied(r, w); noErr(r, w);
+  w.dispose(); return r;
+}
+

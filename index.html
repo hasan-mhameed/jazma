@@ -377,8 +377,9 @@
               <button id="create-multi-btn" class="btn-primary btn-online btn-multi">👥 غرفة جماعية (3-4)</button>
               <div class="online-divider">— أو —</div>
               <div class="join-row">
-                <input id="room-code-input" type="text" maxlength="6"
-                  placeholder="كود الغرفة (6 أرقام)" autocomplete="off" />
+                <input id="room-code-input" type="text" maxlength="40"
+                  placeholder="كود الغرفة (8 خانات)" autocomplete="off"
+                  autocapitalize="characters" autocorrect="off" spellcheck="false" dir="ltr" />
                 <button id="join-room-btn" class="btn-primary btn-online">🚪 انضم</button>
               </div>
               <button id="spectate-btn" class="btn-primary btn-online btn-spectate">👁️ شاهد مباراة (بالكود)</button>
@@ -493,6 +494,6 @@
     </main>
 
     <script src="https://cdn.jsdelivr.net/npm/pixi.js@8.1.0/dist/pixi.min.js"></script>
-    <script type="module" src="js/main.js?v=1795741688" defer></script>
+    <script type="module" src="js/main.js?v=1795826993" defer></script>
   </body>
 </html>

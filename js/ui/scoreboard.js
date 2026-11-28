@@ -1,10 +1,10 @@
 // 📄 scoreboard.js — v35.5 (Nature cards + level badge — "من أنا" من مصدر واحد)
-import { state }  from "../core/state.js?v=1795741688";
-import { config } from "../config/config.js?v=1795741688";
-import { getXP, getLevelFromXP } from "../xp.js?v=1795741688";
-import { getCurrentUser } from "../auth.js?v=1795741688";
-import { getParticipants, getMyNum, getPlayerUid } from "../core/matchResult.js?v=1795741688";
-import { esc } from "./safeText.js?v=1795741688";
+import { state }  from "../core/state.js?v=1795826993";
+import { config } from "../config/config.js?v=1795826993";
+import { getXP, getLevelFromXP } from "../xp.js?v=1795826993";
+import { getCurrentUser } from "../auth.js?v=1795826993";
+import { getParticipants, getMyNum, getPlayerUid } from "../core/matchResult.js?v=1795826993";
+import { esc } from "./safeText.js?v=1795826993";
 
 const AVATARS = ['🦊', '🤖', '🦅', '🐺'];
 const COLORS  = ['p1', 'p2', 'p3', 'p4'];

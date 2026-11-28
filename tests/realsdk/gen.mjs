@@ -15,6 +15,8 @@ export function gen(dev, port) {
   rep(/from "https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-app\.js"/, 'from "firebase/app"');
   rep(/from "https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-database\.js"/, 'from "firebase/database"');
   rep(/from "\.\/auth\.js(\?v=\d+)?"/, `from "./auth_${dev}.mjs"`);
+  // 3.3ج-6: رقم الغرفة من core/roomCode.js — الملف المولَّد في .gen فيُشار إليه بمساره الكامل (النسخ الأقدم بلا هذا الاستيراد)
+  s = s.replace(/from "\.\/core\/roomCode\.js(\?v=\d+)?"/, `from "${pathToFileURL(path.join(PROJECT, 'js/core/roomCode.js')).href}"`);
   rep(/const app = initializeApp\(firebaseConfig\);/,
     `import { connectDatabaseEmulator, goOffline as __gOff, goOnline as __gOn } from "firebase/database";\n` +
     `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam" }, "${dev}_${port}");`);

@@ -41,9 +41,9 @@ const sections = [
     () => IV.inviteReviewFixes(verbose), () => IV.inviteDuringPendingOp(verbose), () => IV.inviteSpoofedReply(verbose)]],
   ['🟢 الحضور', [() => IV.presenceFollowsMatch(verbose), () => IV.presenceHeals(verbose)]],
   ['🔤 أمان النصوص', [() => TS.namesInSearchAndVote(verbose), () => TS.namesInCodeLobby(verbose), () => TS.roomMaxIsText(verbose)]],
-  ['🔐 تحضير قفل الغرف (3.3ب-1)', [() => RM.lobbyLeaveUnderMemberRules(verbose), () => RM.roomCodeCollision(verbose)]],
+  ['🔐 تحضير قفل الغرف (3.3ب-1) ورقم الغرفة (3.3ج-6)', [() => RM.lobbyLeaveUnderMemberRules(verbose), () => RM.roomCodeCollision(verbose), () => RM.codeFormatJoin(verbose), () => RM.codeHostExpiry(verbose)]],
   ['🗂️ الغرف لا تُقرأ كلها وأرقامها الخاصة لا تُكشف (3.3ج-5ب، 5ج)', [() => RI.duoIndexLifecycle(verbose), () => RI.duoIndexBothSidesDrop(verbose), () => RI.ownEntrySkipped(verbose), () => RI.duoIndexCancelClose(verbose), () => RI.restoreReindexes(verbose),
-    () => RI.staleEntries(verbose), () => RI.multiIndex(verbose), () => RI.poisonedBucket(verbose), () => RI.cleanupByAge(verbose), () => RI.privateCodeHidden(verbose)]],
+    () => RI.staleEntries(verbose), () => RI.multiIndex(verbose), () => RI.poisonedBucket(verbose), () => RI.cleanupByAge(verbose), () => RI.privateCodeHidden(verbose), () => RI.nearExpiryEntries(verbose)]],
 ];
 
 for (const [title, runs] of sections) {
@@ -81,7 +81,7 @@ if (!only || only === 'مستكشف') {
 // رفض القواعد خلال التشغيل كله (3.3ب-1): مُجمَّع بنمط المسار — كل سطر هنا كتابة/قراءة رفضتها القواعد ومرّت بصمت
 {
   const { ALL_DENIED, RULES } = await import('./harness.mjs');
-  const pat = p => String(p).replace(/uid_[^/]+/g, '<uid>').replace(/\b\d{6}\b/g, '<code>').replace(/-K\d+/g, '<key>');
+  const pat = p => String(p).replace(/uid_[^/]+/g, '<uid>').replace(/\b(?:\d{6}|[2-9A-HJKMNP-Z]{8})\b/g, '<code>').replace(/-K\d+/g, '<key>');
   const groups = new Map();
   for (const d of ALL_DENIED) { const k = `${d.op} ${pat(d.path)}`; groups.set(k, (groups.get(k) || 0) + 1); }
   console.log(`\n🔐 القواعد: ${RULES ? 'مطبَّقة' : 'مطفأة (JAZAM_SIM_RULES=off)'} — ${ALL_DENIED.length} رفض${groups.size ? ':' : ''}`);

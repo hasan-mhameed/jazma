@@ -1,7 +1,7 @@
 // سيناريوهات تحضير قفل الغرف (3.3ب-1): الكود الحقيقي (firebase.js + onlineGame.js) فوق قواعد الأمان
 // كل دالة ترجع { pass, fail, notes[] } — لا تطبع إلا عند verbose
 import vm from 'node:vm';
-import { World, clock, RULES } from './harness.mjs';
+import { World, clock, RULES, isRoomCodeShape } from './harness.mjs';
 import { memberOnlyRooms } from '../shared/roomsOverlay.mjs';
 
 const waitFor = async (w, cond, ms = 40000) => { for (let t = 0; t < ms && !cond(); t += 100) await w.run(100); return cond(); };
@@ -25,7 +25,7 @@ export async function lobbyLeaveUnderMemberRules(verbose = false) {
   const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
   A.createCodeRoom(4); await w.run(400);
   const code = A.codeShown();
-  r.ok(/^\d{6}$/.test(code), `أُنشئت الغرفة (${code})`);
+  r.ok(isRoomCodeShape(code), `أُنشئت الغرفة (${code})`);
   B.joinCode(code); await w.run(600); C.joinCode(code); await w.run(800);
   A.leaveCode(); await w.run(1500);
   const room = w.server.getAt('rooms/' + code) || {};
@@ -58,10 +58,12 @@ export async function lobbyLeaveUnderMemberRules(verbose = false) {
 }
 
 // رقم الغرفة التالي عند لاعب = الرقم المطلوب (مرة واحدة)، ثم عشوائي كالعادة
+// 3.3ج-6: الرقم من crypto.getRandomValues (8 خانات من 31 رمزاً): أول طلب بحجم رقم الغرفة (16 بايت) يُعطى بايتات الرقم المطلوب
 function forceNextCode(c, code) {
-  const r = (Number(code) - 100000 + 0.5) / 900000;
-  vm.runInContext(`(() => { const orig = Math.random; let once = true;
-    Math.random = () => { if (once) { once = false; return ${r}; } return orig(); }; })()`, c.ctx);
+  const CH = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+  const idx = JSON.stringify([...code].map(ch => CH.indexOf(ch)));
+  vm.runInContext(`(() => { const orig = crypto.getRandomValues; let once = true;
+    crypto.getRandomValues = (a) => { if (once && a.length === 16) { once = false; a.fill(0); ${idx}.forEach((v, i) => { a[i] = v; }); return a; } return orig(a); }; })()`, c.ctx);
 }
 // غرفة قائمة لغيري برقم ستصادفه — وكتابة إنشائها فوقها مرفوضة (كما ستفعل قواعد 3.3ب-2 بغرفة ليست لي).
 // الرفض للإنشاء (set، ومنذ 3.3ج-5ب كتابة متعددة المسارات update: الغرفة وعمرها ومدخلها معاً) وحده عمداً: أمر "امسح الغرفة عند الانقطاع" المسلّح قبل الإنشاء يُقبل تسجيله — فإن لم يُلغِه
@@ -78,7 +80,7 @@ function foreignRoom(w, code, owner) {
 // ── 2) رقم غرفة صادف غرفة قائمة لغيري: لا كتابة فوقها، ورقم آخر، والمباراة تكمل ──
 export async function roomCodeCollision(verbose = false) {
   const r = suite('3.3ب-1: رقم غرفة جديد صادف غرفة قائمة لغيري — لا يكتب فوقها ويجرّب رقماً آخر (ثنائي بالكود، عشوائي، جماعي)'); r.verbose = verbose;
-  const TAKEN = '111111';
+  const TAKEN = 'TAKEN234';   // 3.3ج-6: بالشكل الجديد
   // (أ) الغرفة الثنائية بالكود
   {
     const w = new World(); w.quiet = true; w.startSampler(100);
@@ -87,7 +89,7 @@ export async function roomCodeCollision(verbose = false) {
     forceNextCode(A, TAKEN);
     A.createDuoRoom(); await w.run(800);
     const code = A.duoCodeShown();
-    r.ok(/^\d{6}$/.test(code) && code !== TAKEN, `(أ) رقم آخر ظهر للمنشئ (${code})`);
+    r.ok(isRoomCodeShape(code) && code !== TAKEN, `(أ) رقم آخر ظهر للمنشئ (${code})`);
     r.ok(JSON.stringify(w.server.getAt('rooms/' + TAKEN)) === before, '(أ) غرفة الغريب لم تُمسّ');
     r.ok(w.server.denied.some(d => d.injected && (d.op === 'set' || d.op === 'update')), '(أ) محاولة الكتابة فوقها رُفضت فعلاً (السيناريو اختبر شيئاً)');
     B.joinCode(code);
@@ -120,7 +122,7 @@ export async function roomCodeCollision(verbose = false) {
     forceNextCode(A, TAKEN);
     A.createCodeRoom(3); await w.run(800);
     const code = A.codeShown();
-    r.ok(/^\d{6}$/.test(code) && code !== TAKEN, `(ج) رقم آخر ظهر للمنشئ (${code})`);
+    r.ok(isRoomCodeShape(code) && code !== TAKEN, `(ج) رقم آخر ظهر للمنشئ (${code})`);
     r.ok(JSON.stringify(w.server.getAt('rooms/' + TAKEN)) === before, '(ج) غرفة الغريب لم تُمسّ');
     B.joinCode(code); await w.run(1000);
     r.ok(B.lobbyList().length === 2 && crownOf(B) === 1, `(ج) باسل في اللوبي مع المنشئ (${B.lobbyList().map(p => p.num + ':' + p.name)})`);
@@ -128,3 +130,119 @@ export async function roomCodeCollision(verbose = false) {
   }
   return r;
 }
+
+// ── 3) 3.3ج-6: رقم الغرفة 8 خانات — يُعرض مقسوماً، ويُقبل كما يكتبه الناس، والخاطئ يُرفض قبل أي قراءة ──
+export async function codeFormatJoin(verbose = false) {
+  const r = suite('3.3ج-6: رقم الغرفة 8 خانات — يُعرض مقسوماً (K7Q4-M3XP)، ويُقبل بحروف صغيرة وبشرطة أو فراغات، والخاطئ يُرفض قبل أي قراءة'); r.verbose = verbose;
+  const waitFor = async (w, cond, ms = 8000) => { for (let t = 0; t < ms && !cond(); t += 100) await w.run(100); return cond(); };
+  const roomReads = (w, who) => (w.server.reads || []).filter(x => x.who === who && String(x.path).startsWith('rooms/'));
+  const messy = (c) => ' ' + c.slice(0, 4).toLowerCase() + ' - ' + c.slice(4).toLowerCase() + ' ';
+  // (أ) ثنائي بالكود
+  {
+    const w = new World(); w.quiet = true; w.startSampler(100);
+    const A = await w.client('أحمد'), B = await w.client('باسل');
+    A.createDuoRoom(); await w.run(1200);
+    const code = A.om.roomCode, shown = A.duoCodeText();
+    r.ok(isRoomCodeShape(code) && shown === code.slice(0, 4) + '-' + code.slice(4), `(أ) الرقم 8 خانات ويُعرض مقسوماً (${shown})`);
+    w.server.reads = [];
+    for (const bad of ['ABC', 'O0I1L23A', code + 'Z', 'AB/C.D#E', '1234567']) {
+      B.joinCode(bad); await w.run(300);
+      r.ok(/8 خانات/.test(B.errorText()) && roomReads(w, B.name).length === 0 && B.om.roomCode !== code, `(أ) رقم خاطئ "${bad}": رسالة واضحة ولا قراءة ولا انضمام`);
+    }
+    B.joinCode(messy(code));
+    r.ok(await waitFor(w, () => A.matches.length && B.matches.length), '(أ) انضمّ بحروف صغيرة وبشرطة وفراغات، وبدأت المباراة');
+    noErr(r, w); w.dispose();
+  }
+  // (ب) جماعي بالكود
+  {
+    const w = new World(); w.quiet = true; w.startSampler(100);
+    const A = await w.client('أحمد'), B = await w.client('باسل');
+    A.createCodeRoom(3); await w.run(1200);
+    const code = A.om.roomCode, shown = A.codeText();
+    r.ok(isRoomCodeShape(code) && shown === code.slice(0, 4) + '-' + code.slice(4), `(ب) لوبي الجماعي برقم 8 خانات مقسوم (${shown})`);
+    B.joinCode(messy(code)); await w.run(1500);
+    r.ok(B.om.roomCode === code && B.codeText() === shown, `(ب) انضمّ للوبي بالرقم كما يكتبه الناس، ويرى الرقم نفسه مقسوماً (${B.codeText()})`);
+    noErr(r, w); w.dispose();
+  }
+  // (ج) المشاهدة بالكود: الرقم الخاطئ يُرفض قبل أي قراءة، والصحيح بحروف صغيرة يكفي
+  {
+    const w = new World(); w.quiet = true; w.startSampler(100);
+    const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
+    A.createDuoRoom(); await w.run(1200);
+    const code = A.om.roomCode;
+    B.joinCode(code);
+    await waitFor(w, () => A.matches.length && B.matches.length);
+    w.server.reads = [];
+    C.el('room-code-input').value = 'O0I1L23A'; C.el('spectate-btn').click(); await w.run(300);
+    r.ok(/8 خانات/.test(C.errorText()) && roomReads(w, C.name).length === 0, '(ج) مشاهدة برقم خاطئ: رسالة واضحة ولا قراءة');
+    C.el('room-code-input').value = messy(code); C.el('spectate-btn').click(); await w.run(1500);
+    r.ok(roomReads(w, C.name).some(x => x.path === 'rooms/' + code) && C.om.isSpectator === true && C.om.roomCode === code,
+      '(ج) المشاهدة بالرقم بحروف صغيرة وشرطة دخلت المباراة');
+    noErr(r, w); w.dispose();
+  }
+  // (د) (مراجعة ج-6) دعوة برقم بشكل غير صالح (يكتبه الصديق) لا تُعرض ولا تُقرأ غرفتها
+  {
+    const w = new World(); w.quiet = true; w.startSampler(100);
+    const A = await w.client('أحمد'), B = await w.client('باسل');
+    await w.run(500);
+    w.server.reads = [];
+    w.server.setAt('invites/' + B.uid, { fromUid: A.uid, fromName: 'أحمد', roomCode: 'AB/CD', cfg: { rows: 4, cols: 4 }, sentAt: clock.now });
+    w.server.notify(); await w.run(2000);
+    const listening = [...(w.server.valueL || [])].some(L => L && String(L.path || '').startsWith('rooms/AB'));
+    r.ok(B.hidden('invite-notification') && !listening && !(w.server.reads || []).some(x => x.who === B.name && String(x.path).startsWith('rooms/')),
+      '(د) دعوة برقم مصطنع: لا تُعرض ولا يُستمع لغرفتها ولا تُقرأ');
+    r.ok(w.server.getAt('invites/' + B.uid) === null, '(د) ويمحوها المستلم كبقايا تالفة (كما الدعوة بلا رقم)');
+    noErr(r, w); w.dispose();
+  }
+  return r;
+}
+
+// ── 4) 3.3ج-6 (مراجعة L3): الغرفة الخاصة لا تنتظر فوق 55 دقيقة ولا تُعاد بعدها — بعد الساعة يُقرأ رقمها من الأعمار ──
+export async function codeHostExpiry(verbose = false) {
+  const r = suite('3.3ج-6: انتظار الغرفة الخاصة حدّه 55 دقيقة — تُلغى مع عمرها وتذكرتها ويُبلَّغ صاحبها، ولا تُعاد بعدها'); r.verbose = verbose;
+  const MIN = 60 * 1000;
+  // (أ) المؤقّت: بعد 55 دقيقة تُلغى الغرفة وعمرها وتذكرتها، والشاشة ترجع برسالة
+  {
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد');
+    A.createDuoRoom(); await w.run(1200);
+    const code = A.om.roomCode, k = w.server.getAt(`roomAge/${code}/k`);
+    await w.run(50 * MIN);
+    r.ok(w.server.getAt('rooms/' + code) !== null && A.om.roomCode === code, '(أ) بعد 50 دقيقة ما زالت تنتظر');
+    await w.run(6 * MIN);
+    r.ok(w.server.getAt('rooms/' + code) === null && w.server.getAt('roomAge/' + code) === null
+      && w.server.getAt('ageList/' + k) === null && w.server.getAt('ageCode/' + k) === null,
+      '(أ) بعد 55 دقيقة: الغرفة وعمرها وتذكرتها مُحيت');
+    r.ok(!A.hidden('online-step-name') && /انتهت مدة انتظار الغرفة/.test(A.errorText()), `(أ) رجع لشاشة الاسم برسالة واضحة (${A.errorText()})`);
+    noErr(r, w); w.dispose();
+  }
+  // (ب) لا إعادة بعد المدة: صفحة جُمّد مؤقّتها (تبويب في الخلفية) ومسح المنظّف غرفتها بعد الساعة — لا تعود (رقمها معروف)
+  {
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد');
+    A.createDuoRoom(); await w.run(1200);
+    const code = A.om.roomCode;
+    clock.clearTimeout(A.om._hostTimer);            // مؤقّت الصفحة على ساعة المحاكي
+    await w.run(61 * MIN);
+    r.ok(w.server.getAt('rooms/' + code) !== null && A.om.roomCode === code, '(ب) المؤقّت مجمَّد: ما زالت تنتظر بعد الساعة');
+    w.server.setAt('rooms/' + code, null); w.server.notify();   // المنظّف مسحها (عمرها فوق ساعة)
+    await w.run(3000);
+    r.ok(w.server.getAt('rooms/' + code) === null, '(ب) لم تُعَد بعد المدة (كانت ستُعاد "حديثة" برقم معروف)');
+    r.ok(!A.hidden('online-step-name') && /انتهت مدة انتظار الغرفة/.test(A.errorText()), '(ب) وصاحبها أُبلغ ورجع لشاشة الاسم');
+    noErr(r, w); w.dispose();
+  }
+  // (ج) قبل المدة تبقى الإعادة كما هي (انقطاع لحظي بعد 10 دقائق)
+  {
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد');
+    A.createDuoRoom(); await w.run(1200);
+    const code = A.om.roomCode;
+    await w.run(10 * MIN);
+    w.server.setAt('rooms/' + code, null); w.server.notify();
+    await w.run(3000);
+    r.ok(w.server.getAt(`rooms/${code}/status`) === 'waiting' && A.om.roomCode === code, '(ج) قبل المدة: الغرفة المختفية تُعاد كما كانت');
+    noErr(r, w); w.dispose();
+  }
+  return r;
+}
+
