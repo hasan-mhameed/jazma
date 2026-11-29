@@ -2,19 +2,19 @@
 // النهايات: اكتمال اللوحة، نفاد بنك الوقت، انسحاب/انقطاع الخصوم (نافذة النتيجة + التسجيل)،
 // والانسحاب بالزر (تسجيل الخسارة فقط — recordForfeit)، والخروج من مباراة جماعية جارية
 // (نفاد الوقت أو الانقطاع بلا عودة — recordElimination، v35.7).
-import { audioManager } from "../audio/audioManager.js?v=1795826993";
+import { audioManager } from "../audio/audioManager.js?v=1795916532";
 import { updateAIStats, updateLocalStats, updateOnlineStats,
-         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1795826993";
-import { saveMatch } from "../history.js?v=1795826993";
-import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1795826993";
-import { showNewAchievements } from "./achievementsUI.js?v=1795826993";
-import { calcXP, addXP } from "../xp.js?v=1795826993";
-import { showXPGain } from "./xpUI.js?v=1795826993";
-import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1795826993";
-import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1795826993";
-import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS } from "../core/matchResult.js?v=1795826993";
-import { esc } from "./safeText.js?v=1795826993";
-import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1795826993";
+         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1795916532";
+import { saveMatch } from "../history.js?v=1795916532";
+import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1795916532";
+import { showNewAchievements } from "./achievementsUI.js?v=1795916532";
+import { calcXP, addXP } from "../xp.js?v=1795916532";
+import { showXPGain } from "./xpUI.js?v=1795916532";
+import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1795916532";
+import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1795916532";
+import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS } from "../core/matchResult.js?v=1795916532";
+import { esc } from "./safeText.js?v=1795916532";
+import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1795916532";
 
 export let _matchStartTime = Date.now();
 // مرة واحدة لكل مباراة: نهايتان متزامنتان (مثلاً آخر حركة + خروج خصم) لا تسجّلان مرتين
@@ -364,7 +364,7 @@ export async function endGame(cfg, scores, forced = false, loserPlayer = null, e
       row.style.opacity      = isExited ? "0.6" : "1";
       // شارة توضّح خروج اللاعب (نفد وقته/انسحب/انقطع) — النقاط تبقى ظاهرة لكن مؤطّرة
       const badge = isExited
-        ? ` <span style="font-size:0.8rem;background:rgba(248,113,113,0.2);color:#fca5a5;padding:1px 7px;border-radius:8px;border:1px solid #f8717155;">${esc(isExited)}</span>`
+        ? ` <span class="exit-badge">${esc(isExited)}</span>`   // 3.3د: التنسيق في css/style.css (CSP تمنع style="…")
         : "";
       // v36.0 (1.10): أسماء لاعبي الأونلاين يكتبها أصحابها — نص لا شيفرة
       row.innerHTML = `${esc(p.rank)}. ${esc(playerName(p.player))}: ${esc(p.score)} نقطة${badge}`;

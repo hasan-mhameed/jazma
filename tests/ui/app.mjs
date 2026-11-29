@@ -87,6 +87,8 @@ export async function friendPresenceAcrossRerender() {
       H.fb.set('users/me/friends/c', i % 2 ? null : { uid: 'c', name: 'كريم' }); await H.settle();
     }
     r.ok(H.fb.activeListeners('users/b/presence') === 1, `مستمعو حضور باسل تراكموا أو اختفوا (${H.fb.activeListeners('users/b/presence')}، المطلوب 1)`);
+    // 3.3د: main.js الحقيقية تطفئ long-polling (rtdbSetup.js) مرة واحدة وقبل أول اتصال بالقاعدة
+    r.ok(H.fb.wsOnly === 1 && H.fb.wsOnlyAtFirstRef === 1, `forceWebSockets مرة واحدة قبل أول ref (مرات ${H.fb.wsOnly}، عند أول ref ${H.fb.wsOnlyAtFirstRef})`);
     r.ok(H.fb.activeListeners('users/c/presence') === 1, `مستمع حضور كريم (${H.fb.activeListeners('users/c/presence')}، المطلوب 1 — هو ظاهر الآن)`);
     r.ok(H.timers.size === timers0 + 1, `المؤقّتات الدورية تتراكم مع إعادة الرسم (${timers0} → ${H.timers.size}، المطلوب ${timers0 + 1})`);
     r.ok(H.errors.length === 0, 'أخطاء' + errText(H));

@@ -1,0 +1,560 @@
+// 3.3د: اللعبة الحقيقية في Chromium الحقيقي بسياسة CSP المنشورة (وسم meta في index.html كما على GitHub Pages).
+// المتصفح نفسه يطبّق السياسة — فكل ما تمنعه يظهر حدثاً securitypolicyviolation أو رسالة "Refused to…" — والفحص يطلب صفراً.
+//  • الملفات من خادم محلي على /jazma/ (كالموقع)؛ حزمة Firebase 10.12.0 الحقيقية (من tests/realsdk/node_modules) مكان gstatic؛
+//  • حساب Firebase (identitytoolkit/securetoken) وهمي يعطي ضيفاً؛ القاعدة: WebSocket حقيقي (wss) إلى *.firebaseio.com — المتصفح يحلّ
+//    الاسم إلى 127.0.0.1:443 (host-resolver-rules) وخادم TLS محلي بشهادة مؤقتة يسلّمه للخادم
+//    الوهمي FakeRTDB (بقواعد الأمان الحقيقية)، ويُعلن خادماً فرعياً s-csp-1.firebaseio.com كما يفعل Firebase؛ وlong-polling مُطفأ (rtdbSetup.js).
+//    (لا routeWebSocket من Playwright: يستبدل WebSocket في الصفحة بنسخة وهمية فلا يمرّ الاتصال على CSP أصلاً — كانت طفرة "بلا wss" تنجو)؛
+//  • نافذة Google: gapi وهمي من apis.google.com يفتح إطار firebaseapp.com — يُفحص التحميل والإطار، لا gapi الحقيقي (حدّ: الفحص اليدوي).
+// كل طلب لمضيف خارجي لم يُزيَّف يُسجَّل ويُقطع (لا شيء يخرج للإنترنت).
+// التشغيل: node tests/browser/run.mjs   (JAZAM_DIR=نسخة أخرى للطفرات)
+import { createRequire } from 'node:module';
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import https from 'node:https';
+import os from 'node:os';
+import { execFileSync } from 'node:child_process';
+
+const require = createRequire(import.meta.url);
+const { chromium, devices } = require('playwright');
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT = process.env.JAZAM_DIR || path.resolve(HERE, '../..');
+const SDK = path.resolve(HERE, '../realsdk/node_modules/firebase');
+await import('../realsdk/prepare.mjs');                       // .gen/sdk-hash.mjs للخادم الوهمي
+const { FakeRTDB } = await import('../realsdk/fakertdb.mjs');
+const Websocket = createRequire(new URL('../realsdk/package.json', import.meta.url))('faye-websocket');
+const ONLY = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7);
+const VERBOSE = process.argv.includes('-v');
+
+// ── خادم ملفات اللعبة ─────────────────────────────────────────────
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png',
+  '.svg': 'image/svg+xml', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.txt': 'text/plain' };
+const missing = [];
+const files = http.createServer((q, r) => {
+  const u = new URL(q.url, 'http://x');
+  if (!u.pathname.startsWith('/jazma/')) { r.statusCode = 404; return r.end(); }
+  // ملف فحص (ليس من اللعبة): يُخدم من الموقع فيُعامَل كشيفرة الصفحة
+  if (u.pathname === '/jazma/__csp_probe__/codegen.js') { r.setHeader('content-type', 'text/javascript'); return r.end(PROBE_CODEGEN); }
+  let rel = decodeURIComponent(u.pathname.slice('/jazma/'.length)) || 'index.html';
+  const f = path.join(PROJECT, rel);
+  if (!f.startsWith(PROJECT) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) { missing.push(u.pathname); r.statusCode = 404; return r.end('nf'); }
+  r.setHeader('content-type', MIME[path.extname(f)] || 'application/octet-stream');
+  r.setHeader('cache-control', 'no-store');
+  r.end(fs.readFileSync(f));
+}).listen(0, '127.0.0.1');
+await new Promise(r => files.once('listening', r));
+const ORIGIN = `http://127.0.0.1:${files.address().port}`;
+// موقع آخر (localhost ≠ 127.0.0.1) يضع اللعبة في إطار
+const other = http.createServer((q, r) => { r.setHeader('content-type', 'text/html'); r.end(`<!doctype html><h1>evil</h1><iframe src="${ORIGIN}/jazma/index.html" width="400" height="600"></iframe>`); }).listen(0, '127.0.0.1');
+await new Promise(r => other.once('listening', r));
+const OTHER = `http://localhost:${other.address().port}`;
+// خادم القاعدة: TLS على 127.0.0.1:443 بشهادة مؤقتة لـ*.firebaseio.com — يسلّم كل WebSocket للخادم الوهمي للسيناريو الحالي
+const CERT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'jazam-csp-'));
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(CERT_DIR, 'k.pem'), '-out', path.join(CERT_DIR, 'c.pem'),
+  '-days', '2', '-subj', '/CN=*.firebaseio.com', '-addext', 'subjectAltName=DNS:*.firebaseio.com'], { stdio: 'ignore' });
+let WS_NOW = null;   // { rtdb, log, mode } — السيناريوهات متتالية
+const wsTls = https.createServer({ key: fs.readFileSync(path.join(CERT_DIR, 'k.pem')), cert: fs.readFileSync(path.join(CERT_DIR, 'c.pem')) }, (q, r) => {
+  if (WS_NOW) WS_NOW.log.lp.push('https ' + q.headers.host + q.url.slice(0, 60)); r.statusCode = 404; r.end();
+});
+wsTls.on('upgrade', (req, sock, body) => {
+  const cur = WS_NOW; if (!cur) return sock.destroy();
+  cur.log.ws.push(String(req.headers.host || '').split(':')[0]);
+  if (cur.mode === 'fail' || !Websocket.isWebSocket(req)) return sock.destroy();
+  const w = new Websocket(req, sock, body);
+  (cur.log.wsConns = cur.log.wsConns || []).push(w);
+  cur.rtdb.accept(w);
+});
+await new Promise((res, rej) => { wsTls.once('error', rej); wsTls.listen(443, '127.0.0.1', res); });
+const APP = `${ORIGIN}/jazma/index.html`;
+
+// ── أدوات ─────────────────────────────────────────────────────────
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const b64u = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+function jwt(uid) {
+  const now = Math.floor(Date.now() / 1000);
+  return b64u({ alg: 'RS256', kid: 'csp', typ: 'JWT' }) + '.' + b64u({ iss: 'https://securetoken.google.com/jazma-e17c5', aud: 'jazma-e17c5', auth_time: now,
+    user_id: uid, sub: uid, iat: now, exp: now + 3600, firebase: { identities: {}, sign_in_provider: 'anonymous' }, provider_id: 'anonymous' }) + '.c2ln';
+}
+const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' };
+const results = [];
+let failed = 0;
+function suite(title) {
+  const r = { title, pass: 0, fail: 0, notes: [] };
+  r.ok = (c, m) => { if (c) r.pass++; else { r.fail++; r.notes.push('❌ ' + m); } };
+  results.push(r); return r;
+}
+
+// سياق متصفح بكل التزييف: يعيد { context, rtdb, log } — log: الطلبات الخارجية، اتصالات القاعدة، المخالفات، الأخطاء
+async function makeContext(browser, { uid = 'userA', ws = 'ok', sw = 'block', initLocalStorage = null, device = null, tokenTtl = '3600' } = {}) {
+  const rtdb = new FakeRTDB({ order: 'rules-first' }); rtdb.delay = 2;
+  await rtdb.listen(0);
+  // المصافحة تُعلن خادماً فرعياً (كـ s-gke-…firebaseio.com الحقيقي) — فإعادة الاتصال تذهب إليه وتمرّ على السياسة أيضاً
+  const accept0 = rtdb.accept.bind(rtdb);
+  rtdb.accept = (w) => { const send = w.send.bind(w); w.send = (m) => { try { const o = JSON.parse(m); if (o.t === 'c' && o.d && o.d.t === 'h') { o.d.d.h = 's-csp-1.firebaseio.com'; m = JSON.stringify(o); } } catch {} return send(m); }; return accept0(w); };
+  const context = await browser.newContext({ ...(device || { viewport: { width: 420, height: 860 } }), serviceWorkers: sw, locale: 'ar', ignoreHTTPSErrors: true });
+  const log = { external: [], ws: [], lp: [], frames: [], gapi: [], auth: [], viol: [], consoleCsp: [], pageErrors: [], console: [] };
+  WS_NOW = { rtdb, log, mode: ws };
+  // يُسجَّل في كل إطار قبل أي شيفرة: المخالفات، والعامل (Worker) يُعدّ
+  await context.addInitScript(({ ls }) => {
+    try { if (ls && window.top === window) for (const [k, v] of Object.entries(ls)) localStorage.setItem(k, v); } catch {}
+    document.addEventListener('securitypolicyviolation', e => {
+      try { (window.top.__csp = window.top.__csp || []).push({ d: e.effectiveDirective, u: String(e.blockedURI).slice(0, 160), s: e.sourceFile ? String(e.sourceFile).slice(-60) + ':' + e.lineNumber : '', where: location.href.slice(0, 80), sample: e.sample }); } catch {}
+    });
+    if (window.top === window && window.Worker) {
+      const W = window.Worker;
+      window.__wk = { made: 0, msgs: 0, errs: 0 };
+      window.Worker = class extends W {
+        constructor(...a) { super(...a); window.__wk.made++; this.addEventListener('message', () => window.__wk.msgs++); this.addEventListener('error', () => window.__wk.errs++); }
+      };
+    }
+  }, { ls: initLocalStorage });
+  // كل ما يخرج لمضيف خارجي: يُسجَّل ويُقطع — إلا ما يزيَّف تحته (المسجَّل لاحقاً يسبق)
+  await context.route(url => !String(url).startsWith(ORIGIN) && !String(url).startsWith(OTHER), route => { log.external.push(route.request().url()); return route.abort('blockedbyclient'); });
+  await context.route(/^https:\/\/www\.gstatic\.com\/firebasejs\/10\.12\.0\/(firebase-[a-z-]+\.js)$/, route => {
+    const name = route.request().url().split('/').pop();
+    const f = path.join(SDK, name);
+    if (!fs.existsSync(f)) return route.fulfill({ status: 404, headers: CORS, body: '' });
+    return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/javascript' }, body: fs.readFileSync(f, 'utf8') });
+  });
+  const authHandler = async route => {
+    const req = route.request(), u = new URL(req.url());
+    log.auth.push(req.method() + ' ' + u.host + u.pathname);
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+    const tok = jwt(uid), json = (o, s = 200) => route.fulfill({ status: s, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(o) });
+    let body = {}; try { body = JSON.parse(req.postData() || '{}'); } catch {}
+    // tokenTtl قصير ← الحزمة تجدّد الرمز فوراً عبر securetoken (لتُفحص في السياسة)
+    if (u.pathname.endsWith('/accounts:signUp')) return json({ kind: 'identitytoolkit#SignupNewUserResponse', idToken: tok, refreshToken: 'r-' + uid, expiresIn: tokenTtl, localId: uid });
+    if (u.pathname.endsWith('/accounts:lookup')) return json({ kind: 'identitytoolkit#GetAccountInfoResponse', users: [{ localId: uid, createdAt: '1700000000000', lastLoginAt: '1700000000000', providerUserInfo: [] }] });
+    if (u.pathname.endsWith('/accounts:update')) return json({ kind: 'identitytoolkit#SetAccountInfoResponse', localId: uid, displayName: body.displayName, providerUserInfo: [], idToken: tok, refreshToken: 'r-' + uid, expiresIn: '3600' });
+    if (u.pathname.endsWith('/v1/token')) return json({ access_token: tok, expires_in: '3600', token_type: 'Bearer', refresh_token: 'r-' + uid, id_token: tok, user_id: uid, project_id: 'jazma-e17c5' });
+    if (u.pathname.endsWith('/v1/projects')) return json({ projectId: 'jazma-e17c5', authorizedDomains: ['127.0.0.1', 'localhost'] });
+    return json({ error: { code: 400, message: 'CSP_FAKE_UNSUPPORTED ' + u.pathname } }, 400);
+  };
+  await context.route(/^https:\/\/identitytoolkit\.googleapis\.com\//, authHandler);
+  await context.route(/^https:\/\/securetoken\.googleapis\.com\//, authHandler);
+  // gapi وهمي بسلوك gapi الحقيقي الذي يعتمده Firebase: سكربت ثانٍ من apis.google.com، ثم إطار firebaseapp.com
+  await context.route(/^https:\/\/apis\.google\.com\//, route => {
+    const u = route.request().url(); log.gapi.push(u);
+    const js = u.includes('/js/api.js') ? GAPI_LOADER : 'window.__gapiPart = (window.__gapiPart || 0) + 1;';
+    return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/javascript' }, body: js });
+  });
+  await context.route(/^https:\/\/jazma-e17c5\.firebaseapp\.com\//, route => {
+    log.frames.push(route.request().url());
+    return route.fulfill({ status: 200, headers: { 'content-type': 'text/html' }, body: '<!doctype html><title>auth</title><p>fake auth frame</p>' });
+  });
+  // long-polling: سكربتات (وإطار الانقطاع) من *.firebaseio.com — أمر "start" ثم انتظار فارغ
+  await context.route(/^https:\/\/[^/]+\.firebaseio\.com\/\.lp/, route => {
+    const u = new URL(route.request().url()); log.lp.push(route.request().resourceType() + ' ' + u.host + u.pathname + '?' + [...u.searchParams.keys()].join(','));
+    const cb = u.searchParams.get('cb');
+    const body = u.searchParams.get('start') === 't' && cb
+      ? `(function(){var w=window.parent||window;var f=w['pLPCommand${cb}'],g=w['pRTLPCB${cb}'];if(f)f('start','csp-id','csp-pw');` +
+        `if(g)g(0,[{t:'c',d:{t:'h',d:{ts:${Date.now()},v:'5',h:'s-csp-1.firebaseio.com',s:'sess_lp'}}}]);})();`
+      : u.searchParams.has('dframe') ? '<!doctype html><title>d</title>' : '/* poll */';
+    return route.fulfill({ status: 200, headers: { 'content-type': u.searchParams.has('dframe') ? 'text/html' : 'text/javascript' }, body });
+  });
+  // صور حسابات Google: صورة صغيرة
+  await context.route(/^https:\/\/[^/]+\.googleusercontent\.com\//, route => route.fulfill({ status: 200, headers: { 'content-type': 'image/png' }, body: PNG_1x1 }));
+  context.on('page', p => watchPage(p, log));
+  if (process.env.CSP_DEBUG) context.on('request', q => { if (!q.url().startsWith(ORIGIN)) console.log('REQ', q.resourceType(), q.url().slice(0, 140)); });
+  return { context, rtdb, log, close: async () => { await context.close(); rtdb.close(); } };
+}
+function watchPage(p, log) {
+  p.on('console', m => {
+    const t = m.text();
+    if (/Content Security Policy|Refused to (load|execute|apply|connect|frame|evaluate|create)/i.test(t)) log.consoleCsp.push(t.slice(0, 220));
+    if (m.type() === 'error') log.console.push(t.slice(0, 200));
+    if (process.env.CSP_DEBUG) console.log('CON', m.type(), t.slice(0, 200));
+  });
+  p.on('pageerror', e => log.pageErrors.push(String(e && e.message || e).slice(0, 200)));
+}
+const GAPI_LOADER = `(function(){
+  var onload = new URL(document.currentScript.src).searchParams.get('onload');
+  function Ctx(){}
+  Ctx.prototype.open = function(opts, cb){
+    var el = document.createElement('iframe'); el.src = opts.url;
+    var a = opts.attributes || {};
+    for (var k in a) { if (k === 'style') { for (var s in a.style) el.style[s] = a.style[s]; } else el.setAttribute(k, a[k]); }
+    var loaded = new Promise(function(r){ el.addEventListener('load', r); });
+    (opts.where || document.body).appendChild(el);
+    var obj = { restyle: function(){ return Promise.resolve(); }, ping: function(f){ return loaded.then(function(){ if (f) f(); }); },
+      register: function(){}, unregister: function(){}, send: function(){}, el: el };
+    window.__gapiIframe = el;
+    return Promise.resolve(cb ? cb(obj) : obj).then(function(){ return obj; });
+  };
+  var ctx = new Ctx();
+  window.gapi = { load: function(name, o){
+      var s = document.createElement('script');
+      s.src = 'https://apis.google.com/_/scs/abc-static/_/js/k=gapi.lb.en.csp/m=' + encodeURIComponent(name) + '/rt=j';
+      s.onload = function(){ window.gapi.iframes = { CROSS_ORIGIN_IFRAMES_FILTER: {}, Iframe: function(){}, getContext: function(){ return ctx; } }; (o.callback || o)(); };
+      s.onerror = function(){ o.ontimeout && o.ontimeout(); };
+      document.head.appendChild(s);
+    } };
+  setTimeout(function(){ if (window[onload]) window[onload](); }, 0);
+})();`;
+const PROBE_CODEGEN = `(function(){ var o = window.__codegen = {};
+  try { o.eval = String(eval('1+1')); } catch (e) { o.eval = e.name; }
+  try { o.fn = String(new Function('return 2')()); } catch (e) { o.fn = e.name; }
+  try { setTimeout('window.__st = 1', 0); } catch (e) {}
+  setTimeout(function(){ o.strTimeout = window.__st === 1 ? 'ran' : 'blocked'; }, 60);
+})();`;
+const PNG_1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+
+const violations = async (page) => (await page.evaluate(() => window.__csp || []).catch(() => [])) || [];
+async function settleNoViolations(r, page, log, label) {
+  const v = await violations(page);
+  r.ok(v.length === 0 && log.consoleCsp.length === 0, `${label}: مخالفات CSP ${v.length + log.consoleCsp.length} — ${JSON.stringify(v.slice(0, 4))} ${log.consoleCsp.slice(0, 3).join(' | ')}`);
+  const errs = log.pageErrors.filter(e => !/CSP_FAKE_UNSUPPORTED/.test(e));
+  r.ok(errs.length === 0, `${label}: أخطاء في الصفحة: ${errs.slice(0, 4).join(' | ')}`);
+}
+// صورة الـcanvas: ألوان مختلفة كثيرة = pixi رسم اللوحة (يُفكّ في صفحة فارغة بلا سياسة)
+async function canvasColors(browser, page) {
+  const el = await page.$('canvas'); if (!el) return 0;
+  const png = (await el.screenshot()).toString('base64');
+  const blank = await browser.newPage();
+  const n = await blank.evaluate(async (b64) => {
+    const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+    const bmp = await createImageBitmap(new Blob([bin], { type: 'image/png' }));
+    const c = new OffscreenCanvas(bmp.width, bmp.height), x = c.getContext('2d'); x.drawImage(bmp, 0, 0);
+    const d = x.getImageData(0, 0, bmp.width, bmp.height).data, set = new Set();
+    for (let i = 0; i < d.length; i += 4 * 7) set.add((d[i] >> 3) << 10 | (d[i + 1] >> 3) << 5 | (d[i + 2] >> 3));
+    return set.size;
+  }, png);
+  await blank.close();
+  return n;
+}
+async function guestLogin(page, log) {
+  await page.goto(APP);
+  await page.waitForSelector('#guest-btn', { state: 'visible', timeout: 20000 });
+  return guestLoginFromHere(page, log);
+}
+async function guestLoginFromHere(page, log) {
+  await page.click('#guest-btn');
+  try {
+    await page.waitForFunction(() => document.querySelectorAll('#mode-cards .mode-card').length > 0 && getComputedStyle(document.getElementById('auth-screen')).display === 'none', null, { timeout: 25000 });
+  } catch (e) {
+    const st = await page.evaluate(() => ({ cards: document.querySelectorAll('#mode-cards .mode-card').length, auth: getComputedStyle(document.getElementById('auth-screen')).display,
+      err: document.getElementById('auth-error')?.textContent, btn: document.getElementById('guest-btn')?.textContent, csp: window.__csp })).catch(x => String(x));
+    throw new Error('دخول الضيف لم يكتمل: ' + JSON.stringify({ st, auth: log && log.auth, ws: log && log.ws, lp: log && log.lp, ext: log && log.external, errs: log && log.pageErrors, con: log && log.console.slice(0, 6), ccsp: log && log.consoleCsp }));
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+// بلا وكيل الشبكة (كل خارجي مزيَّف أو مقطوع)، و*.firebaseio.com ← 127.0.0.1 (خادم TLS المحلي)
+const browser = await chromium.launch({ env: Object.fromEntries(Object.entries(process.env).filter(([k]) => !/proxy/i.test(k))), proxy: undefined,
+  args: ['--no-proxy-server', '--host-resolver-rules=MAP *.firebaseio.com 127.0.0.1', '--ignore-certificate-errors'] });
+const SCEN = [];
+const scenario = (name, fn) => SCEN.push([name, fn]);
+
+scenario('boot', async () => {
+  const r = suite('3.3د متصفح: فتح اللعبة بالسياسة — شاشة الدخول، pixi محلي بلا eval، حزمة Firebase من gstatic، بلا مخالفة');
+  const { context, log, close } = await makeContext(browser);
+  const page = await context.newPage();
+  await page.goto(APP);
+  await page.waitForSelector('#guest-btn', { state: 'visible', timeout: 20000 });
+  await sleep(1500);
+  const info = await page.evaluate(() => ({ csp: !!document.querySelector('meta[http-equiv="Content-Security-Policy"]'), pixi: typeof PIXI, ver: window.PIXI && PIXI.VERSION,
+    ver2: window.JAZAM_VERSION, ps: (() => { const s = getComputedStyle(document.getElementById('password-strength')); return [s.fontSize, s.minHeight, s.textAlign, s.marginTop].join(' '); })() }));
+  r.ok(info.csp, 'وسم CSP في الصفحة');
+  r.ok(info.pixi === 'object' && info.ver === '8.1.0', `pixi 8.1.0 من lib/ (${info.pixi} ${info.ver})`);
+  r.ok(info.ver2 && info.ver2 !== 'dev', `main.js تعمل (النسخة ${info.ver2})`);
+  r.ok(info.ps === '13.6px 18px right -6px', `مؤشر قوة كلمة السر بتنسيقه السابق من css (${info.ps})`);
+  await page.evaluate(() => { const i = document.getElementById('register-password'); i.value = 'Abc12345!'; i.dispatchEvent(new Event('input', { bubbles: true })); });
+  const col = await page.evaluate(() => getComputedStyle(document.getElementById('password-strength')).color);
+  r.ok(col === 'rgb(74, 222, 128)', `لون القوة يُضبط من JS (${col})`);
+  r.ok(log.external.length === 0, `لا طلب لمضيف خارجي غير مزيَّف: ${log.external.slice(0, 5).join(' | ')}`);
+  r.ok(missing.length === 0, `ملفات ناقصة: ${missing.join(', ')}`);
+  await settleNoViolations(r, page, log, 'الفتح');
+  await close();
+});
+
+scenario('guest-game', async () => {
+  const r = suite('3.3د متصفح: دخول ضيف وتجديد رمزه، القاعدة عبر WebSocket وخادم فرعي، مباراة ضد الكمبيوتر (pixi يرسم + عامل الذكاء)، الإنجازات، الدليل، نافذة الترقية');
+  const { context, rtdb, log, close } = await makeContext(browser, { tokenTtl: '10' });
+  const page = await context.newPage();
+  await guestLogin(page, log);
+  await sleep(1500);
+  r.ok(log.auth.some(a => a.includes('accounts:signUp')), `حساب الضيف عبر identitytoolkit (${log.auth.join(', ')})`);
+  r.ok(log.auth.some(a => a.startsWith('POST securetoken.googleapis.com/v1/token')), `تجديد الرمز عبر securetoken (${log.auth.filter(a => a.includes('securetoken')).length})`);
+  // قواعد التنسيق البديلة غير المرئية الآن تُقاس (لا قاعدة أقوى تغلبها — مراجعة 3.3د)
+  const css2 = await page.evaluate(() => {
+    const tm = getComputedStyle(document.getElementById('timer-mode-row')).marginTop;
+    const row = document.createElement('div'); const b = document.createElement('span'); b.className = 'exit-badge'; b.textContent = 'x'; row.appendChild(b);
+    document.getElementById('winner-details').appendChild(row);
+    const cs = getComputedStyle(b), out = [tm, cs.fontSize, cs.color, cs.paddingLeft, cs.borderTopLeftRadius, cs.borderTopStyle].join(' ');
+    row.remove(); return out;
+  });
+  r.ok(css2 === '8px 12.8px rgb(252, 165, 165) 7px 8px solid', `سطر المؤقّت وشارة الخروج بتنسيقهما السابق (${css2})`);
+  r.ok(log.ws.length >= 1 && log.ws.every(h => /\.firebaseio\.com$/.test(h)), `اتصال القاعدة wss إلى *.firebaseio.com (${[...new Set(log.ws)].join('، ')})`);
+  r.ok(rtdb.root && rtdb.root.profiles && rtdb.root.profiles.userA, 'ملف الضيف كُتب في القاعدة (فوق القواعد الحقيقية)');
+  // خادم فرعي: يُقطع الاتصال فيعيده Firebase إلى الخادم الذي أعلنته المصافحة
+  const before = log.ws.length;
+  for (const w of log.wsConns || []) { try { w.close(); } catch {} }
+  await page.waitForFunction(() => true); for (let i = 0; i < 40 && log.ws.length <= before; i++) await sleep(250);
+  r.ok(log.ws.slice(before).includes('s-csp-1.firebaseio.com'), `إعادة الاتصال إلى الخادم الفرعي s-csp-1.firebaseio.com تسمحها السياسة (${log.ws.slice(before).join('، ')})`);
+  // مباراة ضد الكمبيوتر 3×3
+  await page.evaluate(() => { const c = [...document.querySelectorAll('.chip')].find(x => x.textContent.trim() === '3×3'); c && c.click(); });
+  await page.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('الكمبيوتر'))?.click());
+  await page.click('#start-game');
+  await page.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+  await sleep(1500);
+  const colors = await canvasColors(browser, page);
+  r.ok(colors >= 25, `pixi رسم اللوحة بـWebGL بلا eval (${colors} لوناً في الصورة)`);
+  const wk0 = await page.evaluate(() => window.__wk);
+  r.ok(wk0 && wk0.made >= 1 && wk0.errs === 0, `عامل الذكاء الاصطناعي (aiWorker.js) أُنشئ بلا خطأ (${JSON.stringify(wk0)})`);
+  // نقرة على أول خط في الصف العلوي ← يرد الكمبيوتر من العامل
+  const box = await (await page.$('canvas')).boundingBox();
+  await page.mouse.click(box.x + box.width * 0.28, box.y + box.height * 0.12);
+  await page.waitForFunction(() => window.__wk && window.__wk.msgs >= 1, null, { timeout: 12000 }).catch(() => {});
+  const wk = await page.evaluate(() => window.__wk);
+  r.ok(wk.msgs >= 1, `الكمبيوتر ردّ بحركة من العامل (${JSON.stringify(wk)})`);
+  // الدليل (ألوان النوع من JS)
+  await page.evaluate(async () => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); const m = await import(`/jazma/js/ui/guideUI.js?v=${v}`); m.openGuide(); });
+  await sleep(400);
+  const kinds = await page.evaluate(() => [...document.querySelectorAll('.gc-kind')].map(k => getComputedStyle(k).color + '|' + getComputedStyle(k).borderTopStyle));
+  r.ok(kinds.length >= 3 && kinds.every(k => /^rgb\(\d+, \d+, \d+\)\|solid$/.test(k) && !k.startsWith('rgb(0, 0, 0)')) && kinds.includes('rgb(239, 68, 68)|solid'),
+    `دليل الأدوات: ألوان النوع مطبّقة (${kinds.slice(0, 3).join(' ')})`);
+  await page.evaluate(() => document.querySelector('.guide-close')?.click());
+  await page.click('#restart').catch(() => {});
+  await sleep(800);
+  await page.evaluate(() => document.querySelectorAll('.confirm-yes, #confirm-yes').forEach(b => b.click()));
+  await sleep(500);
+  // الإنجازات (عرض الشريط من JS)
+  await page.evaluate(() => document.getElementById('achievements-btn')?.click());
+  await page.waitForSelector('.ach-progress-fill', { timeout: 8000 }).catch(() => {});
+  const fill = await page.evaluate(() => { const f = document.querySelector('.ach-progress-fill'); return f ? [f.style.width, getComputedStyle(f).height] : null; });
+  r.ok(fill && /^\d+%$/.test(fill[0]), `شريط الإنجازات بعرضه (${JSON.stringify(fill)})`);
+  await page.evaluate(() => document.getElementById('close-achievements-btn')?.click());
+  // نافذة الترقية (التنسيق من css)
+  await page.evaluate(() => { document.getElementById('guest-upgrade-banner')?.classList.remove('hidden'); document.getElementById('upgrade-btn')?.click(); });
+  await page.waitForSelector('#upgrade-box', { timeout: 5000 }).catch(() => {});
+  const up = await page.evaluate(() => {
+    const box = document.getElementById('upgrade-box'); if (!box) return null;
+    const cs = id => getComputedStyle(document.getElementById(id)), w = el => Math.round(el.getBoundingClientRect().width);
+    const inner = Math.round(box.clientWidth - parseFloat(getComputedStyle(box).paddingLeft) - parseFloat(getComputedStyle(box).paddingRight));
+    return { inner, g: [w(document.getElementById('upgrade-google-btn')), cs('upgrade-google-btn').marginBottom], name: [w(document.getElementById('upgrade-name')), cs('upgrade-name').marginBottom],
+      btn: w(document.getElementById('upgrade-email-btn')), err: cs('upgrade-error').marginTop,
+      close: [w(document.getElementById('upgrade-close')), cs('upgrade-close').backgroundColor, cs('upgrade-close').color, cs('upgrade-close').borderTopStyle, cs('upgrade-close').marginTop] };
+  });
+  r.ok(up && up.g[0] === up.inner && up.g[1] === '12px' && up.name[0] === up.inner && up.name[1] === '8px' && up.btn === up.inner && up.err === '8px'
+    && up.close[0] === up.inner && up.close[1] === 'rgba(0, 0, 0, 0)' && up.close[2] === 'rgb(102, 102, 102)' && up.close[3] === 'none' && up.close[4] === '12px',
+    `نافذة ترقية الضيف بتنسيقها السابق (${JSON.stringify(up)})`);
+  await settleNoViolations(r, page, log, 'الضيف والمباراة');
+  r.ok(log.external.length === 0, `لا طلب لمضيف خارجي غير مزيَّف: ${log.external.slice(0, 5).join(' | ')}`);
+  if (VERBOSE) console.log(log);
+  await close();
+});
+
+scenario('online-room', async () => {
+  const r = suite('3.3د متصفح: غرفة أونلاين (إنشاء بكود 8 خانات فوق القاعدة الوهمية) — بلا مخالفة');
+  const { context, rtdb, log, close } = await makeContext(browser);
+  const page = await context.newPage();
+  await guestLogin(page, log);
+  await page.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+  await page.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+  await page.fill('#player-name-input', 'حسن');
+  await page.click('#create-room-btn');
+  await page.waitForFunction(() => /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(document.getElementById('room-code-display')?.textContent.trim() || ''), null, { timeout: 12000 }).catch(() => {});
+  const code = await page.evaluate(() => document.getElementById('room-code-display')?.textContent.trim());
+  r.ok(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(code || ''), `الكود معروض (${code})`);
+  const k = (code || '').replace('-', '');
+  r.ok(rtdb.root && rtdb.root.rooms && rtdb.root.rooms[k] && rtdb.root.roomAge && rtdb.root.roomAge[k], 'الغرفة وعمرها في القاعدة');
+  await settleNoViolations(r, page, log, 'الغرفة');
+  await close();
+});
+
+scenario('google-popup', async () => {
+  const r = suite('3.3د متصفح: زر Google — gapi من apis.google.com، وإطار الحساب من firebaseapp.com، ونافذة تسجيل الدخول — كلها تسمحها السياسة');
+  const { context, log, close } = await makeContext(browser);
+  const page = await context.newPage();
+  await page.goto(APP);
+  await page.waitForSelector('#google-signin-btn', { state: 'visible', timeout: 20000 });
+  const popupP = context.waitForEvent('page', { timeout: 15000 }).catch(() => null);
+  await page.click('#google-signin-btn');
+  const popup = await popupP;
+  await sleep(1200);
+  r.ok(log.gapi.some(u => u.startsWith('https://apis.google.com/js/api.js?onload=')), `مكتبة gapi طُلبت (${log.gapi.length})`);
+  r.ok(log.gapi.some(u => u.includes('/_/scs/abc-static/')), 'وملحقها من apis.google.com');
+  r.ok(log.frames.some(u => u.startsWith('https://jazma-e17c5.firebaseapp.com/__/auth/iframe')), `إطار الحساب حُمِّل (${log.frames.map(u => u.split('?')[0]).join(', ')})`);
+  const fr = await page.evaluate(() => { const f = document.querySelector('iframe[src*="/__/auth/iframe"]'); if (!f) return null; const b = f.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height), Math.round(b.top), f.getAttribute('aria-hidden')]; });
+  r.ok(fr && fr[0] <= 2 && fr[1] <= 2 && fr[2] < 0, `الإطار مخفي (${JSON.stringify(fr)})`);
+  r.ok(popup && popup.url().startsWith('https://jazma-e17c5.firebaseapp.com/__/auth/handler'), `نافذة Google فُتحت (${popup && popup.url().split('?')[0]})`);
+  // احتياط التنسيق: إطار بلا تنسيق مضمّن (إن منعته السياسة عند gapi الحقيقي) يبقى مخفياً بقاعدة style.css
+  const fb = await page.evaluate(() => new Promise(res => { const f = document.createElement('iframe'); f.src = 'https://jazma-e17c5.firebaseapp.com/__/auth/iframe?probe=1'; document.body.appendChild(f);
+    setTimeout(() => { const b = f.getBoundingClientRect(); res([Math.round(b.width), Math.round(b.height), Math.round(b.top)]); f.remove(); }, 300); }));
+  r.ok(fb[0] === 1 && fb[1] === 1 && fb[2] < 0, `إطار الحساب بلا تنسيق مضمّن مخفي بقاعدة css (${JSON.stringify(fb)})`);
+  if (popup) await popup.close();
+  await page.waitForFunction(() => { const e = document.getElementById('auth-error'); return e && !e.classList.contains('hidden') && e.textContent.trim(); }, null, { timeout: 15000 }).catch(() => {});
+  const err = await page.evaluate(() => document.getElementById('auth-error')?.textContent.trim());
+  if (VERBOSE) console.log('popup err:', err);
+  await settleNoViolations(r, page, log, 'زر Google');
+  r.ok(log.external.length === 0, `لا طلب لمضيف خارجي غير مزيَّف: ${log.external.slice(0, 5).join(' | ')}`);
+  await close();
+});
+
+scenario('websocket-only', async () => {
+  const r = suite('3.3د متصفح: القاعدة عبر WebSocket وحده — بعد فشل سابق لا ينتقل Firebase لـlong-polling (سكربتات من *.firebaseio.com)، ويعيد المحاولة بـWebSocket');
+  // (أ) أثر فشل سابق محفوظ (كإغلاق المتصفح للاتصال حين ينام التبويب): كان يبدأ بـlong-polling — الآن WebSocket مباشرة ويعمل
+  {
+    const { context, rtdb, log, close } = await makeContext(browser, { initLocalStorage: { 'firebase:previous_websocket_failure': 'true' } });
+    const page = await context.newPage();
+    await guestLogin(page, log);
+    await sleep(800);
+    r.ok(log.ws.length >= 1 && log.lp.length === 0, `بعد فشل سابق: WebSocket (${log.ws.length}) بلا long-polling (${log.lp.length})`);
+    r.ok(rtdb.root && rtdb.root.profiles && rtdb.root.profiles.userA, 'والدخول اكتمل عبره (ملف الضيف في القاعدة)');
+    await settleNoViolations(r, page, log, 'بعد فشل سابق');
+    await close();
+  }
+  // (ب) WebSocket ممنوع كلياً (شبكة مغلقة): يعيد المحاولة بـWebSocket ولا يحمّل سكربتات — الثمن الموثّق
+  {
+    const { context, log, close } = await makeContext(browser, { ws: 'fail', initLocalStorage: { 'firebase:previous_websocket_failure': 'true' } });
+    const page = await context.newPage();
+    await page.goto(APP);
+    await page.waitForSelector('#guest-btn', { state: 'visible', timeout: 20000 });
+    await page.click('#guest-btn');
+    for (let i = 0; i < 40 && log.ws.length < 2; i++) await sleep(250);
+    await sleep(1500);
+    r.ok(log.ws.length >= 2 && log.lp.length === 0, `WebSocket ممنوع: إعادة محاولة (${log.ws.length}) بلا long-polling (${log.lp.join(' | ')})`);
+    await settleNoViolations(r, page, log, 'WebSocket ممنوع');
+    await close();
+  }
+});
+
+for (const [dev, label] of [['Pixel 7', 'Android'], ['iPhone 13', 'iPhone']]) scenario('mobile-' + label, async () => {
+  const r = suite(`3.3د متصفح: الجوال (${label}) — Firebase يجهّز نافذة Google عند فتح الصفحة (gapi وإطار الحساب)، بلا مخالفة`);
+  const { context, log, close } = await makeContext(browser, { device: devices[dev] });
+  const page = await context.newPage();
+  await page.goto(APP);
+  await page.waitForSelector('#guest-btn', { state: 'visible', timeout: 20000 });
+  for (let i = 0; i < 40 && !log.frames.length; i++) await sleep(250);
+  r.ok(log.gapi.some(u => u.startsWith('https://apis.google.com/js/api.js')) && log.frames.some(u => u.includes('/__/auth/iframe')),
+    `عند الفتح: gapi (${log.gapi.length}) وإطار الحساب (${log.frames.length})`);
+  const fr = await page.evaluate(() => { const f = document.querySelector('iframe[src*="/__/auth/iframe"]'); if (!f) return null; const b = f.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height), Math.round(b.top)]; });
+  r.ok(fr && fr[0] <= 2 && fr[1] <= 2 && fr[2] < 0, `والإطار مخفي (${JSON.stringify(fr)})`);
+  await guestLoginFromHere(page, log);
+  r.ok(await page.evaluate(() => !!document.querySelector('canvas') || document.querySelectorAll('#mode-cards .mode-card').length > 0), 'دخول الضيف على الجوال');
+  await settleNoViolations(r, page, log, label);
+  await close();
+});
+
+scenario('frame-guard', async () => {
+  const r = suite('3.3د متصفح: اللعبة داخل إطار في صفحة موقع آخر تُخفى (بديل frame-ancestors الذي لا يعمل في meta)');
+  const { context, log, close } = await makeContext(browser);
+  const page = await context.newPage();
+  await page.goto(`${OTHER}/evil.html`);
+  const fr = page.frames().find(f => f.url().startsWith(APP)) || await (async () => { for (let i = 0; i < 40; i++) { await sleep(250); const f = page.frames().find(x => x.url().startsWith(APP)); if (f) return f; } return null; })();
+  r.ok(!!fr, 'الصفحة الغريبة حمّلت اللعبة في إطار');
+  if (fr) {
+    await fr.waitForFunction(() => document.documentElement.hidden === true, null, { timeout: 15000 }).catch(() => {});
+    const st = await fr.evaluate(() => ({ hidden: document.documentElement.hidden, disp: getComputedStyle(document.documentElement).display }));
+    r.ok(st.hidden === true && st.disp === 'none', `اللعبة في الإطار مخفية (${JSON.stringify(st)})`);
+  }
+  const top = await context.newPage(); await top.goto(APP); await top.waitForSelector('#guest-btn', { state: 'visible', timeout: 20000 });
+  r.ok(await top.evaluate(() => document.documentElement.hidden === false && getComputedStyle(document.documentElement).display !== 'none'), 'وفتحها مباشرة ظاهر');
+  await close();
+});
+
+scenario('service-worker', async () => {
+  const r = suite('3.3د متصفح: service worker يُسجَّل ويتحكّم بالصفحة، وفتحها من خلاله بالسياسة نفسها بلا مخالفة');
+  const { context, log, close } = await makeContext(browser, { sw: 'allow' });
+  const page = await context.newPage();
+  await page.goto(APP);
+  await page.waitForSelector('#guest-btn', { state: 'visible', timeout: 20000 });
+  const sw = await page.evaluate(() => Promise.race([navigator.serviceWorker.ready.then(r => r.active && r.active.scriptURL), new Promise(r => setTimeout(() => r(null), 8000))]));
+  r.ok(sw && sw.endsWith('/jazma/service-worker.js'), `service worker فعّال (${sw})`);
+  await page.reload();
+  await page.waitForSelector('#guest-btn', { state: 'visible', timeout: 20000 });
+  const ctl = await page.evaluate(() => ({ c: !!navigator.serviceWorker.controller, pixi: window.PIXI && PIXI.VERSION }));
+  r.ok(ctl.c && ctl.pixi === '8.1.0', `الصفحة تحت تحكّمه وpixi يُحمَّل من خلاله (${JSON.stringify(ctl)})`);
+  await settleNoViolations(r, page, log, 'service worker');
+  await close();
+});
+
+scenario('blocks', async () => {
+  const r = suite('3.3د متصفح: Chromium يمنع فعلاً — سكربت مضمّن أو غريب، eval، صورة/اتصال/إطار غريب، style="…"، <style>، <base>، عامل blob:');
+  const { context, log, close } = await makeContext(browser);
+  const page = await context.newPage();
+  await page.goto(APP);
+  await page.waitForSelector('#guest-btn', { state: 'visible', timeout: 20000 });
+  await sleep(500);
+  await page.evaluate(() => { window.__csp = []; });
+  const out = await page.evaluate(async () => {
+    const res = {}, wait = ms => new Promise(r => setTimeout(r, ms));
+    const load = (el) => new Promise(r => { el.onload = () => r('load'); el.onerror = () => r('error'); setTimeout(() => r('timeout'), 1500); });
+    const s = document.createElement('script'); s.textContent = 'window.__inline = 1;'; document.body.appendChild(s); res.inline = window.__inline === 1 ? 'ran' : 'blocked';
+    // eval من شيفرة الصفحة نفسها (ملف من الموقع) — تقييم أدوات المطوّر (page.evaluate) معفى من فحص eval في Chromium
+    { const x = document.createElement('script'); x.src = '/jazma/__csp_probe__/codegen.js'; const p = load(x); document.body.appendChild(x); await p; await wait(150);
+      Object.assign(res, window.__codegen || { eval: 'no-probe' }); }
+    for (const [k, u] of [['evilScript', 'https://evil.example/x.js'], ['gstaticOther', 'https://www.gstatic.com/other/x.js'], ['cdn', 'https://cdn.jsdelivr.net/npm/pixi.js@8.1.0/dist/pixi.min.js'],
+      ['fbJsonp', 'https://evil-default-rtdb.firebaseio.com/x.json?callback=alert'], ['gapiClient', 'https://apis.google.com/js/client.js?onload=x'],
+      ['fbOldSdk', 'https://www.gstatic.com/firebasejs/9.0.0/firebase-app.js']]) {
+      const x = document.createElement('script'); x.src = u; const p = load(x); document.body.appendChild(x); res[k] = await p; }
+    const img = new Image(); const pi = load(img); img.src = 'https://evil.example/p.png'; res.img = await pi;
+    const img2 = new Image(); const pi2 = load(img2); img2.src = 'https://lh3.googleusercontent.com/a/photo=s96'; res.googlePhoto = await pi2;
+    try { await fetch('https://evil.example/collect'); res.fetch = 'sent'; } catch (e) { res.fetch = e.name; }
+    try { await fetch('https://storage.googleapis.com/bucket/x'); res.fetchGcs = 'sent'; } catch (e) { res.fetchGcs = e.name; }
+    try { const w = new WebSocket('wss://evil.example/ws'); res.ws = await new Promise(r => { w.onerror = () => r('error'); w.onopen = () => r('open'); setTimeout(() => r('timeout'), 1500); }); } catch (e) { res.ws = e.name; }
+    const d = document.createElement('div'); d.setAttribute('style', 'color: rgb(1, 2, 3)'); document.body.appendChild(d); res.styleAttr = getComputedStyle(d).color;
+    const d2 = document.createElement('div'); d2.innerHTML = '<span style="color: rgb(1, 2, 3)">x</span>'; document.body.appendChild(d2); res.innerStyle = getComputedStyle(d2.firstChild).color;
+    const st = document.createElement('style'); st.textContent = '#csp-probe{color: rgb(1, 2, 3)}'; document.head.appendChild(st);
+    const d3 = document.createElement('div'); d3.id = 'csp-probe'; document.body.appendChild(d3); res.styleEl = getComputedStyle(d3).color;
+    const d4 = document.createElement('div'); d4.style.color = 'rgb(1, 2, 3)'; d4.style.cssText += ';width: 7px'; document.body.appendChild(d4); res.cssom = getComputedStyle(d4).color + ' ' + getComputedStyle(d4).width;
+    const f = document.createElement('iframe'); f.src = 'https://evil.example/'; document.body.appendChild(f);
+    const fl = document.createElement('iframe'); fl.src = 'https://s-x.firebaseio.com/.lp?dframe=t'; document.body.appendChild(fl);
+    // object من الموقع نفسه: object-src 'none' يمنعه (لو سقط التوجيه لسمحه default-src 'self')
+    const ob = document.createElement('object'); ob.data = '/jazma/images/google.svg'; ob.type = 'image/svg+xml'; document.body.appendChild(ob);
+    // ما لا توجيه خاصاً له يرجع إلى default-src: prefetch لموقع غريب
+    const pf = document.createElement('link'); pf.rel = 'prefetch'; pf.href = 'https://evil.example/prefetch.js'; document.head.appendChild(pf);
+    const fj = document.createElement('iframe'); fj.src = 'javascript:parent.__jsurl=1'; document.body.appendChild(fj);
+    const b = document.createElement('base'); b.href = 'https://evil.example/'; document.head.appendChild(b); res.base = document.baseURI.startsWith('https://evil.example') ? 'changed' : 'kept';
+    try { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(1)'], { type: 'text/javascript' }))); res.blobWorker = await new Promise(r => { w.onmessage = () => r('ran'); w.onerror = () => r('error'); setTimeout(() => r('timeout'), 1500); }); } catch (e) { res.blobWorker = e.name; }
+    const a = document.createElement('a'); a.href = 'javascript:window.__href=1'; document.body.appendChild(a); a.click();
+    await wait(800);
+    res.jsurl = window.__jsurl === 1 || window.__href === 1 ? 'ran' : 'blocked';
+    return res;
+  });
+  const v = await violations(page);
+  const dirs = v.map(x => x.d + ' ' + x.u);
+  const has = (d, u) => v.some(x => x.d === d && (u === undefined || x.u.startsWith(u)));
+  r.ok(out.inline === 'blocked' && has('script-src-elem', 'inline'), `سكربت مضمّن ممنوع (${out.inline})`);
+  r.ok(out.eval === 'EvalError' && out.fn === 'EvalError' && out.strTimeout === 'blocked' && has('script-src', 'eval'), `eval وnew Function وsetTimeout بنص ممنوعة (${out.eval}/${out.fn}/${out.strTimeout})`);
+  r.ok(out.evilScript === 'error' && out.gstaticOther === 'error' && out.cdn === 'error' && has('script-src-elem', 'https://evil.example') && has('script-src-elem', 'https://www.gstatic.com/other'),
+    `سكربت من موقع غريب، وجزء آخر من gstatic، وpixi من jsdelivr — ممنوعة (${out.evilScript}/${out.gstaticOther}/${out.cdn})`);
+  r.ok(has('script-src-elem', 'https://evil-default-rtdb.firebaseio.com') && has('script-src-elem', 'https://apis.google.com/js/client.js') && has('script-src-elem', 'https://www.gstatic.com/firebasejs/9.0.0'),
+    `سكربت من قاعدة Firebase غريبة (?callback=)، وأداة أخرى من apis.google.com، ونسخة Firebase أخرى — ممنوعة (${out.fbJsonp}/${out.gapiClient}/${out.fbOldSdk})`);
+  r.ok(has('frame-src', 'https://s-x.firebaseio.com'), 'إطار من خادم قاعدة Firebase ممنوع (long-polling مُطفأ)');
+  r.ok(has('object-src', 'http://127.0.0.1'), 'object ولو من الموقع نفسه ممنوع (object-src none)');
+  r.ok(v.some(x => (x.d === 'default-src' || x.d === 'prefetch-src') && x.u.startsWith('https://evil.example/prefetch')), `ما يرجع لـdefault-src (prefetch) من موقع غريب ممنوع (${dirs.filter(d => /prefetch/.test(d)).join(',') || 'لا مخالفة'})`);
+  r.ok(out.img === 'error' && has('img-src', 'https://evil.example') && out.googlePhoto === 'load', `صورة غريبة ممنوعة، وصورة حساب Google مسموحة (${out.img}/${out.googlePhoto})`);
+  r.ok(out.fetch === 'TypeError' && out.fetchGcs === 'TypeError' && has('connect-src', 'https://evil.example') && has('connect-src', 'https://storage.googleapis.com'),
+    `إرسال بيانات لموقع غريب (ولو googleapis آخر) ممنوع (${out.fetch}/${out.fetchGcs})`);
+  r.ok(has('connect-src', 'wss://evil.example'), `WebSocket غريب ممنوع (${out.ws})`);
+  r.ok(out.styleAttr !== 'rgb(1, 2, 3)' && out.innerStyle !== 'rgb(1, 2, 3)' && out.styleEl !== 'rgb(1, 2, 3)' && has('style-src-attr') && has('style-src-elem'),
+    `style="…" و<style> لا تُطبَّق (${out.styleAttr}/${out.innerStyle}/${out.styleEl})`);
+  r.ok(out.cssom === 'rgb(1, 2, 3) 7px', `التنسيق من JS (element.style) مسموح — ما تستعمله اللعبة (${out.cssom})`);
+  r.ok(has('frame-src', 'https://evil.example'), 'إطار من موقع غريب ممنوع');
+  r.ok(out.jsurl === 'blocked', `روابط javascript: لا تعمل (${out.jsurl})`);
+  r.ok(out.base === 'kept' && has('base-uri'), `<base> لا يغيّر عنوان الصفحة (${out.base})`);
+  r.ok(out.blobWorker !== 'ran' && has('worker-src', 'blob'), `عامل من blob: ممنوع (${out.blobWorker})`);
+  r.ok(log.external.filter(u => /evil\.example|storage\.googleapis|cdn\.jsdelivr|gstatic\.com\/other/.test(u)).length === 0,
+    `لا طلب ممنوع وصل للشبكة: ${log.external.join(' | ')}`);
+  if (VERBOSE) console.log(out, dirs);
+  await close();
+});
+
+for (const [name, fn] of SCEN) {
+  if (ONLY && !name.includes(ONLY)) continue;
+  const t0 = Date.now();
+  try { await fn(); } catch (e) { const r = suite(`3.3د متصفح: ${name}`); r.ok(false, 'خطأ: ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+  if (VERBOSE) console.log(`  (${name}: ${Date.now() - t0}ms)`);
+}
+await browser.close(); files.close(); other.close(); wsTls.close(); fs.rmSync(CERT_DIR, { recursive: true, force: true });
+console.log('\n🛡️ CSP في Chromium الحقيقي (3.3د)');
+for (const r of results) {
+  console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);
+  r.notes.forEach(n => console.log('     ' + n));
+  if (r.fail) failed++;
+}
+console.log(failed ? `\n❌ فشل ${failed}` : '\n✅ كل فحوص CSP في المتصفح نجحت');
+process.exit(failed ? 1 : 0);

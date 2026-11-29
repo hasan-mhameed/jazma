@@ -1,20 +1,20 @@
 // 📄 boardRenderer.js — v18.0 (Living Board — clean architecture)
 // طبقات منظمة + ticker مركزي + نظام جاهز للعناصر الخاصة
 
-import { state }                              from "../core/state.js?v=1795826993";
-import { makeKey }                            from "../utils.js?v=1795826993";
-import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1795826993";
-import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1795826993";
-import { endGame }                            from "./gameEnd.js?v=1795826993";
-import { audioManager }                       from "../audio/audioManager.js?v=1795826993";
-import { checkSquaresAround }                 from "../core/logic.js?v=1795826993";
-import { onlineManager }                      from "../firebase.js?v=1795826993";
-import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1795826993";
-import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower } from "../core/powers.js?v=1795826993";
-import { refreshInventory } from "./powersUI.js?v=1795826993";
-import { maybeShowTutorial } from "./powerTutorial.js?v=1795826993";
-import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank } from "./turnTimer.js?v=1795826993";
-import { resetMatchCoins, addMatchCoins } from "../core/wallet.js?v=1795826993";
+import { state }                              from "../core/state.js?v=1795916532";
+import { makeKey }                            from "../utils.js?v=1795916532";
+import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1795916532";
+import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1795916532";
+import { endGame }                            from "./gameEnd.js?v=1795916532";
+import { audioManager }                       from "../audio/audioManager.js?v=1795916532";
+import { checkSquaresAround }                 from "../core/logic.js?v=1795916532";
+import { onlineManager }                      from "../firebase.js?v=1795916532";
+import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1795916532";
+import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower } from "../core/powers.js?v=1795916532";
+import { refreshInventory } from "./powersUI.js?v=1795916532";
+import { maybeShowTutorial } from "./powerTutorial.js?v=1795916532";
+import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank } from "./turnTimer.js?v=1795916532";
+import { resetMatchCoins, addMatchCoins } from "../core/wallet.js?v=1795916532";
 
 // ═══════════════════════════════════════════════════════
 //  الحالة العامة
@@ -94,6 +94,8 @@ export async function initBoard(cfg, ai = null) {
     canvasEl = fresh;
   }
 
+  // 3.3د: pixi من lib/ مع حزمته "بلا eval" (سياسة CSP بلا unsafe-eval). اللوحة رسوم ونصوص فقط؛ تحميل صور بـPIXI.Assets أو
+  // Texture.from(رابط) يحتاج عمّالاً من blob: (تمنعها worker-src) → Assets.setPreferences({ preferWorkers: false })، وHTMLText يحتاج تنسيقاً مضمّناً
   app = new PIXI.Application();
   await app.init({
     canvas: canvasEl,

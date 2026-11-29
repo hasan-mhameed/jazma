@@ -1,8 +1,8 @@
 // 📄 ui/authUI.js
 // واجهة تسجيل الدخول والتسجيل
 import { signInWithGoogle, logout, registerWithEmail, signInWithEmail,
-         loginAsGuest, upgradeGuestWithGoogle, upgradeGuestWithEmail, isGuest } from "../auth.js?v=1795826993";
-import { freshPage } from "../session.js?v=1795826993";
+         loginAsGuest, upgradeGuestWithGoogle, upgradeGuestWithEmail, isGuest } from "../auth.js?v=1795916532";
+import { freshPage } from "../session.js?v=1795916532";
 
 function getAuthError(code) {
   const errors = {
@@ -154,22 +154,23 @@ function showUpgradeModal() {
 
   const modal = document.createElement("div");
   modal.id    = "upgrade-modal";
+  // 3.3د: بلا style="…" (تمنعه CSP) — التنسيق في css/style.css
   modal.innerHTML = `
     <div id="upgrade-box">
       <h2>🚀 أنشئ حسابك</h2>
       <p class="upgrade-subtitle">حافظ على إحصائياتك والعب أونلاين مع أصدقائك</p>
 
-      <button id="upgrade-google-btn" class="btn-google" style="width:100%;margin-bottom:12px">
+      <button id="upgrade-google-btn" class="btn-google">
         <img src="/jazma/images/google.svg" alt="Google" width="18"/> ترقية بـ Google
       </button>
 
       <div class="auth-divider">— أو بإيميل —</div>
-      <input id="upgrade-name"     type="text"     placeholder="الاسم" style="width:100%;margin-bottom:8px"/>
-      <input id="upgrade-email"    type="email"    placeholder="الإيميل" style="width:100%;margin-bottom:8px"/>
-      <input id="upgrade-password" type="password" placeholder="كلمة السر (8+ حرف، رقم، رمز)" style="width:100%;margin-bottom:8px"/>
-      <button id="upgrade-email-btn" class="btn-primary" style="width:100%">إنشاء حساب</button>
-      <p id="upgrade-error" class="auth-error hidden" style="margin-top:8px"></p>
-      <button id="upgrade-close" style="margin-top:12px;background:none;border:none;color:#666;cursor:pointer;width:100%">لاحقاً</button>
+      <input id="upgrade-name"     type="text"     placeholder="الاسم"/>
+      <input id="upgrade-email"    type="email"    placeholder="الإيميل"/>
+      <input id="upgrade-password" type="password" placeholder="كلمة السر (8+ حرف، رقم، رمز)"/>
+      <button id="upgrade-email-btn" class="btn-primary">إنشاء حساب</button>
+      <p id="upgrade-error" class="auth-error hidden"></p>
+      <button id="upgrade-close">لاحقاً</button>
     </div>`;
 
   document.body.appendChild(modal);

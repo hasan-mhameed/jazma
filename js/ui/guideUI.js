@@ -1,9 +1,9 @@
 // 📄 ui/guideUI.js
 // دليل الأدوات — نافذة تعرض كل العناصر والقدرات ووظائفها
 
-import { GUIDE_ITEMS } from "./guideData.js?v=1795826993";
-import { getPowerIcon } from "./powerIcons.js?v=1795826993";
-import { esc } from "./safeText.js?v=1795826993";
+import { GUIDE_ITEMS } from "./guideData.js?v=1795916532";
+import { getPowerIcon } from "./powerIcons.js?v=1795916532";
+import { esc } from "./safeText.js?v=1795916532";
 
 let _built = false;
 
@@ -60,12 +60,17 @@ function buildOverlay() {
       <div class="gc-info">
         <div class="gc-top">
           <span class="gc-name">${esc(item.name)}</span>
-          <span class="gc-kind" style="background:${esc(item.kindColor)}22;color:${esc(item.kindColor)};border:1px solid ${esc(item.kindColor)}55;">${esc(item.kind)}</span>
+          <span class="gc-kind">${esc(item.kind)}</span>
         </div>
         <div class="gc-desc">${esc(item.desc)}</div>
         <div class="gc-how">🎯 ${esc(item.how)}</div>
       </div>
     `;
+    // 3.3د: ألوان النوع من JS لا من style="…" (تمنعه CSP)
+    const kind = card.querySelector('.gc-kind');
+    kind.style.background = item.kindColor + '22';
+    kind.style.color = item.kindColor;
+    kind.style.border = '1px solid ' + item.kindColor + '55';
     body.appendChild(card);
   });
 

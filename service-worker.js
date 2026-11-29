@@ -1,5 +1,5 @@
 // 📄 service-worker.js — v14.2
-const CACHE_NAME = "jazma-v1795826993";
+const CACHE_NAME = "jazma-v1795916532";
 
 // نكاش الـ static assets فقط — JS بيتحمل من الشبكة دايماً عشان الـ ?v= يشتغل
 const STATIC_ASSETS = [
@@ -43,6 +43,24 @@ self.addEventListener("fetch", (e) => {
   let url;
   try { url = new URL(req.url); } catch { return; }
   if (url.origin !== self.location.origin) return;
+
+  // الصفحة والتنسيق → من الشبكة أولاً وبلا نسخة ذاكرة المتصفح (تُسأل GitHub إن تغيّرت)، والمحفوظ إن انقطعت. مراجعة 3.3د:
+  // كانت index.html (وفيها سياسة CSP) وstyle.css من المحفوظ أولاً — فأول فتح بعد كل نشر يجمع الصفحة القديمة وسياستها
+  // وتنسيقها مع JS الجديد. (وكل ملفات css — ولو برقم ?v= ثابت لا يغيّره bump.sh)
+  const isPage = req.mode === "navigate" || url.pathname.endsWith("/") || url.pathname.endsWith(".html");
+  if (isPage || url.pathname.endsWith(".css")) {
+    const fresh = new Request(url.href, { cache: "no-cache", credentials: "same-origin" });
+    e.respondWith(
+      fetch(fresh)
+        .then(res => (res.redirected ? Response.redirect(res.url, 302) : res))   // التنقّل لا يقبل استجابة محوَّلة
+        .catch(() => fetch(req))   // الطلب الأصلي (تحويلات المتصفح نفسه — لو انتقل الموقع يوماً لنطاق آخر)
+        // انقطاع: المحفوظ — والصفحة بأي ?… تُقدَّم من نسختها المحفوظة
+        .catch(() => caches.match(req, isPage ? { ignoreSearch: true } : undefined)
+          .then(res => res || (isPage ? caches.match("/jazma/index.html") : undefined)))
+        .then(res => res || Response.error(), () => Response.error())
+    );
+    return;
+  }
 
   // ملفات JS (وmanifest.json) → من الشبكة دايماً عشان الـ ?v= يشتغل، والمحفوظ إن انقطعت
   if (url.pathname.includes(".js")) {

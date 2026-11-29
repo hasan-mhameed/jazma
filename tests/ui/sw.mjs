@@ -16,34 +16,34 @@ function checker(title) {
 }
 
 // بيئة service worker وهمية: net = 'ok' | 'fail'، cache = خريطة url → استجابة، cacheThrows = caches.match يرفض
-export function loadSW(source, { net = 'ok', cache = {}, cacheThrows = false } = {}) {
+export function loadSW(source, { net = 'ok', cache = {}, cacheThrows = false, redirected = false } = {}) {
   const listeners = {};
   const ERR = { kind: 'network-error' };
-  class Response { static error() { return ERR; } }
+  class Response { static error() { return ERR; } static redirect(url, status) { return { kind: 'redirect', url, status }; } }
   class Request { constructor(url, init = {}) { this.url = url; this.cache = init.cache; } }
   const added = [];
   const caches = {
-    match: (req) => cacheThrows ? Promise.reject(new Error('cache')) : Promise.resolve(cache[req.url]),
+    match: (req, opt) => { const u = typeof req === 'string' ? new URL(req, ORIGIN).href : req.url; return cacheThrows ? Promise.reject(new Error('cache')) : Promise.resolve(cache[u] ?? (opt && opt.ignoreSearch ? cache[u.split('?')[0]] : undefined)); },
     open: () => Promise.resolve({ addAll: (list) => { added.push(...list); return Promise.resolve(); } }), keys: () => Promise.resolve([]), delete: () => Promise.resolve(true),
   };
-  const fetched = [];
-  const fetch = (req) => { fetched.push(req.url); return net === 'ok' ? Promise.resolve({ kind: 'net', url: req.url }) : Promise.reject(new TypeError('Failed to fetch')); };
+  const fetched = [], fetchedReq = [];
+  const fetch = (req) => { fetched.push(req.url); fetchedReq.push(req); return net === 'ok' ? Promise.resolve(redirected ? { kind: 'net', url: req.url + 'x/', redirected: true } : { kind: 'net', url: req.url }) : Promise.reject(new TypeError('Failed to fetch')); };
   const self = { location: { origin: ORIGIN }, addEventListener: (t, f) => { listeners[t] = f; }, skipWaiting() {}, clients: { claim() {} } };
   vm.runInNewContext(source, { self, caches, fetch, Response, Request, URL, Promise, console });
   // حدث fetch: { responded, value | rejected } — respondWith بوعد يرفض أو يعطي undefined هو الخلل نفسه
-  const dispatch = async (url, method = 'GET') => {
+  const dispatch = async (url, method = 'GET', mode = undefined) => {
     let p = null;
-    listeners.fetch({ request: { url, method }, respondWith: (x) => { p = Promise.resolve(x); } });
+    listeners.fetch({ request: { url, method, mode }, respondWith: (x) => { p = Promise.resolve(x); } });
     if (!p) return { responded: false, fetched };
     try { return { responded: true, value: await p, fetched }; } catch (e) { return { responded: true, rejected: e, fetched }; }
   };
   // التثبيت: ما يُحفظ وكيف يُطلب
   const install = async () => { if (!listeners.install) return added; let p = null; listeners.install({ waitUntil: (x) => { p = x; } }); await p; return added; };
-  return { dispatch, install, ERR, fetched };
+  return { dispatch, install, ERR, fetched, fetchedReq };
 }
 
 export async function swFetchHandler(source = readFileSync(SW_FILE, 'utf8')) {
-  const r = checker('3.3ج-5ج: service worker — لا "Failed to convert value to Response": فشل الشبكة بلا نسخة = خطأ شبكة عادي، وطلبات Firebase وGoogle وغير GET لا تُلمس');
+  const r = checker('3.3ج-5ج: service worker — لا "Failed to convert value to Response": فشل الشبكة بلا نسخة = خطأ شبكة عادي، وطلبات Firebase وGoogle وغير GET لا تُلمس؛ والصفحة والتنسيق من الشبكة أولاً (3.3د)');
   const valid = (res) => res.responded && !res.rejected && res.value !== undefined && res.value !== null;
   {
     const sw = loadSW(source, { net: 'fail' });
@@ -55,7 +55,7 @@ export async function swFetchHandler(source = readFileSync(SW_FILE, 'utf8')) {
   {
     const sw = loadSW(source, { net: 'fail', cache: { [ORIGIN + '/jazma/js/a.js']: { kind: 'cached' }, [ORIGIN + '/jazma/index.html']: { kind: 'cached' } } });
     r.ok((await sw.dispatch(ORIGIN + '/jazma/js/a.js')).value?.kind === 'cached', 'JS والشبكة مقطوعة → النسخة المحفوظة');
-    r.ok((await sw.dispatch(ORIGIN + '/jazma/index.html')).value?.kind === 'cached', 'الصفحة → من المحفوظ أولاً');
+    r.ok((await sw.dispatch(ORIGIN + '/jazma/index.html')).value?.kind === 'cached', 'الصفحة والشبكة مقطوعة → النسخة المحفوظة');
   }
   {
     const sw = loadSW(source, { net: 'ok', cache: { [ORIGIN + '/jazma/js/a.js']: { kind: 'cached' } } });
@@ -79,6 +79,23 @@ export async function swFetchHandler(source = readFileSync(SW_FILE, 'utf8')) {
     const post = await sw.dispatch(ORIGIN + '/jazma/js/a.js', 'POST');
     r.ok(!post.responded, 'طلب غير GET لا يُعترض');
     r.ok(sw.fetched.length === 0, 'ولم يُرسل المعالج أياً منها بنفسه');
+  }
+  {
+    // (مراجعة 3.3د) الصفحة (وفيها سياسة CSP) والتنسيق من الشبكة أولاً بلا نسخة ذاكرة المتصفح — لا index.html قديمة مع JS جديد
+    const cached = { [ORIGIN + '/jazma/index.html']: { kind: 'cached' }, [ORIGIN + '/jazma/']: { kind: 'cached' }, [ORIGIN + '/jazma/css/style.css']: { kind: 'cached' },
+      [ORIGIN + '/jazma/css/nature-theme.css?v=69']: { kind: 'cached' } };
+    const sw = loadSW(source, { net: 'ok', cache: cached });
+    const page = await sw.dispatch(ORIGIN + '/jazma/index.html'), root = await sw.dispatch(ORIGIN + '/jazma/', 'GET', 'navigate'), css = await sw.dispatch(ORIGIN + '/jazma/css/style.css');
+    r.ok(page.value?.kind === 'net' && root.value?.kind === 'net' && css.value?.kind === 'net', 'الصفحة والتنسيق والشبكة سليمة → من الشبكة (لا المحفوظ القديم)');
+    r.ok(sw.fetchedReq.length === 3 && sw.fetchedReq.every(q => q.cache === 'no-cache'), 'ويُسأل الخادم إن تغيّرت (cache: no-cache — لا نسخة ذاكرة المتصفح)');
+    r.ok((await sw.dispatch(ORIGIN + '/jazma/css/nature-theme.css?v=69')).value?.kind === 'net', 'ملف css برقم إصدار ثابت (لا يغيّره bump.sh) → من الشبكة أيضاً (مراجعة 3.3د الثانية)');
+    const off = loadSW(source, { net: 'fail', cache: { [ORIGIN + '/jazma/index.html']: { kind: 'cached-index' }, [ORIGIN + '/jazma/']: { kind: 'cached-root' } } });
+    r.ok((await off.dispatch(ORIGIN + '/jazma/?from=pwa', 'GET', 'navigate')).value?.kind === 'cached-root'
+      && (await off.dispatch(ORIGIN + '/jazma/x.html', 'GET', 'navigate')).value?.kind === 'cached-index',
+      'انقطاع: الصفحة بـ?… من نسختها المحفوظة، وأي صفحة أخرى من index.html المحفوظة');
+    r.ok(off.fetched.length === 4, `وقبل المحفوظ يُجرَّب الطلب الأصلي أيضاً (تحويلات المتصفح نفسه) — طلبات ${off.fetched.length}`);
+    const rd = await loadSW(source, { net: 'ok', redirected: true }).dispatch(ORIGIN + '/jazma/', 'GET', 'navigate');
+    r.ok(rd.value?.kind === 'redirect' && rd.value.status === 302, 'استجابة محوَّلة للصفحة → تحويل (التنقّل لا يقبل استجابة محوَّلة)');
   }
   {
     // (مراجعة ج-5ج) التثبيت يحفظ الملفات الثابتة من الشبكة لا من ذاكرة المتصفح (index.html قديمة كانت تبقى حتى الإصدار التالي)

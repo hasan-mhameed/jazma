@@ -2,6 +2,10 @@
 <html lang="ar" dir="rtl">
   <head>
     <meta charset="utf-8" />
+    <!-- 3.3د: سياسة أمان المحتوى (CSP) — المتصفح لا يشغّل ولا يحمّل إلا من هذه المصادر. شرح كل مصدر في tests/ui/csp.mjs.
+         أي مصدر جديد (مكتبة، خط، صورة من موقع آخر، ترقية حزمة Firebase) يُضاف هنا وإلا يمنعه المتصفح.
+         وتفعيل reCAPTCHA أو App Check في إعدادات Firebase يحتاج إضافة نطاقاتهما هنا أولاً، وإلا يتعطّل الدخول. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/10.12.0/ https://apis.google.com/js/api.js https://apis.google.com/_/scs/; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://*.firebaseio.com; img-src 'self' data: https://*.googleusercontent.com; style-src 'self'; font-src 'self'; media-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src https://jazma-e17c5.firebaseapp.com; object-src 'none'; base-uri 'none'; form-action 'self'" />
 
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#7c6af7"/>
@@ -51,7 +55,7 @@
             <input id="register-name"     type="text"     placeholder="الاسم" maxlength="20" autocomplete="name"/>
             <input id="register-email"    type="email"    placeholder="الإيميل" autocomplete="email"/>
             <input id="register-password" type="password" placeholder="كلمة السر (8+ حرف، رقم، رمز)" autocomplete="new-password"/>
-            <div id="password-strength" style="font-size:0.85rem;margin-top:-6px;margin-bottom:10px;min-height:18px;text-align:right;"></div>
+            <div id="password-strength"></div>
             <button id="email-register-btn" class="btn-primary btn-auth">إنشاء حساب</button>
           </div>
 
@@ -228,7 +232,7 @@
               <span class="tt-switch" id="tt-switch"></span>
               <input id="turn-timer-toggle" type="checkbox" hidden/>
             </label>
-            <div id="timer-mode-row" class="chip-row hidden" style="margin-top:8px;"></div>
+            <div id="timer-mode-row" class="chip-row hidden"></div>
           </div>
 
           <button id="start-game" class="btn-primary">🚀 ابدأ اللعبة</button>
@@ -493,7 +497,9 @@
       </div>
     </main>
 
-    <script src="https://cdn.jsdelivr.net/npm/pixi.js@8.1.0/dist/pixi.min.js"></script>
-    <script type="module" src="js/main.js?v=1795826993" defer></script>
+    <!-- 3.3د: pixi من ملفات اللعبة نفسها (لا من موقع آخر). الثاني يجعله يعمل بلا eval (تمنعه CSP) -->
+    <script src="lib/pixi.min.js?v=8.1.0"></script>
+    <script src="lib/pixi-unsafe-eval.min.js?v=8.1.0"></script>
+    <script type="module" src="js/main.js?v=1795916532" defer></script>
   </body>
 </html>

@@ -11,6 +11,7 @@ import { APP_ALL } from './app.mjs';
 import { RULES_ALL } from './rules.mjs';
 import { SW_ALL } from './sw.mjs';
 import { ROOMCODE_ALL } from './roomCode.mjs';
+import { CSP_ALL } from './csp.mjs';
 
 const only = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7);
 let bad = 0;
@@ -37,10 +38,10 @@ for (const t of RULES_ALL) {
   if (r.fail) bad++;
 }
 
-console.log('\n⚙️ service worker (3.3ج-5ج) ورقم الغرفة (3.3ج-6)');
-for (const t of [...SW_ALL, ...ROOMCODE_ALL]) {
+console.log('\n⚙️ service worker (3.3ج-5ج) ورقم الغرفة (3.3ج-6) وسياسة CSP (3.3د)');
+for (const t of [...SW_ALL, ...ROOMCODE_ALL, ...CSP_ALL]) {
   const r = await t();
-  if (only && !r.title.includes(only) && only !== 'sw') continue;
+  if (only && !r.title.includes(only) && only !== 'sw' && !(only === 'csp' && r.title.startsWith('3.3د'))) continue;
   console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);
   r.notes.forEach(n => console.log('     ' + n));
   if (r.fail) bad++;

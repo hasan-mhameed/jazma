@@ -1,7 +1,7 @@
 // 📄 ui/achievementsUI.js
-import { ACHIEVEMENTS, getUnlocked } from "../achievements.js?v=1795826993";
-import { getCurrentUser } from "../auth.js?v=1795826993";
-import { esc } from "./safeText.js?v=1795826993";
+import { ACHIEVEMENTS, getUnlocked } from "../achievements.js?v=1795916532";
+import { getCurrentUser } from "../auth.js?v=1795916532";
+import { esc } from "./safeText.js?v=1795916532";
 
 export function showAchievementPopup(key) {
   const def = ACHIEVEMENTS[key];
@@ -57,7 +57,9 @@ function renderAchievements(unlocked, container) {
   header.className = 'ach-progress-wrap';
   header.innerHTML = `
     <div class="ach-progress-label">${esc(doneCount)} / ${esc(total)} إنجاز</div>
-    <div class="ach-progress-bar"><div class="ach-progress-fill" style="width:${pct}%"></div></div>`;
+    <div class="ach-progress-bar"><div class="ach-progress-fill"></div></div>`;
+  // 3.3د: العرض من JS لا من style="…" (تمنعه CSP)
+  header.querySelector('.ach-progress-fill').style.width = pct + '%';
   container.appendChild(header);
 
   const grid = document.createElement('div');

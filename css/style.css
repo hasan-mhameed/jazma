@@ -2293,3 +2293,17 @@ h1 {
 
 /* 3.3ج-6: كود الغرفة الجماعية (K7Q4-M3XP) من اليسار */
 #multi-code-display { direction: ltr; }
+
+/* 3.3د: كانت تنسيقاً مضمّناً (style="…") — تمنعه سياسة CSP، فصارت هنا بالقيم نفسها */
+#password-strength { font-size: 0.85rem; margin-top: -6px; margin-bottom: 10px; min-height: 18px; text-align: right; }
+#timer-mode-row { margin-top: 8px; }
+#upgrade-box #upgrade-google-btn { width: 100%; margin-bottom: 12px; }
+#upgrade-box #upgrade-name, #upgrade-box #upgrade-email, #upgrade-box #upgrade-password { width: 100%; margin-bottom: 8px; }
+#upgrade-box #upgrade-email-btn { width: 100%; }
+#upgrade-box #upgrade-error { margin-top: 8px; }
+#upgrade-box #upgrade-close { margin-top: 12px; background: none; border: none; color: #666; cursor: pointer; width: 100%; }
+#winner-details .exit-badge { font-size: 0.8rem; background: rgba(248,113,113,0.2); color: #fca5a5; padding: 1px 7px; border-radius: 8px; border: 1px solid #f8717155; }
+/* إطار Firebase المخفي لتسجيل الدخول بـGoogle: تنسيقه المضمّن قد تمنعه CSP فيظهر مربعاً في الصفحة — نخفيه هنا احتياطاً */
+iframe[src*="/__/auth/iframe"] { position: absolute; top: -100px; width: 1px; height: 1px; border: 0; }
+/* اللعبة داخل إطار صفحة أخرى تُخفى (main.js) */
+html[hidden] { display: none !important; }

@@ -1,43 +1,53 @@
 // 📄 main.js — v13.9
 // Bootstrap فقط — يربط كل الـ modules
 
-import { config }                              from "./config/config.js?v=1795826993";
-import { state }                               from "./core/state.js?v=1795826993";
-import { startBoard, updateScoreboard, resetState } from "./board.js?v=1795826993";
-import { updateTurnUI }                        from "./ui/turnManager.js?v=1795826993";
-import { audioManager }                        from "./audio/audioManager.js?v=1795826993";
-import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1795826993";
-import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1795826993";
+// 3.3د: أولاً — قبل أي اتصال بالقاعدة (WebSocket وحده؛ الشرح في الملف)
+import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1795916532";
+import { config }                              from "./config/config.js?v=1795916532";
+import { state }                               from "./core/state.js?v=1795916532";
+import { startBoard, updateScoreboard, resetState } from "./board.js?v=1795916532";
+import { updateTurnUI }                        from "./ui/turnManager.js?v=1795916532";
+import { audioManager }                        from "./audio/audioManager.js?v=1795916532";
+import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1795916532";
+import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1795916532";
 
-import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1795826993";
-import { initPresence, setMyPresence } from "./presence.js?v=1795826993";
-import { initGameSetup }       from "./ui/gameSetup.js?v=1795826993";
-import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1795826993";
-import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending } from "./ui/onlineGame.js?v=1795826993";
-import { initFriendsUI }       from "./ui/friendsUI.js?v=1795826993";
-import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1795826993";
-import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1795826993";
-import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1795826993";
-import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1795826993";
-import { renderStatsModal }    from "./ui/statsModal.js?v=1795826993";
-import { initHistoryUI }       from "./ui/historyUI.js?v=1795826993";
-import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1795826993";
-import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1795826993";
-import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1795826993";
-import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1795826993";
-import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1795826993";
-import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1795826993";
-import { POWERS, addPower } from "./core/powers.js?v=1795826993";
-import { spendCoins } from "./core/wallet.js?v=1795826993";
-import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1795826993";
-import { activatePower, triggerAI, nextActivePlayer } from "./ui/boardRenderer.js?v=1795826993";
-import { initNavMenu }            from "./ui/navMenu.js?v=1795826993";
-import { initDailyChallengeUI, cancelDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1795826993";
-import { safeImageSrc }          from "./ui/safeText.js?v=1795826993";
-import { sessionStep, freshPage } from "./session.js?v=1795826993";
+import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1795916532";
+import { initPresence, setMyPresence } from "./presence.js?v=1795916532";
+import { initGameSetup }       from "./ui/gameSetup.js?v=1795916532";
+import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1795916532";
+import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending } from "./ui/onlineGame.js?v=1795916532";
+import { initFriendsUI }       from "./ui/friendsUI.js?v=1795916532";
+import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1795916532";
+import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1795916532";
+import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1795916532";
+import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1795916532";
+import { renderStatsModal }    from "./ui/statsModal.js?v=1795916532";
+import { initHistoryUI }       from "./ui/historyUI.js?v=1795916532";
+import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1795916532";
+import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1795916532";
+import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1795916532";
+import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1795916532";
+import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1795916532";
+import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1795916532";
+import { POWERS, addPower } from "./core/powers.js?v=1795916532";
+import { spendCoins } from "./core/wallet.js?v=1795916532";
+import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1795916532";
+import { activatePower, triggerAI, nextActivePlayer } from "./ui/boardRenderer.js?v=1795916532";
+import { initNavMenu }            from "./ui/navMenu.js?v=1795916532";
+import { initDailyChallengeUI, cancelDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1795916532";
+import { safeImageSrc }          from "./ui/safeText.js?v=1795916532";
+import { sessionStep, freshPage } from "./session.js?v=1795916532";
 
 // ── رقم النسخة (للتأكد أي نسخة تعمل أثناء الاختبار) ──────────────
 // يُقرأ من رابط الملف نفسه (main.js?v=...) فيتحدّث تلقائياً مع كل إصدار
+// 3.3د: لا تعمل اللعبة داخل إطار في صفحة أخرى (خداع النقرات: صفحة غريبة تضع اللعبة تحت أزرارها). سطر CSP في meta لا يمنع
+// التضمين (frame-ancestors يحتاج رأس خادم، وGitHub Pages بلا رؤوس) — فالصفحة نفسها تختفي إن كانت داخل إطار
+if (window.top !== window.self) {
+  document.documentElement.hidden = true;
+  console.warn("جزم: الصفحة داخل إطار صفحة أخرى — أُخفيت. افتح اللعبة من رابطها مباشرة.");
+}
+void RTDB_WEBSOCKET_ONLY;
+
 export const APP_VERSION = (() => {
   try { return new URL(import.meta.url).searchParams.get("v") || "dev"; }
   catch { return "dev"; }

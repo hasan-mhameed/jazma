@@ -224,7 +224,8 @@ export function createFirebase({ win, users = {}, cold = false, rules = null } =
 
   const database = {
     getDatabase: () => DB,
-    ref: (_db, path = '') => { assertPath(path, 'child'); return mkRef(path); },
+    forceWebSockets: () => { fb.wsOnly = (fb.wsOnly || 0) + 1; },   // 3.3د: core/rtdbSetup.js
+    ref: (_db, path = '') => { assertPath(path, 'child'); if (fb.wsOnlyAtFirstRef === undefined) fb.wsOnlyAtFirstRef = fb.wsOnly || 0; return mkRef(path); },
     query: (r, ...constraints) => mkRef(r._path, [...(r._q || []), ...constraints]),
     orderByKey: () => ({ type: 'orderByKey' }),
     orderByChild: (child) => ({ type: 'orderByChild', child }),

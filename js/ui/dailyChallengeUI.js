@@ -1,13 +1,13 @@
 // 📄 ui/dailyChallengeUI.js
 import { getDailyConfig, difficultyName, hasPlayedToday,
-         saveDailyResult, getDailyLeaderboard, todayStr } from "../dailyChallenge.js?v=1795826993";
-import { config }      from "../config/config.js?v=1795826993";
-import { AIPlayer }    from "../ai/aiPlayer.js?v=1795826993";
-import { addXP, calcXP } from "../xp.js?v=1795826993";
-import { showXPGain }  from "./xpUI.js?v=1795826993";
-import { getCurrentUser } from "../auth.js?v=1795826993";
-import { esc } from "./safeText.js?v=1795826993";
-import { seedNextElements } from "../core/specialSquares.js?v=1795826993";
+         saveDailyResult, getDailyLeaderboard, todayStr } from "../dailyChallenge.js?v=1795916532";
+import { config }      from "../config/config.js?v=1795916532";
+import { AIPlayer }    from "../ai/aiPlayer.js?v=1795916532";
+import { addXP, calcXP } from "../xp.js?v=1795916532";
+import { showXPGain }  from "./xpUI.js?v=1795916532";
+import { getCurrentUser } from "../auth.js?v=1795916532";
+import { esc } from "./safeText.js?v=1795916532";
+import { seedNextElements } from "../core/specialSquares.js?v=1795916532";
 
 let _dailyActive    = false;
 let _dailyStartTime = null;

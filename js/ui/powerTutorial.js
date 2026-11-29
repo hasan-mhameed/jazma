@@ -4,10 +4,10 @@
 
 import { getDatabase, ref, get, update }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { currentUser } from "../auth.js?v=1795826993";
-import { POWERS } from "../core/powers.js?v=1795826993";
-import { getPowerIcon } from "./powerIcons.js?v=1795826993";
-import { esc } from "./safeText.js?v=1795826993";
+import { currentUser } from "../auth.js?v=1795916532";
+import { POWERS } from "../core/powers.js?v=1795916532";
+import { getPowerIcon } from "./powerIcons.js?v=1795916532";
+import { esc } from "./safeText.js?v=1795916532";
 
 const db = getDatabase();
 

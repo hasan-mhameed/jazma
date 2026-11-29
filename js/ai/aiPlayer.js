@@ -2,9 +2,9 @@
 // الذكاء الاصطناعي للعب ضد الكمبيوتر
 // AI Player with different difficulty levels
 
-import { state } from "../core/state.js?v=1795826993";
-import { makeKey } from "../utils.js?v=1795826993";
-import { checkForSquare } from "../core/logic.js?v=1795826993";
+import { state } from "../core/state.js?v=1795916532";
+import { makeKey } from "../utils.js?v=1795916532";
+import { checkForSquare } from "../core/logic.js?v=1795916532";
 
 export class AIPlayer {
   constructor(difficulty = 'medium') {
