@@ -2,41 +2,41 @@
 // Bootstrap فقط — يربط كل الـ modules
 
 // 3.3د: أولاً — قبل أي اتصال بالقاعدة (WebSocket وحده؛ الشرح في الملف)
-import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1795916532";
-import { config }                              from "./config/config.js?v=1795916532";
-import { state }                               from "./core/state.js?v=1795916532";
-import { startBoard, updateScoreboard, resetState } from "./board.js?v=1795916532";
-import { updateTurnUI }                        from "./ui/turnManager.js?v=1795916532";
-import { audioManager }                        from "./audio/audioManager.js?v=1795916532";
-import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1795916532";
-import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1795916532";
+import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1796236862";
+import { config }                              from "./config/config.js?v=1796236862";
+import { state }                               from "./core/state.js?v=1796236862";
+import { startBoard, updateScoreboard, resetState } from "./board.js?v=1796236862";
+import { updateTurnUI }                        from "./ui/turnManager.js?v=1796236862";
+import { audioManager }                        from "./audio/audioManager.js?v=1796236862";
+import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1796236862";
+import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1796236862";
 
-import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1795916532";
-import { initPresence, setMyPresence } from "./presence.js?v=1795916532";
-import { initGameSetup }       from "./ui/gameSetup.js?v=1795916532";
-import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1795916532";
-import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending } from "./ui/onlineGame.js?v=1795916532";
-import { initFriendsUI }       from "./ui/friendsUI.js?v=1795916532";
-import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1795916532";
-import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1795916532";
-import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1795916532";
-import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1795916532";
-import { renderStatsModal }    from "./ui/statsModal.js?v=1795916532";
-import { initHistoryUI }       from "./ui/historyUI.js?v=1795916532";
-import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1795916532";
-import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1795916532";
-import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1795916532";
-import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1795916532";
-import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1795916532";
-import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1795916532";
-import { POWERS, addPower } from "./core/powers.js?v=1795916532";
-import { spendCoins } from "./core/wallet.js?v=1795916532";
-import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1795916532";
-import { activatePower, triggerAI, nextActivePlayer } from "./ui/boardRenderer.js?v=1795916532";
-import { initNavMenu }            from "./ui/navMenu.js?v=1795916532";
-import { initDailyChallengeUI, cancelDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1795916532";
-import { safeImageSrc }          from "./ui/safeText.js?v=1795916532";
-import { sessionStep, freshPage } from "./session.js?v=1795916532";
+import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1796236862";
+import { initPresence, setMyPresence } from "./presence.js?v=1796236862";
+import { initGameSetup }       from "./ui/gameSetup.js?v=1796236862";
+import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1796236862";
+import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending } from "./ui/onlineGame.js?v=1796236862";
+import { initFriendsUI }       from "./ui/friendsUI.js?v=1796236862";
+import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1796236862";
+import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1796236862";
+import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1796236862";
+import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1796236862";
+import { renderStatsModal }    from "./ui/statsModal.js?v=1796236862";
+import { initHistoryUI }       from "./ui/historyUI.js?v=1796236862";
+import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1796236862";
+import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1796236862";
+import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1796236862";
+import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1796236862";
+import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1796236862";
+import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1796236862";
+import { POWERS, addPower } from "./core/powers.js?v=1796236862";
+import { spendCoins } from "./core/wallet.js?v=1796236862";
+import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1796236862";
+import { activatePower, triggerAI, nextActivePlayer } from "./ui/boardRenderer.js?v=1796236862";
+import { initNavMenu }            from "./ui/navMenu.js?v=1796236862";
+import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1796236862";
+import { safeImageSrc }          from "./ui/safeText.js?v=1796236862";
+import { sessionStep, freshPage } from "./session.js?v=1796236862";
 
 // ── رقم النسخة (للتأكد أي نسخة تعمل أثناء الاختبار) ──────────────
 // يُقرأ من رابط الملف نفسه (main.js?v=...) فيتحدّث تلقائياً مع كل إصدار
@@ -105,7 +105,13 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("game-messages-btn")?.addEventListener("click", () => {
     document.getElementById("messages-btn")?.click();
   });
+  // دفعة الثغرات (قرار المستخدم 2026-12-02): تحدٍّ جارٍ تُرك قبل نهايته = خسارة بالنقاط الحالية (بلا خبرة)
+  function forfeitDailyIfActive() {
+    if (!isDailyActive() || state.gameFinished) return;
+    forfeitDailyChallenge(state.scores?.[1], state.scores?.[2]).then(ok => { if (ok) flashToast("📅 خرجت من تحدي اليوم — حُسبت خسارة"); });
+  }
   function launchGame() {
+    forfeitDailyIfActive();   // مباراة أخرى بدأت (دعوة قُبلت مثلاً) والتحدي لم يكتمل
     cancelDailyChallenge();   // 3.3ج-5أ: مباراة عادية — تحدٍّ خرج منه اللاعب قبل نهايته لا يأخذ نتيجتها
     setupScreen.classList.add("hidden");
     onlineScreen.classList.add("hidden");
@@ -609,9 +615,13 @@ document.addEventListener("DOMContentLoaded", () => {
         + (lost > 0 ? `\n💎 وتضيع ${lost} عملة جمعتها من جواهر هذه المباراة` : ""));
       if (!ok) return;
     }
+    // دفعة الثغرات: الخروج من تحدي اليوم يُحسب خسارة (المحاولة سُجّلت عند البدء) — يُقال قبل التأكيد كالانسحاب أونلاين
+    if (!config.online && isDailyActive() && !state.gameFinished
+        && !window.confirm("هل تود الخروج من تحدي اليوم؟\n⚠️ الخروج يُحسب خسارة، ولا محاولة ثانية اليوم")) return;
     audioManager.playButtonClick();
     audioManager.stopBackgroundMusic();
     stopTurnTimer();
+    forfeitDailyIfActive();   // قبل resetState: بالنقاط كما هي لحظة الخروج
     if (config.online) {
       // v35.6: الانسحاب أثناء مباراة جارية تُسجَّل فيه الخسارة (ثنائي وجماعي)، والخصم يرى فوزه
       // في نافذة النتيجة. بعد النهاية الطبيعية: مغادرة هادئة كما كانت.

@@ -1,18 +1,18 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1795916532";
-import { setMyPresence, presenceNote } from "../presence.js?v=1795916532";
-import { updateScoreboard } from "./scoreboard.js?v=1795916532";
-import { config } from "../config/config.js?v=1795916532";
-import { onlineManager } from "../firebase.js?v=1795916532";
-import { applyOnlineMove, skipInactiveTurn, waitForRender } from "./boardRenderer.js?v=1795916532";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1795916532";
-import { state } from "../core/state.js?v=1795916532";
-import { getCurrentUser } from "../auth.js?v=1795916532";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1795916532";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1795916532";
-import { renderTurnText } from "./turnManager.js?v=1795916532";
-import { esc } from "./safeText.js?v=1795916532";
+import { audioManager } from "../audio/audioManager.js?v=1796236862";
+import { setMyPresence, presenceNote } from "../presence.js?v=1796236862";
+import { updateScoreboard } from "./scoreboard.js?v=1796236862";
+import { config } from "../config/config.js?v=1796236862";
+import { onlineManager } from "../firebase.js?v=1796236862";
+import { applyOnlineMove, skipInactiveTurn, waitForRender } from "./boardRenderer.js?v=1796236862";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1796236862";
+import { state } from "../core/state.js?v=1796236862";
+import { getCurrentUser } from "../auth.js?v=1796236862";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1796236862";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1796236862";
+import { renderTurnText } from "./turnManager.js?v=1796236862";
+import { esc } from "./safeText.js?v=1796236862";
 
 export function initOnlineGame({ onGameStart, gameSetupApi }) {
   const stepName        = document.getElementById("online-step-name");
@@ -1562,7 +1562,8 @@ export function launchOnlineMultiGame(myPlayerNum, onlineTurnInd, onGameStart) {
     bindSpectatorCount();   // 👁️ اللاعبون يرون عدد من يشاهدهم
     // خروج لاعب أثناء اللعب — المباراة تكمّل بالباقين
     onlineManager.onPlayerLeft((playersOrReason) => {
-      if (playersOrReason === "host_left") { if (!state.gameFinished) showDisconnectAlert(); return; }
+      // الغرفة كلها اختفت أثناء المباراة (لا "انقطع الخصم": المقاعد تُتابَع وحدها) — دفعة الثغرات
+      if (playersOrReason === "host_left") { if (!state.gameFinished) { state.gameFinished = true; try { stopTurnTimer(); } catch {} try { onlineManager.stopAgeRenewal(); } catch {} showRoomGoneAlert(); } return; }
       handleMultiPlayerLeft(playersOrReason, onlineTurnInd);
     });
     onlineManager.onRestart(() => { if (!state.gameFinished) showRestartAlert(); });
@@ -1856,6 +1857,8 @@ function showOutCard(rec) {
 // فيُسجَّل ما حدث فعلاً، ولا تظهر النافذة فوق القائمة (displayIf).
 function finishMatchByExit(title, exitInfo = null) {
   state.gameFinished = true;             // لا حركات ولا أدوار بعدها (ويمنع معالجة ثانية)
+  try { onlineManager.stopAgeRenewal(); } catch {}
+  if (config.multiPlayers) { try { onlineManager.markMultiFinished().catch(() => {}); } catch {} }   // 1.16: آخر الباقين
   try { stopTurnTimer(); } catch {}
   hideOutCard();                         // نافذة النتيجة النهائية تحلّ محلّ بطاقة الخروج
   const cfg = snapshotConfig();
@@ -1871,6 +1874,7 @@ function finishMatchByExit(title, exitInfo = null) {
 // "انتهت" أولاً — علامته (dropped<مقعدي>) في نفس اللقطة، و"غير متصل" عندها، يمنعانه من فوز ليس له.
 // ولا فوز افتراضي: بلا دليل على خروج الخصم = نهاية بلا تسجيل.
 function endDuoByOpponentExit(viaRestart, room) {
+  try { onlineManager.stopAgeRenewal(); } catch {}   // دفعة الثغرات (المراجعة L1): انتهت — لا تجديد لعمر غرفتها
   if (state.gameFinished) return;
   state.gameFinished = true;             // فوراً: الإشارتان (إنهاء + مغادرة) تصلان معاً
   try { stopTurnTimer(); } catch {}
@@ -2012,10 +2016,16 @@ function duoCancelledBeforeStart(room) {
 }
 function showDuoCancelled(room) {
   try { onlineManager.disarmDuoDisconnect(); } catch {}
+  try { onlineManager.stopAgeRenewal(); } catch {}
   showAlert("#60a5fa", room && room.abortedBy
     ? "⚠️ ألغى الخصم قبل أن تبدأ المباراة — لم تُحسب"
-    : "⚠️ غادر الخصم قبل أن تبدأ المباراة — لم تُحسب", "🏠 العودة للقائمة");
+    : room && room.vanished === "midgame"
+      ? MIDGAME_GONE                                   // دفعة الثغرات: اختفت غرفة مباراة جارية (لا "قبل أن تبدأ")
+      : "⚠️ غادر الخصم قبل أن تبدأ المباراة — لم تُحسب", "🏠 العودة للقائمة");
 }
 function showDisconnectAlert() { showAlert("#f87171", "❌ انقطع اتصال الخصم!", "🔄 العودة للقائمة"); }
+// دفعة الثغرات: غرفة مباراة جارية اختفت (ثنائية أو جماعية) — لا أحد انسحب ولا انقطع؛ لا تُحسب لأحد
+const MIDGAME_GONE = "⚠️ انقطعت المباراة — أُغلقت الغرفة قبل نهايتها، ولم تُحسب";
+function showRoomGoneAlert() { showAlert("#60a5fa", MIDGAME_GONE, "🏠 العودة للقائمة"); }
 // (v35.6: رسائل خروج الخصم في الثنائي صارت نافذة نتيجة — endDuoByOpponentExit)
 function showRestartAlert()    { showAlert("#7c6af7", "🔄 الخصم أنهى اللعبة!",  "🏠 العودة للقائمة"); }

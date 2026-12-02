@@ -1,13 +1,18 @@
 // 📄 ui/dailyChallengeUI.js
-import { getDailyConfig, difficultyName, hasPlayedToday,
-         saveDailyResult, getDailyLeaderboard, todayStr } from "../dailyChallenge.js?v=1795916532";
-import { config }      from "../config/config.js?v=1795916532";
-import { AIPlayer }    from "../ai/aiPlayer.js?v=1795916532";
-import { addXP, calcXP } from "../xp.js?v=1795916532";
-import { showXPGain }  from "./xpUI.js?v=1795916532";
-import { getCurrentUser } from "../auth.js?v=1795916532";
-import { esc } from "./safeText.js?v=1795916532";
-import { seedNextElements } from "../core/specialSquares.js?v=1795916532";
+import { getDailyConfig, difficultyName, startDailyAttempt, isConnected, dailyStartState, dailyBoardShown,
+         saveDailyResult, getDailyLeaderboard, todayStr } from "../dailyChallenge.js?v=1796236862";
+import { config }      from "../config/config.js?v=1796236862";
+import { AIPlayer }    from "../ai/aiPlayer.js?v=1796236862";
+import { addXP, calcXP } from "../xp.js?v=1796236862";
+import { showXPGain }  from "./xpUI.js?v=1796236862";
+import { getCurrentUser } from "../auth.js?v=1796236862";
+import { esc } from "./safeText.js?v=1796236862";
+import { seedNextElements } from "../core/specialSquares.js?v=1796236862";
+
+const SLOW_MSG = "⏳ الاتصال بطيء — اضغط \"ابدأ التحدي\" بعد لحظات (محاولتك محفوظة)";
+const OFFLINE_MSG = "⚠️ تحدي اليوم يحتاج اتصالاً — تحقّق من اتصالك";
+const FAIL_MSG = "⚠️ تعذّر بدء التحدي — حاول مرة أخرى";
+const PLAYED_MSG = 'لعبت التحدي اليوم — عد غداً! 📅';
 
 let _dailyActive    = false;
 let _dailyStartTime = null;
@@ -46,11 +51,56 @@ export function initDailyChallengeUI({ onGameStart, getAiPlayer }) {
   close?.addEventListener('click',  () => modal.classList.add('hidden'));
   modal?.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden'); });
 
-  start?.addEventListener('click', async () => {
-    const played = await hasPlayedToday();
-    if (played) { alert('لعبت التحدي اليوم — عد غداً! 📅'); return; }
+  // إعادة المراجعة (بقية N1): تبويبان من المتصفح نفسه ينقران معاً — القفل (Web Locks) يجعل الثاني ينتظر حتى يحسم الأول
+  // فيرى محاولته (مُعرّفها ليس له، والعلامة مُحيت): "لعبت اليوم". بلا القفل (متصفح قديم) يبقى الحكم بالمُعرّف
+  // انتظار القفل محدود (صفحة أخرى علقت داخله — قراءة لا تُجاب): بعد 15 ثانية "حاول مرة أخرى" بدل زر ميّت
+  const startLocked = (fn) => {
+    try {
+      if (navigator.locks && typeof navigator.locks.request === 'function') {
+        const opts = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') ? { signal: AbortSignal.timeout(15000) } : {};
+        return navigator.locks.request('jazam-daily-start', opts, fn);
+      }
+    } catch {}
+    return fn();
+  };
+  // القرار والبدء معاً (داخل القفل) — والرسالة تُعرض بعده: [نوع، نص، إعادة رسم]
+  async function decideAndLaunch(cfg) {
+    let st;
+    try { st = await dailyStartState(cfg.date); } catch { return ['toast', FAIL_MSG]; }
+    if (st === "played") return ['alert', PLAYED_MSG];
+    // المراجعة N1: محاولتنا في الطريق — لا تُرسل أخرى بمُعرّف جديد (كانت تُفتح لوحتان)
+    if (st === "pending") return ['toast', SLOW_MSG];
+    // دفعة الثغرات (قرار المستخدم 2026-12-02): المحاولة تُحسب من الآن — تُسجَّل قبل أن تظهر اللوحة، فالخروج أو إغلاق
+    // الصفحة بعد رؤيتها لا يعطي محاولة ثانية. "resume": محاولتنا سُجّلت ولم تظهر لوحتها (ردّ بطيء أو ضائع — المراجعة M2)
+    if (st === "fresh") {
+      const att = await startDailyAttempt(cfg.date);
+      if (att === "already") return ['alert', PLAYED_MSG, true];
+      if (att === "slow") return ['toast', SLOW_MSG];
+      if (att !== "ok") return ['toast', att === "offline" ? OFFLINE_MSG : FAIL_MSG];
+    }
+    launchDaily(cfg);
+    return null;
+  }
 
-    const cfg = getDailyConfig();
+  let _starting = false;
+  start?.addEventListener('click', async () => {
+    if (_starting) return;            // نقرتان سريعتان = محاولة واحدة
+    _starting = true;
+    let out = null;
+    try {
+      // بلا اتصال أولاً: قراءة "لعبتُ اليوم؟" تنتظر الخادم (أو تُرفض) — والتحدي لا يبدأ بلا محاولة مسجّلة أصلاً
+      if (!(await isConnected())) out = ['toast', OFFLINE_MSG];
+      // اليوم مرة واحدة (المراجعة: "لعبتُ اليوم؟" وإعداد اليوم كانا يحسبان اليوم كلٌّ وحده — قرب منتصف الليل يومان)
+      else { const cfg = getDailyConfig(); out = await startLocked(() => decideAndLaunch(cfg)); }
+    } catch { out = ['toast', FAIL_MSG]; }
+    finally { _starting = false; }
+    if (!out) return;
+    if (out[0] === 'alert') { alert(out[1]); if (out[2]) await renderDailyModal(); }
+    else dailyToast(out[1]);
+  });
+
+  function launchDaily(cfg) {
+    dailyBoardShown(cfg.date);   // ظهرت اللوحة: المحاولة صارت محسوبة (لا استئناف بعدها)
     _dailyDate = cfg.date;
     config.rows         = cfg.gridSize;
     config.cols         = cfg.gridSize;
@@ -60,15 +110,28 @@ export function initDailyChallengeUI({ onGameStart, getAiPlayer }) {
     config.online       = false;
     config.localPlayerNames = { 1: getCurrentUser()?.displayName || 'أنت', 2: 'الكمبيوتر' };
 
-    // نضع aiPlayer في config عشان يشتغل
-    window._dailyAiPlayer = new AIPlayer(cfg.difficulty);
+    // نضع aiPlayer في config عشان يشتغل — بذرة اليوم (دفعة الثغرات): الحركات نفسها تلقى الردّ نفسه عند الجميع
+    window._dailyAiPlayer = new AIPlayer(cfg.difficulty, cfg.aiSeed);
     _dailyActive    = true;
     _dailyStartTime = Date.now();
 
     modal.classList.add('hidden');
     seedNextElements(cfg.elementSeed);   // 1.17: أدوات لوحة التحدي من بذرة اليوم (اللوحة التالية فقط)
     onGameStart(window._dailyAiPlayer);
-  });
+  }
+}
+
+// دفعة الثغرات (قرار المستخدم 2026-12-02): الخروج من تحدٍّ جارٍ = خسارة بالنقاط الحالية، بلا خبرة. تُستدعى من زر الخروج
+// ومن بدء مباراة أخرى والتحدي لم يكتمل. (إغلاق الصفحة: المحاولة مسجّلة بلا نتيجة — لا محاولة ثانية، ولا شيء في المتصدرين)
+export function forfeitDailyChallenge(myScore, oppScore) {
+  const token = takeDailyToken();
+  if (!token) return Promise.resolve(false);
+  if (!getCurrentUser()) { seedNextElements(null); return Promise.resolve(false); }   // لا حساب = لا كتابة (ولا تنبيه "حُسبت")
+  seedNextElements(null);
+  const duration = Math.max(0, Math.min(86400, Math.floor((Date.now() - token.startTime) / 1000)));
+  const ms = Number.isFinite(myScore) ? Math.max(0, myScore) : 0, os = Number.isFinite(oppScore) ? Math.max(0, oppScore) : 0;
+  return saveDailyResult('loss', ms, os, duration, getCurrentUser()?.displayName, token.date)
+    .then(() => true, (e) => { console.debug("daily forfeit", e?.code || e); return false; });
 }
 
 // ── حفظ نتيجة التحدي اليومي (تُستدعى من gameEnd) ────────────────
@@ -119,7 +182,8 @@ async function renderDailyModal() {
   const lbList  = document.getElementById('daily-leaderboard');
   const startBtn= document.getElementById('daily-start-btn');
   const cfg     = getDailyConfig();
-  const played  = await hasPlayedToday();
+  // محاولة بدأها هذا المتصفح ولم تظهر لوحتها (ردّ بطيء أو ضائع) ليست "لعبت": الزر يستأنفها (المراجعة M2)
+  const played  = (await dailyStartState(cfg.date).catch(() => "fresh")) === "played";
 
   if (info) {
     info.innerHTML = `

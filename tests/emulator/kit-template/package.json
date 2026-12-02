@@ -1,0 +1,10 @@
+{
+  "name": "jazam-emulator-check",
+  "private": true,
+  "type": "module",
+  "description": "3.3هـ: قواعد جزم على محرّك Google الرسمي (Firebase Emulator) — مشروع تجريبي demo-jazam",
+  "dependencies": {
+    "firebase": "10.12.0",
+    "firebase-tools": "15.36.0"
+  }
+}

@@ -3,8 +3,8 @@ import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/fir
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp,
          query, orderByChild, orderByValue, limitToFirst, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1795916532";
-import { genRoomCode }      from "./core/roomCode.js?v=1795916532";
+import { getCurrentUser }   from "./auth.js?v=1796236862";
+import { genRoomCode }      from "./core/roomCode.js?v=1796236862";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -71,6 +71,8 @@ const ROOM_TTL   = 60 * 60 * 1000;     // عمر الغرفة قبل تنظيف�
 // 3.3ج-6 (مراجعة L3): الغرفة الخاصة لا تنتظر أكثر من 55 دقيقة — بعد الساعة يُقرأ رقمها من ageCode (وهي جاهزة للتنظيف)،
 // والقواعد لا تسمح بالانضمام لغرفة عمرها فوق ساعة. فالمنتظر يُبلَّغ ويُلغيها قبلها، ولا يعيدها بعدها
 const HOST_WAIT_MAX = ROOM_TTL - 5 * 60 * 1000;
+// دفعة الثغرات: تجديد عمر الغرفة أثناء المباراة (نصف عمرها — فلا تقترب من الساعة ما دام أحد يلعب)
+const AGE_RENEW_MS = 30 * 60 * 1000;
 const DUO_KIND   = "d";
 const multiKind  = (max) => "m" + max;
 const openPath   = (kind, rows, code) => `openRooms/${kind}/${rows}/${code}`;
@@ -226,6 +228,7 @@ export class OnlineManager {
     this._duoHostData = null;   // بيانات إنشاء غرفتي المنتظرة — لإعادتها إن اختفت وأنا أنتظر فيها
     this._restoringCode = null; // إعادة غرفتي المختفية جارية
     this._ageTok = null;        // 3.3ج-5ج: تذكرة عمر غرفتي الثنائية المنتظرة { code, tok } — تُمحى مع الإعادة والإلغاء
+    this._ageTimer = null;      // دفعة الثغرات: تجديد عمر الغرفة كل 30 دقيقة أثناء المباراة
     this._hostSince = 0;        // 3.3ج-6: متى بدأ انتظاري في غرفتي الخاصة (ساعة الجهاز — للمدة فقط)
     this._hostTimer = null;
     this._cbHostExpired = null; // الواجهة: انتهت مدة انتظار غرفتي الخاصة
@@ -718,6 +721,7 @@ export class OnlineManager {
       // بعد البدء تمرّ اللقطة لمعالج الخروج كما هي
       if (!snap.exists() || (hosting && isOrphanRoomNode(snap.val()))) {
         if (hosting) this._restoreDuoRoom(code);
+        else if (!snap.exists() && this._gameStarted) this._vanishInMatch(code);   // دفعة الثغرات: اختفت وهي جارية
         return;
       }
       const room = snap.val();
@@ -732,6 +736,7 @@ export class OnlineManager {
       if (room.status === "playing" && !this._gameStarted && room.p2name) {
         this._gameStarted = true;
         this._dropMyOpen();   // 3.3ج-5ب: غرفتي لم تعد مفتوحة — مدخلها من الفهرس
+        this._startAgeRenewal(code);   // دفعة الثغرات: الانتظار لا يأكل وقت المباراة
         // بدأ اللعب: نغيّر سلوك الانقطاع من "مسح" إلى "إنهاء" (ليصل إشعار للخصم)
         // + تسجيل من انقطع (droppedN) في نفس الكتابة الذرّية (v35.6)
         try { onDisconnect(ref(db, `rooms/${code}`)).cancel().catch(() => {}); } catch {}
@@ -878,6 +883,7 @@ export class OnlineManager {
       this._isMulti  = true;
       this._gameStarted = false;
       this._myUid = myUid;
+      const ageTok = newAgeTok();
 
       try {
         // 3.3ج-5ب: الغرفة وعمرها (للتنظيف) في كتابة واحدة
@@ -894,8 +900,9 @@ export class OnlineManager {
             move:       { key: "", by: 0, seq: 0 },
             createdAt:  serverTimestamp(),
           },
-          ...ageWrites(code),
+          ...ageWrites(code, ageTok),
         });
+        this._ageTok = { code, tok: ageTok };   // دفعة الثغرات: يجدّد بها العمر عند البدء ويمحو القديمة
         break;
       } catch (e) {
         // رقم مأخوذ (3.3ب-1): نجرّب رقماً آخر (ما لم نغادر في الأثناء)
@@ -1054,6 +1061,9 @@ export class OnlineManager {
       // بدء المباراة
       if (room.status === "playing" && !this._gameStarted) {
         this._gameStarted = true;
+        // دفعة الثغرات: المضيف الحالي يجدّد عمر الغرفة (الانتظار في اللوبي لا يأكل وقت المباراة)
+        if (!this.isSpectator && this.playerNum != null)
+          this._startAgeRenewal(code, () => this._lowestActiveSeat(this._lastPlayers || room.players) === this.playerNum);
         // 3.3ج-5ب: الغرفة العامة بدأت — مدخلها في الفهرس يُمحى (أي لاعب: لم تعد مفتوحة)
         if (room.public === true && room.cfg) dropOpenEntry(multiKind(room.maxPlayers), room.cfg.rows, code);
         if (this._openEntry && this._openEntry.code === code) this._openEntry = null;
@@ -1074,12 +1084,58 @@ export class OnlineManager {
         } catch {}
         this._cbMultiStart && this._cbMultiStart(room);
       }
-      // خروج لاعب أثناء اللعب (صار غير نشط)
-      if (room.status === "playing" && this._gameStarted) {
+      // خروج لاعب أثناء اللعب (صار غير نشط). دفعة الثغرات (1.16): والغرفة "منتهية" أيضاً — تُعلَّم عند النهاية، وما بعدها
+      // يبقى كما كان: من أُخرج أثناء غيابه وعاد بعد النهاية يُسجَّل خروجه، والخارج الحاضر يرى خسارته (كشفه المحاكي)
+      if ((room.status === "playing" || room.status === "finished") && this._gameStarted) {
         this._cbPlayerLeft && this._cbPlayerLeft(players);
       }
     });
     this._unsubs.push(unsub);
+  }
+
+  // دفعة الثغرات (2026-12-02): عمر الغرفة يتجدّد لحظة بدء مباراتها وكل 30 دقيقة أثناءها. كان يبدأ من إنشائها فيشمل
+  // الانتظار — غرفة انتظرت 50 دقيقة (الخاصة تنتظر حتى 55) يبقى لمباراتها نحو 12 دقيقة قبل أن يمسحها أول تنظيف (أي لاعب
+  // يفتح اللعبة)، فتنقطع وهم يلعبون. تذكرة جديدة بوقت الخادم (القواعد تسمح للاعبي الغرفة)، والقديمة تُمحى في الكتابة
+  // نفسها إن عرفناها (منشئ الغرفة)؛ وإلا يمحوها التنظيف بعد ساعتها (محاولة مرفوضة واحدة ثم التذكرة وحدها). من يجدّد:
+  // في الثنائي المنشئ (الخصم يخرج = تنتهي المباراة)؛ وفي الجماعي أصغر مقعد نشط — يحسبه كل لاعب من القائمة نفسها عند كل
+  // تجديد، فينتقل تلقائياً إن خرج صاحبه (المراجعة M1: كان "المضيف" من hostNum، ولا يُكتب في البحث العشوائي ولا يُصحَّح
+  // حين يُزال مقعد بالانقطاع — فلا يجدّد أحد، وتُمسح غرفة لوبي انتظر طويلاً أثناء مباراتها)
+  _renewRoomAge(code) {
+    if (!code || code !== this.roomCode || this.isSpectator || this._leaving) return Promise.resolve(false);
+    const prev = this._ageTok && this._ageTok.code === code ? this._ageTok.tok : null;
+    const tok = newAgeTok();
+    return update(ref(db), { ...ageWrites(code, tok), ...agePairNull(prev) })
+      .then(() => { if (this.roomCode === code) this._ageTok = { code, tok }; return true; }, () => false);
+  }
+  // mine(): هل التجديد عليّ الآن؟ (الثنائي: دائماً للمنشئ؛ الجماعي: أصغر مقعد نشط في آخر قائمة وصلت)
+  _startAgeRenewal(code, mine = () => true) {
+    this._stopAgeRenewal();
+    if (mine()) this._renewRoomAge(code);
+    this._ageTimer = setInterval(() => {
+      if (this.roomCode !== code || !this._gameStarted) { this._stopAgeRenewal(); return; }
+      if (mine()) this._renewRoomAge(code);
+    }, AGE_RENEW_MS);
+  }
+  _lowestActiveSeat(players) {
+    const nums = Object.values(players || {}).filter(p => p && typeof p === "object" && p.active !== false && typeof p.num === "number").map(p => p.num);
+    return nums.length ? Math.min(...nums) : null;
+  }
+  // نهاية المباراة (طبيعية، أو بخروج، أو اختفاء الغرفة): لا تجديد بعدها — الغرفة المنتهية تُترك لتنظيفها (المراجعة L1)
+  stopAgeRenewal() { this._stopAgeRenewal(); }
+  _stopAgeRenewal() { if (this._ageTimer) { clearInterval(this._ageTimer); this._ageTimer = null; } }
+
+  // 1.16 (دفعة الثغرات 2026-12-02): نهاية الجماعية تُعلَّم "منتهية" كما تنتهي الثنائية — كانت تبقى "جارية" حتى ينظّفها مرور
+  // ساعة، فالمشاهدة بكودها تدخل على حالتها القديمة وساعتها ("نفد الوقت"). الآن ترفضها ("انتهت هذه المباراة!").
+  // معاملة على الحالة وحدها: فقط غرفة ما زالت "جارية" — لا تُنشئ عقدة فوق غرفة مُسحت، ولا تمسّ "منتهية" أو لوبي غيرها.
+  // كل لاعب يصل للنهاية يكتبها (أولهم يكفي، والبقية بلا أثر)؛ والمشاهد لا يكتب
+  async markMultiFinished() {
+    const code = this.roomCode;
+    if (!code || !this._isMulti || this.isSpectator) return false;
+    this._stopAgeRenewal();
+    try {
+      const res = await runTransaction(ref(db, `rooms/${code}/status`), (cur) => (cur === "playing" ? "finished" : undefined), { applyLocally: false });
+      return !!(res && res.committed);
+    } catch { return false; }
   }
 
   // إرسال حركة متعددة (مع رقم الدور التالي)
@@ -1528,21 +1584,30 @@ export class OnlineManager {
   // ══ الاستماع لمغادرة الخصم (للاعب 2) ════════════════════════
   // v35.6: على الغرفة كلها (كان على status وحده) — فتصل مع "انتهت" علامةُ من خرج
   // (leftBy/droppedN) في نفس اللقطة، بما فيها ما طبّقه Firebase محلياً عند انقطاعي أنا
+  // اختفت غرفة مباراتنا الثنائية (بلا نتيجة لأحد) — مرة واحدة، على آخر لقطة لغرفتنا نحن. قبل أن تبدأ فعلاً: أمر انقطاع
+  // منشئٍ أُغلقت صفحته بلحظة انضمامنا (v35.8)؛ ودفعة الثغرات: بعد أن لُعبت حركة (مسحها تنظيفٌ أو أمر شارد في منتصفها)
+  // "midgame" — رسالة "انقطعت المباراة" لا "غادر الخصم قبل أن تبدأ". من مستمعَي المنضمّ والمنشئ معاً (منشئ الغرفة بالكود
+  // كان يبقى في مباراة اختفت بلا رسالة: مستمعه وحده يرى الغرفة، ويتجاهل اختفاءها بعد البدء)
+  _vanishInMatch(code) {
+    if (code !== this.roomCode) return;
+    if (!(this.playerNum === 2 || this._gameStarted) || (this._lastRoom && this._lastRoom.status === "finished")) return;
+    const lr0 = this._lastRoom || {};
+    const midGame = !!(lr0.move && typeof lr0.move.key === "string" && lr0.move.key);
+    this._lastRoom = { ...lr0, status: "finished", vanished: midGame ? "midgame" : true };
+    this._stopAgeRenewal();
+    // أمر "انتهت + انقطع" المسلّح على الغرفة لم يعد يخصّنا (مراجعة v35.8 الثالثة): إغلاق الصفحة قبل أن تُظهر
+    // الواجهة الرسالة كان يكتبه فوق غرفة المنتظر المُعادة ("منتهية" وهو ينتظر) — أو يُنشئ غرفة بقايا إن مُسحت
+    try { onDisconnect(ref(db, `rooms/${code}`)).cancel().catch(() => {}); } catch {}
+    this._cbLeft && this._cbLeft(this._lastRoom);
+  }
+
   _listenForOpponentLeave(code) {
     let firstCall = true; // تجاهل أول استدعاء (القيمة الحالية)
     // طرف في مباراة: المنضمّ دائماً، والمضيف بعد أن بدأ — المضيف المنتظر لا يُنهي شيئاً بما يراه هنا
     // (منضمّ ألغى بحثه بلحظة انضمامه: تعيد _listenForPlayer2 فتح الغرفة ونكمل الانتظار — v35.8)
     const inMatch = () => this.playerNum === 2 || this._gameStarted;
     const myUid = getCurrentUser()?.uid || "";
-    // اختفت مباراتنا قبل أن تبدأ (بلا نتيجة لأحد) — مرة واحدة، على آخر لقطة لغرفتنا نحن
-    const vanish = () => {
-      if (!inMatch() || (this._lastRoom && this._lastRoom.status === "finished")) return;
-      this._lastRoom = { ...(this._lastRoom || {}), status: "finished", vanished: true };
-      // أمر "انتهت + انقطع" المسلّح على الغرفة لم يعد يخصّنا (مراجعة v35.8 الثالثة): إغلاق الصفحة قبل أن تُظهر
-      // الواجهة الرسالة كان يكتبه فوق غرفة المنتظر المُعادة ("منتهية" وهو ينتظر) — أو يُنشئ غرفة بقايا إن مُسحت
-      try { onDisconnect(ref(db, `rooms/${code}`)).cancel().catch(() => {}); } catch {}
-      this._cbLeft && this._cbLeft(this._lastRoom);
-    };
+    const vanish = () => this._vanishInMatch(code);
     const unsub = onValue(ref(db, `rooms/${code}`), (snap) => {
       // نهاية لا رجعة فيها وصلتنا (اختفت الغرفة، أو أُلغيت قبل البدء): تبقى كما هي — لقطة لاحقة لا تمحوها
       // (غرفة أعادها منشئها أو فتحها من جديد كانت تكتب فوقها "تنتظر"، فيفوت الواجهةَ أن المباراة أُلغيت — مراجعة v35.8 الثانية)
@@ -1697,6 +1762,7 @@ export class OnlineManager {
         }
       }
     }
+    this._stopAgeRenewal();
     this.roomCode  = null;
     this.playerNum = null;
     this._isMulti  = false;

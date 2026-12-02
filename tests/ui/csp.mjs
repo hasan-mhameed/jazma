@@ -8,6 +8,7 @@
 //               https://apis.google.com/js/api.js و /_/scs/   مكتبة gapi وملحقاتها: يحمّلها Firebase لنافذة Google
 //                                                              (وعلى الجوال وSafari عند فتح الصفحة)
 //   connect-src 'self' identitytoolkit + securetoken (حساب Firebase) و wss://*.firebaseio.com (القاعدة وخوادمها الفرعية)
+//   و gstatic/firebasejs/10.12.0/ (خرائط المصدر .js.map يطلبها DevTools وحده — فحص 3.3د البند 1، قرار المستخدم 2026-11-29)
 //   img-src     'self' data: (أيقونة الصفحة data:,) و *.googleusercontent.com (صور حسابات Google — safeImageSrc)
 //   style-src   'self'                        ملفات css فقط — لا style="…" ولا <style>
 //   frame-src   jazma-e17c5.firebaseapp.com   إطار Firebase المخفي لنافذة Google
@@ -27,7 +28,7 @@ const SELF = 'https://jazam.example/jazma/index.html';   // أصل اللعبة 
 const EXPECTED = {
   'default-src': "'self'",
   'script-src': "'self' https://www.gstatic.com/firebasejs/10.12.0/ https://apis.google.com/js/api.js https://apis.google.com/_/scs/",
-  'connect-src': "'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://*.firebaseio.com",
+  'connect-src': "'self' https://www.gstatic.com/firebasejs/10.12.0/ https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://*.firebaseio.com",
   'img-src': "'self' data: https://*.googleusercontent.com",
   'style-src': "'self'", 'font-src': "'self'", 'media-src': "'self'", 'worker-src': "'self'", 'manifest-src': "'self'",
   'frame-src': 'https://jazma-e17c5.firebaseapp.com',
@@ -256,6 +257,7 @@ export function cspFirebaseNeeds() {
     ['connect-src', 'https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=x', 'إنشاء ضيف/حساب'],
     ['connect-src', 'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=x', 'قراءة الحساب'],
     ['connect-src', 'https://securetoken.googleapis.com/v1/token?key=x', 'تجديد الرمز'],
+    ['connect-src', 'https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js.map', 'خريطة مصدر الحزمة (يطلبها DevTools — فحص 3.3د البند 1)'],
     ['connect-src', 'wss://jazma-e17c5-default-rtdb.firebaseio.com/.ws?v=5&ns=jazma-e17c5-default-rtdb', 'القاعدة'],
     ['connect-src', 'wss://s-gke-usc1-nssi4-53.firebaseio.com/.ws?v=5&ns=jazma-e17c5-default-rtdb', 'خادم فرعي (من الفحص اليدوي)'],
     ['img-src', 'data:,', 'أيقونة الصفحة'],
@@ -293,6 +295,8 @@ export function cspBlocksBad() {
     ['frame-src', 'https://evil.example/'], ['frame-src', 'https://other-project.firebaseapp.com/__/auth/iframe'],
     ['object-src', 'https://jazam.example/x.swf'], ['base-uri', 'https://jazam.example/'], ['style-src', 'https://evil.example/x.css'],
     ['font-src', 'https://fonts.gstatic.com/x.woff2'], ['form-action', 'https://evil.example/login'],
+    // الاتصال بـgstatic لخرائط المصدر فقط من مسار الحزمة بنسختها — لا gstatic كله ولا نسخة أخرى
+    ['connect-src', 'https://www.gstatic.com/other/x.json'], ['connect-src', 'https://www.gstatic.com/firebasejs/10.13.0/firebase-app.js.map'],
   ];
   for (const [d, u] of deny) r.ok(!allows(csp, d, u, SELF), `يجب أن يُمنع: ${d} ${u}`);
   return r;

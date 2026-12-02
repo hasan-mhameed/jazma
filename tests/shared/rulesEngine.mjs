@@ -18,6 +18,31 @@
 //  • 3.3ج-5ج: child() بمسار من البيانات — غير النص الصالح خطأ (= رفض) كما في Firebase.
 // غير مغطّى (لا تستعمله قواعدنا): الأولويات، matches (التعابير النمطية).
 
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { createRequire } from 'node:module';
+// محلّل JavaScript (من حزمة فحوص tests/ui) — لتحويل المقارنات < > <= >= إلى دلالة Google (3.3هـ)
+const acorn = createRequire(new URL('../ui/package.json', import.meta.url))('acorn');
+
+// 3.3هـ: تسجيل كل سؤال يُسأل للمحرّك (JAZAM_RULES_RECORD=ملف) — تُعاد الأسئلة نفسها على محرّك Google الرسمي (Emulator) وتُقارن الأجوبة.
+// JAZAM_RULES_SRC: اسم الطبقة التي سألت (للتقرير). لا أثر لهذا حين لا يُضبط المتغيّر.
+const REC = (typeof process !== 'undefined' && process.env && process.env.JAZAM_RULES_RECORD) || null;
+const recRules = new Map();
+function rulesId(rules) {
+  const j = JSON.stringify(rules);
+  let id = recRules.get(j);
+  if (!id) {
+    id = crypto.createHash('sha1').update(j).digest('hex').slice(0, 12);
+    recRules.set(j, id);
+    try { fs.appendFileSync(REC, JSON.stringify({ k: 'rules', id, rules }) + '\n'); } catch {}
+  }
+  return id;
+}
+function record(o) {
+  if (!REC) return;
+  try { fs.appendFileSync(REC, JSON.stringify({ ...o, rh: rulesId(o.rules), rules: undefined, src: process.env.JAZAM_RULES_SRC || '' }) + '\n'); } catch {}
+}
+
 const parts = p => String(p ?? '').split('/').filter(Boolean);
 const clone = v => (v == null ? null : JSON.parse(JSON.stringify(v)));
 const isSV = v => v && typeof v === 'object' && !Array.isArray(v) && v['.sv'] === 'timestamp';
@@ -89,7 +114,56 @@ const JS_ONLY = /\.(startsWith|includes|replaceAll|slice|substring|substr|indexO
 function toJS(expr) {
   if (/\.matches\(/.test(expr)) throw new Error('rulesEngine: matches() غير مدعوم في المحرّك — أضِفه قبل استعماله في القواعد');
   if (JS_ONLY.test(expr)) throw new Error('rulesEngine: دالة JS ليست في لغة قواعد Firebase: ' + expr.match(JS_ONLY)[0]);
-  return String(expr).replace(/\.(beginsWith|endsWith|contains|replace)\(/g, (_, f) => '.' + STRING_FNS[f] + '(');
+  return relToGoogle(String(expr).replace(/\.(beginsWith|endsWith|contains|replace)\(/g, (_, f) => '.' + STRING_FNS[f] + '('));
+}
+
+// 3.3هـ — من الإعادة على محرّك Google الرسمي (2026-12-01): المقارنة < > <= >= بين قيمتين ليستا رقمين أو نصين من النوع نفسه
+// (null، أو نص برقم، أو قيمة منطقية) **خطأ** عند Google يُسقط القاعدة كلها (= رفض)، لا false كما في JS — فـ!(null > 5) وX > 5 || Y
+// كانتا تُقبلان هنا وتُرفضان في الإنتاج، و(null < 5) كانت true هنا (JS يحوّل null إلى 0). كل مقارنة تمرّ الآن بـ__rel: يرمي إلا
+// بين رقمين أو نصين. (التقصير في && و|| و?: يبقى كما في JS — فما لا يُقيَّم لا يرمي)
+export function __rel(op, a, b) {
+  const ok = (typeof a === 'number' && typeof b === 'number') || (typeof a === 'string' && typeof b === 'string');
+  if (!ok) throw new Error(`rulesEngine: مقارنة ${op} بين ${a === null ? 'null' : typeof a} و${b === null ? 'null' : typeof b} — خطأ عند Google`);
+  return op === '<' ? a < b : op === '>' ? a > b : op === '<=' ? a <= b : a >= b;
+}
+// 3.3هـ — الجولة الثانية (2026-12-01): == و!= صارمتان عند Google (لا تحويل بين '1' و1)، وnull + نص خطأ، وقاعدة فيها
+// مقارنة < > مع true/false/null حرفياً يرفض Google حفظها ("Invalid > expression: right operand must be a number or string")
+// الجولة الثالثة (2026-12-02): true + 'x' ليست 'truex' عند Google — + يقبل رقماً ونصاً فقط (رقم+رقم جمع، وفيه نص = وصل)؛
+// منطقي أو null أو كائن ← خطأ = رفض (الجولة الرابعة تفرّق بين الخطأ ونص آخر)
+const ADDABLE = (x) => typeof x === 'number' || typeof x === 'string';
+export function __add(a, b) {
+  if (!ADDABLE(a) || !ADDABLE(b)) {
+    const t = (x) => (x === null ? 'null' : x === undefined ? 'undefined' : typeof x);
+    throw new Error(`rulesEngine: + بين ${t(a)} و${t(b)} — خطأ عند Google (رقم ونص فقط)`);
+  }
+  return a + b;
+}
+const REL = new Set(['<', '>', '<=', '>=']);
+const STRICT = { '==': '===', '!=': '!==' };
+function genJS(n) {
+  switch (n.type) {
+    case 'Literal': return n.raw;
+    case 'Identifier': return n.name;
+    case 'MemberExpression': return n.computed ? `${genJS(n.object)}[${genJS(n.property)}]` : `${genJS(n.object)}.${n.property.name}`;
+    case 'CallExpression': return `${genJS(n.callee)}(${n.arguments.map(genJS).join(', ')})`;
+    case 'ArrayExpression': return `[${n.elements.map(genJS).join(', ')}]`;
+    case 'UnaryExpression': return `(${n.operator}${genJS(n.argument)})`;
+    case 'BinaryExpression':
+      if (REL.has(n.operator)) {
+        for (const s of [n.left, n.right]) if (s.type === 'Literal' && (typeof s.value === 'boolean' || s.value === null))
+          throw new Error(`rulesEngine: مقارنة ${n.operator} مع ${s.raw} حرفياً — Google يرفض حفظ القواعد ("operand must be a number or string")`);
+        return `__rel(${JSON.stringify(n.operator)}, ${genJS(n.left)}, ${genJS(n.right)})`;
+      }
+      if (n.operator === '+') return `__add(${genJS(n.left)}, ${genJS(n.right)})`;
+      return `(${genJS(n.left)} ${STRICT[n.operator] || n.operator} ${genJS(n.right)})`;
+    case 'LogicalExpression': return `(${genJS(n.left)} ${n.operator} ${genJS(n.right)})`;
+    case 'ConditionalExpression': return `(${genJS(n.test)} ? ${genJS(n.consequent)} : ${genJS(n.alternate)})`;
+    default: throw new Error('rulesEngine: تركيب غير متوقع في قاعدة: ' + n.type);
+  }
+}
+function relToGoogle(js) {
+  if (!/[<>=!+]/.test(js)) return js;
+  return genJS(acorn.parseExpressionAt(js, 0, { ecmaVersion: 2020 }));
 }
 
 const compiled = new Map();
@@ -124,10 +198,10 @@ function evalRule(expr, ctx, vars) {
   let fn = compiled.get(key);
   if (!fn) {
     if (/query\./.test(expr)) assertQueryGuards(expr);
-    fn = new Function('auth', 'now', 'root', 'data', 'newData', 'query', ...names, `"use strict"; return (${toJS(expr)});`);
+    fn = new Function('__rel', '__add', 'auth', 'now', 'root', 'data', 'newData', 'query', ...names, `"use strict"; return (${toJS(expr)});`);
     compiled.set(key, fn);
   }
-  try { return fn(ctx.auth, ctx.now, ctx.root, ctx.data, ctx.newData, ctx.query || NO_QUERY, ...names.map(n => vars[n])) === true; }
+  try { return fn(__rel, __add, ctx.auth, ctx.now, ctx.root, ctx.data, ctx.newData, ctx.query || NO_QUERY, ...names.map(n => vars[n])) === true; }
   catch { return false; }
 }
 
@@ -155,7 +229,13 @@ function walk(rules, ps) {
 const authOf = uid => (uid ? { uid, provider: 'custom', token: { sub: uid } } : null);
 
 /** هل يقرأ هذا المستخدم هذا المسار؟ query: استعلام القراءة (3.3ج-5ب) بأسماء Firebase — انظر NO_QUERY */
-export function canRead(rules, path, { uid = null, root = null, now = Date.now(), query = null } = {}) {
+export function canRead(rules, path, opts = {}) {
+  const o = { ...opts, now: opts.now ?? Date.now() };
+  const ok = canReadImpl(rules, path, o);
+  if (REC) record({ k: 'r', rules, uid: o.uid ?? null, root: o.root ?? null, path, now: o.now, query: o.query ?? null, ok });
+  return ok;
+}
+function canReadImpl(rules, path, { uid = null, root = null, now = Date.now(), query = null } = {}) {
   const ps = parts(path);
   if (ps[0] === '.info') return true;
   const ctxBase = { auth: authOf(uid), now, root: new RuleSnap(root, []), query: { ...NO_QUERY, ...(query || {}) } };
@@ -194,7 +274,14 @@ function validateUnder(rules, ps, newRoot, ctxBase, root) {
  * هل تُقبل هذه الكتابة؟ writes: [[path, value], ...] — كتابة واحدة (set/remove) أو كتابة متعددة المسارات (update).
  * ترجع { ok: true, newRoot } أو { ok: false, path } — الذرّية: رفض أي مسار يرفض الكل.
  */
-export function checkWrite(rules, writes, { uid = null, root = null, now = Date.now() } = {}) {
+export function checkWrite(rules, writes, opts = {}) {
+  // الوقت يُثبَّت قبل التقييم فيُسجَّل الوقت نفسه الذي قُيّم به
+  const o = { ...opts, now: opts.now ?? Date.now() };
+  const res = checkWriteImpl(rules, writes, o);
+  if (REC) record({ k: 'w', rules, uid: o.uid ?? null, root: o.root ?? null, writes, now: o.now, ok: res.ok });
+  return res;
+}
+function checkWriteImpl(rules, writes, { uid = null, root = null, now = Date.now() } = {}) {
   let newRoot = clone(root);
   for (const [p, v] of writes) newRoot = applyWrite(newRoot, p, v, now);
   const ctxBase = { auth: authOf(uid), now, root: new RuleSnap(root, []) };

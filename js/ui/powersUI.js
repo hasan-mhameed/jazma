@@ -1,10 +1,10 @@
 // 📄 ui/powersUI.js
 // شريط المخزون — يعرض قدرات اللاعب الحالي + التفعيل
 
-import { POWERS, getInventory } from "../core/powers.js?v=1795916532";
-import { state } from "../core/state.js?v=1795916532";
-import { getPowerIcon } from "./powerIcons.js?v=1795916532";
-import { esc } from "./safeText.js?v=1795916532";
+import { POWERS, getInventory } from "../core/powers.js?v=1796236862";
+import { state } from "../core/state.js?v=1796236862";
+import { getPowerIcon } from "./powerIcons.js?v=1796236862";
+import { esc } from "./safeText.js?v=1796236862";
 
 let _onActivate = null;
 let _onBuy = null;
@@ -134,7 +134,7 @@ function addGuideButton(bar) {
   btn.textContent = '؟';
   btn.title = 'دليل الأدوات';
   btn.addEventListener('click', () => {
-    import('./guideUI.js?v=1795916532').then(m => m.openGuide());
+    import('./guideUI.js?v=1796236862').then(m => m.openGuide());
   });
   bar.appendChild(btn);
 }

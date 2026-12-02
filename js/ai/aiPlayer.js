@@ -2,22 +2,47 @@
 // الذكاء الاصطناعي للعب ضد الكمبيوتر
 // AI Player with different difficulty levels
 
-import { state } from "../core/state.js?v=1795916532";
-import { makeKey } from "../utils.js?v=1795916532";
-import { checkForSquare } from "../core/logic.js?v=1795916532";
+import { state } from "../core/state.js?v=1796236862";
+import { makeKey } from "../utils.js?v=1796236862";
+import { checkForSquare } from "../core/logic.js?v=1796236862";
+import { mulberry32, mixSeed } from "../core/rng.js?v=1796236862";
+
+// دفعة الثغرات: عقد بحث "صعب" في تحدي اليوم (بدل حدّ الوقت — العمق نفسه على كل جهاز). نحو نصف ثانية إلى ثانية ونصف
+// على حاسوب عادي، وأبطأ على جوال ضعيف (في العامل — لا تتجمّد الواجهة). النسخة نفسها في aiWorker.js
+export const DAILY_NODE_BUDGET = 30000;
 
 export class AIPlayer {
-  constructor(difficulty = 'medium') {
+  // seed (دفعة الثغرات — تحدي اليوم): بذرة اليوم — عشوائية الكمبيوتر (أخذ المربع بنسبة، والاختيار بين حركات متساوية) من
+  // مولّد ببذرة اليوم وعدد الخطوط المرسومة: الحركات نفسها تلقى الردّ نفسه عند كل من يلعب. بلا بذرة: Math.random كما كان
+  constructor(difficulty = 'medium', seed = null) {
     this.difficulty = difficulty; // easy, medium, hard
+    this._seed = (typeof seed === 'number' && Number.isFinite(seed)) ? (seed >>> 0) : null;
+    this._rng = Math.random;
+    this._nodeBudget = null;
     this._worker = null;
     this._reqId = 0;
+    this._pending = new Map();   // طلبات تنتظر العامل: reqId ← حسابها في الصفحة (إن تعطّل العامل)
     this._initWorker();
   }
 
   // تهيئة الـ Web Worker (حساب في thread منفصل — يمنع تجمّد الأنميشن)
   _initWorker() {
     try {
-      this._worker = new Worker(new URL('./aiWorker.js', import.meta.url), { type: 'module' });
+      // المراجعة L2: العامل بنسخة الصفحة نفسها (?v=) — بلاها قد يحمّل المتصفح عاملاً قديماً من الذاكرة بعد النشر (لا يعرف
+      // بذرة تحدي اليوم فيلعب عشوائياً)
+      const w = new Worker(new URL('./aiWorker.js' + new URL(import.meta.url).search, import.meta.url), { type: 'module' });
+      // إعادة المراجعة N2: عامل لم يُحمَّل (شبكة، أو ملفه لم يُنشر بعد) أو تعطّل — كان كل طلب ينتظر مهلة الأمان كاملة
+      // (20 ثانية في تحدي اليوم لكل حركة). الآن: يُترك العامل، والطلبات المعلّقة والقادمة تُحسب في الصفحة فوراً
+      const fail = () => {
+        if (this._worker !== w) return;
+        this._worker = null;
+        try { w.terminate(); } catch {}
+        const pend = [...this._pending.values()]; this._pending.clear();
+        pend.forEach(f => f());
+      };
+      w.addEventListener('error', fail);
+      w.addEventListener('messageerror', fail);
+      this._worker = w;
     } catch (e) {
       this._worker = null; // fallback للحساب العادي
     }
@@ -27,32 +52,46 @@ export class AIPlayer {
   makeMoveAsync(cfg) {
     return new Promise((resolve) => {
       // لو الـ Worker غير متاح، نرجع للحساب المتزامن العادي
-      if (!this._worker) { resolve(this.makeMove(cfg)); return; }
+      const w = this._worker;
+      if (!w) { resolve(this.makeMove(cfg)); return; }
 
       const reqId = ++this._reqId;
       const lines = Array.from(state.lines); // ننقل الخطوط الحالية
-
-      const onMsg = (e) => {
-        if (e.data.reqId !== reqId) return;
-        this._worker.removeEventListener('message', onMsg);
-        resolve(e.data.move);
+      let done = false, safety = null;
+      const finish = (move) => {
+        if (done) return;
+        done = true;
+        clearTimeout(safety);
+        w.removeEventListener('message', onMsg);
+        this._pending.delete(reqId);
+        resolve(move);
       };
-      this._worker.addEventListener('message', onMsg);
+      const local = () => {
+        if (done) return;
+        let m = null;
+        try { m = this.makeMove(cfg); } catch (e) { console.debug("ai fallback", e); }   // لا طلب معلّق للأبد ("يفكّر")
+        finish(m);
+      };
+      const onMsg = (e) => { if (e.data && e.data.reqId === reqId) finish(e.data.move); };
+      w.addEventListener('message', onMsg);
+      this._pending.set(reqId, local);
 
       // أمان: لو الـ Worker ما ردّ خلال 5 ثوان، نحسب محلياً
-      const safety = setTimeout(() => {
-        this._worker?.removeEventListener('message', onMsg);
-        resolve(this.makeMove(cfg));
-      }, 5000);
-      const origResolve = resolve;
-      resolve = (v) => { clearTimeout(safety); origResolve(v); };
-
-      this._worker.postMessage({ lines, cfg, difficulty: this.difficulty, reqId });
+      safety = setTimeout(local, this._seed === null ? 5000 : 20000);   // تحدي اليوم ("صعب" بعدد عقد ثابت قد يطول على جوال بطيء):
+                                                                          // نصبر على العامل بدل أن نعيد البحث كله في الصفحة فتتجمّد (المراجعة L3)
+      try { w.postMessage({ lines, cfg, difficulty: this.difficulty, reqId, rngSeed: this._moveSeed(lines.length) }); }
+      catch { local(); }
     });
   }
 
+  // بذرة الحركة: بذرة اليوم + عدد الخطوط (null بلا بذرة) — الحساب نفسه في العامل والاحتياط
+  _moveSeed(nLines) { return this._seed === null ? null : mixSeed(this._seed, nLines); }
+
   // 🎯 اختيار الحركة التالية حسب مستوى الصعوبة
   makeMove(cfg) {
+    const ms = this._moveSeed(state.lines.size);
+    this._rng = ms === null ? Math.random : mulberry32(ms);
+    this._nodeBudget = ms === null ? null : DAILY_NODE_BUDGET;
     const availableMoves = this.getAvailableMoves(cfg);
     
     if (availableMoves.length === 0) return null;
@@ -74,7 +113,6 @@ export class AIPlayer {
   getAvailableMoves(cfg) {
     const moves = [];
     
-    console.log('🔍 Checking available moves. Current lines count:', state.lines.size);
     
     // الخطوط الأفقية
     for (let r = 0; r < cfg.rows; r++) {
@@ -96,7 +134,6 @@ export class AIPlayer {
       }
     }
     
-    console.log('✅ Available moves:', moves.length);
 
     return moves;
   }
@@ -106,7 +143,7 @@ export class AIPlayer {
     // 30% احتمال يكمل مربع لو متاح
     const completingMoves = this.getCompletingMoves(moves, cfg);
     
-    if (completingMoves.length > 0 && Math.random() < 0.3) {
+    if (completingMoves.length > 0 && this._rng() < 0.3) {
       return this.randomChoice(completingMoves);
     }
     
@@ -191,6 +228,7 @@ export class AIPlayer {
     this._startTime = performance.now();
     this._timeLimit = TIME_LIMIT;
     this._aborted = false;
+    this._nodes = 0;   // دفعة الثغرات: تحدي اليوم يقف عند عدد عقد ثابت لا عند وقت (_nodeBudget)
 
     // ترتيب الحركات مرة واحدة بس في البداية (مش في كل node)
     const orderedMoves = this.orderMovesNightmare(moves, cfg);
@@ -207,7 +245,7 @@ export class AIPlayer {
       }
 
       // وقفنا؟ يعني الوقت خلص في منتصف هذا العمق
-      if (this._aborted || (performance.now() - this._startTime) >= TIME_LIMIT) break;
+      if (this._aborted || (this._nodeBudget == null && (performance.now() - this._startTime) >= TIME_LIMIT)) break;
     }
 
     return bestMove;
@@ -217,7 +255,9 @@ export class AIPlayer {
   nightmareAlphaBeta(moves, cfg, depth, alpha, beta, isMaximizing) {
     // تحقق من الوقت كل فترة
     if (this._aborted) return { score: 0, move: null };
-    if ((performance.now() - this._startTime) >= this._timeLimit) {
+    // دفعة الثغرات (تحدي اليوم): حدّ بعدد العقد لا بالوقت — الوقت يجعل عمق البحث تابعاً لسرعة الجهاز (جهاز أسرع = كمبيوتر
+    // أقوى، والحالة نفسها تلقى ردّاً مختلفاً)؛ بعدد العقد يتوقف البحث عند العمق نفسه على كل جهاز
+    if (this._nodeBudget != null ? ++this._nodes > this._nodeBudget : (performance.now() - this._startTime) >= this._timeLimit) {
       this._aborted = true;
       return { score: 0, move: null };
     }
@@ -829,7 +869,7 @@ export class AIPlayer {
 
   // 🎲 اختيار عشوائي من مصفوفة
   randomChoice(array) {
-    return array[Math.floor(Math.random() * array.length)];
+    return array[Math.floor(this._rng() * array.length)];
   }
 
   // 🔧 تغيير مستوى الصعوبة

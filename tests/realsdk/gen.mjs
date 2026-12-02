@@ -177,11 +177,14 @@ export function genNumbers(dev, port, uid = 'u' + dev) {
     rep(/from "https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-database\.js"/, 'from "firebase/database"');
     s = s.replace(/from "\.{1,2}\/auth\.js(\?v=\d+)?"/, `from "./${authMod}"`);
     s = s.replace(/from "\.{1,2}\/(core\/)?txn\.js(\?v=\d+)?"/, `from "./ntxn_${tag}.mjs"`);
+    s = s.replace(/from "\.{1,2}\/(core\/)?rng\.js(\?v=\d+)?"/, `from "./nrng_${tag}.mjs"`);   // دفعة الثغرات: تحدي اليوم
     s = s.replace(/const db\s*= getDatabase\(\);/, `import { __db as db, __off, __on } from "./${appMod}"; export { __off, __on };`);
     const file = path.join(dir, `${name}_${tag}.mjs`);
     fs.writeFileSync(file, s);
     return file;
   };
+  const rngSrc = path.join(PROJECT, 'js/core/rng.js');
+  if (fs.existsSync(rngSrc)) fs.copyFileSync(rngSrc, path.join(dir, `nrng_${tag}.mjs`));   // بلا استيرادات
   if (hasTxn) out.txn = conv('js/core/txn.js', 'ntxn');
   out.xp = conv('js/xp.js', 'nxp');
   out.achievements = conv('js/achievements.js', 'nach');

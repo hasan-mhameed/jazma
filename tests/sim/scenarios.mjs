@@ -477,6 +477,7 @@ export async function duoJoinerCancels(verbose = false) {
     r.ok(hit && B.matches.length === 0 && onStep(B, 'name'), 'من ألغى (المنضمّ) في القائمة بلا مباراة');
     r.ok(rm.status === 'finished' && rm.abortedBy === 2, `مباراته أُلغيت قبل البدء (${rm.status}/${rm.abortedBy})`);
     r.ok(CANCELLED_MSG.test(A.toasts()) || hostingAlone(w, A), 'المنتظر: يُبلَّغ بالإلغاء أو يكمل الانتظار — لا يلعب وحده');
+    r.ok(!CANCELLED_MSG.test(A.toasts()) || A.om._ageTimer == null, 'ومباراة أُلغيت قبل بدئها لا يتجدّد عمر غرفتها (دفعة الثغرات)');
     r.ok(!A.ends.length && !B.ends.length, 'لا فوز ولا خسارة لأحد');
     noErr(r, w); w.dispose();
   }

@@ -274,15 +274,26 @@ export function createFirebase({ win, users = {}, cold = false, rules = null } =
     }),
     set: (r, value) => {
       assertData(value, 'set');
-      return whenConnected(() => {
+      const run = () => whenConnected(() => {
         if (!allowWrite('set', [[r._path, value]])) throw PERMISSION_DENIED();
         fb.batches.push({ op: 'set', path: r._path, keys: value && typeof value === 'object' ? Object.keys(value) : [] }); fb.write(r._path, value);
       });
+      // ردّ بطيء (دفعة الثغرات — المراجعة M2): الكتابة تصل الخادم بعد مدة وتُطبَّق حينها (والوقت وقت التطبيق)
+      const wd = (typeof fb.getWriteDelay === 'function' && fb.getWriteDelay(r._path)) || 0;
+      // ردّ ضائع (إعادة المراجعة): الكتابة تُطبَّق فوراً، وردّها يضيع، فتعيدها الحزمة بعد lostReply مللي ثانية فتُرفض
+      const lost = (typeof fb.lostReply === 'function' && fb.lostReply(r._path)) || 0;
+      if (lost) return run().then(() => new Promise((_, rej) => win.setTimeout(() => rej(PERMISSION_DENIED()), lost)));
+      return wd ? new Promise((res, rej) => win.setTimeout(() => run().then(res, rej), wd)) : run();
     },
     update: (r, values) => {
       for (const k of Object.keys(values || {})) assertPath(k, 'update');
       for (const [k, v] of Object.entries(values || {})) assertData(v, 'update', k);
       const writes = Object.entries(values || {}).map(([k, v]) => [parts(r._path).concat(parts(k)).join('/'), v]);
+      // 3.3هـ (من الإعادة على محرّك Google): الحزمة الحقيقية ترمي قبل الإرسال إن كان مسار في update أباً لمسار آخر فيها
+      // ("values argument contains a path … that is ancestor of another path") — فالفحص يرمي مثلها فلا يمرّ كود يفشل في الإنتاج
+      const ks = writes.map(([p]) => p);
+      for (const a of ks) for (const b of ks) if (a !== b && (a === '' || b.startsWith(a + '/')))
+        throw new Error(`update failed: values argument contains a path /${a} that is ancestor of another path /${b}`);
       return whenConnected(() => {
         const t = now();
         if (!allowWrite('update', writes, t)) throw PERMISSION_DENIED();   // ذرّية: مسار مرفوض واحد يرفض الكل

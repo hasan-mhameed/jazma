@@ -94,6 +94,7 @@ class Server {
     if (!this.rules) return true;
     const res = checkWrite(this.rules, writes, { uid: client.uid, root: this.root, now: clock.now });
     if (!res.ok) { const d = { who: client.name, uid: client.uid, op, path: res.path, at: clock.now }; this.denied.push(d); ALL_DENIED.push(d); client.event('DENIED', `${op} ${res.path}`); }
+    if (!res.ok && process.env.SIM_TRACE_DENY && String(res.path).startsWith(process.env.SIM_TRACE_DENY)) console.log('TRACE_DENY', client.name, client.uid, op, res.path, JSON.stringify(writes), 'ROOM', JSON.stringify(this.getAt('rooms/' + String(res.path).split('/')[1])), 'AGE', JSON.stringify(this.getAt('roomAge/' + String(res.path).split('/')[1])), '\n' + this.world.timeline.slice(-25).join('\n'));
     return res.ok;
   }
   allowRead(client, path, op, q = null) {
@@ -258,7 +259,11 @@ function makeFdb(server, client) {
       if (/^users\/[^/]+\/presence$/.test(r.path) && obj && obj.state && !client.dead) {
         client.presence.push({ at: clock.now, s: obj.state }); client.event('PRES', obj.state);
       }
-      return server.write(client, Object.entries(obj).map(([k, v]) => [r.path + '/' + k, v]), 'update');
+      const ws = Object.entries(obj).map(([k, v]) => [(r.path + '/' + k).split('/').filter(Boolean).join('/'), v]);
+      // 3.3هـ: كالحزمة الحقيقية — مسار أبٌ لمسار آخر في update نفسه يُرفض قبل الإرسال
+      for (const [a] of ws) for (const [b] of ws) if (a !== b && (a === '' || b.startsWith(a + '/')))
+        return Promise.reject(new Error(`update failed: values argument contains a path /${a} that is ancestor of another path /${b}`));
+      return server.write(client, ws, 'update');
     },
     remove: (r) => server.write(client, [[r.path, null]], 'remove'),
     push: (r) => { const key = server.genKey(); return { path: r.path + '/' + key, key }; },
@@ -362,9 +367,13 @@ const STUBS = {
   'config.js': `export const config = {};`,
   // اللوحة: الحركة الخاصة "__final__" تكمل اللوحة (كما يفعل boardRenderer عند آخر مربع: تُعلَّم
   // المباراة منتهية ثم تُستدعى النهاية الطبيعية مباشرة) — v35.7
-  'boardRenderer.js': `import { state } from './state.js'; import { endGame } from './gameEnd.js';
+  // دفعة الثغرات (1.16): وكالحقيقي — الجماعية تُعلَّم "منتهية" عند نهايتها الطبيعية
+  'boardRenderer.js': `import { state } from './state.js'; import { endGame } from './gameEnd.js'; import { onlineManager } from './firebase.js';
     export function applyOnlineMove(key, cfg) {
-      if (key === '__final__' && !state.gameFinished) { state.gameFinished = true; endGame(cfg, state.scores || {}); } }
+      if (key === '__final__' && !state.gameFinished) { state.gameFinished = true;
+        if (cfg.aiMode === 'online') onlineManager.stopAgeRenewal();
+        if (cfg.aiMode === 'online' && cfg.multiPlayers) onlineManager.markMultiFinished().catch(() => {});
+        endGame(cfg, state.scores || {}); } }
     export function skipInactiveTurn() {} export function waitForRender() { return Promise.resolve(); }`,
   'turnTimer.js': `export function setBank() {} export function applyClockState() {} export function stopTurnTimer() {}
     export function isTimerEnabled() { return false; } export function startTurnTimer() {}`,

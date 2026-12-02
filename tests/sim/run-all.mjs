@@ -6,6 +6,7 @@ import * as IV from './invites.mjs';
 import * as TS from './textsafety.mjs';
 import * as RM from './rooms.mjs';
 import * as RI from './roomIndex.mjs';
+import { GAPS_ALL } from './gaps.mjs';
 
 const N = Number(process.argv.find(a => /^\d+$/.test(a)) || 100);
 const verbose = process.argv.includes('-v');
@@ -44,6 +45,7 @@ const sections = [
   ['🔐 تحضير قفل الغرف (3.3ب-1) ورقم الغرفة (3.3ج-6)', [() => RM.lobbyLeaveUnderMemberRules(verbose), () => RM.roomCodeCollision(verbose), () => RM.codeFormatJoin(verbose), () => RM.codeHostExpiry(verbose)]],
   ['🗂️ الغرف لا تُقرأ كلها وأرقامها الخاصة لا تُكشف (3.3ج-5ب، 5ج)', [() => RI.duoIndexLifecycle(verbose), () => RI.duoIndexBothSidesDrop(verbose), () => RI.ownEntrySkipped(verbose), () => RI.duoIndexCancelClose(verbose), () => RI.restoreReindexes(verbose),
     () => RI.staleEntries(verbose), () => RI.multiIndex(verbose), () => RI.poisonedBucket(verbose), () => RI.cleanupByAge(verbose), () => RI.privateCodeHidden(verbose), () => RI.nearExpiryEntries(verbose)]],
+  ['⏳ دفعة الثغرات: عمر الغرفة أثناء المباراة، و1.16، واختفاء غرفة جارية', GAPS_ALL(verbose)],
 ];
 
 for (const [title, runs] of sections) {

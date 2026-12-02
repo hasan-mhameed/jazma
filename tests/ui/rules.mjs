@@ -2,6 +2,7 @@
 // كل سطر سلوكٌ مقصود: أي تعديل على القواعد يكسر سطراً هنا قبل أن يصل الإنتاج.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { PROJECT } from './harness.mjs';
 import { checkWrite, canRead } from '../shared/rulesEngine.mjs';
 
@@ -237,6 +238,17 @@ export function rulesMatrix() {
   r.ok(RW('V', [['rooms/666666', null]], fin) && RW('V', [['rooms/777777', null]], fin), 'تنظيف غرفة منتهية أو لوبي فارغ مرفوض');
   r.ok(RW('V', [['rooms/222222', null]], rooms0, T0 + 3_700_000) && !RW('V', [['rooms/222222', null]], rooms0, T0 + 3_500_000),
     'حدّ الساعة في التنظيف خاطئ (أقدم من ساعة يُحذف، والأحدث لا)');
+  // دفعة الثغرات (2026-12-02): عمر الغرفة يتجدّد عند البدء وكل 30 دقيقة — غرفة أُنشئت قبل ساعة وعمرها جُدّد للتوّ مباراةٌ
+  // جارية: لا يمحوها غريب (ولا التنظيف بتذكرة قديمة لها)؛ وعمرٌ قديم أو بلا عمر = كما كان
+  const renewedAt = (t) => { const b = JSON.parse(JSON.stringify(rooms0)); b.roomAge = { '222222': { t, k: 'tokNew' } };
+    b.ageList = { tokNew: t, tokOld: T0 }; b.ageCode = { tokNew: '222222', tokOld: '222222' }; return b; };
+  const LATE = T0 + 3_700_000;
+  r.ok(!RW('V', [['rooms/222222', null]], renewedAt(LATE - 100_000), LATE)
+    && !RW('V', [['rooms/222222', null], ['roomAge/222222', null], ['ageList/tokOld', null], ['ageCode/tokOld', null]], renewedAt(LATE - 100_000), LATE)
+    && RW('V', [['ageList/tokOld', null], ['ageCode/tokOld', null]], renewedAt(LATE - 100_000), LATE),
+    'غرفة جارية جُدّد عمرها تُمحى (غريبٌ، أو التنظيف بتذكرتها القديمة)، أو التذكرة القديمة وحدها لا تُمحى');
+  r.ok(RW('V', [['rooms/222222', null]], renewedAt(T0 - 100), LATE) && RW('V', [['rooms/222222', null], ['roomAge/222222', null], ['ageList/tokNew', null], ['ageCode/tokNew', null]], renewedAt(T0 - 100), LATE),
+    'غرفة عمرها قديم (لم تُجدَّد) لم تعد تُمحى');
   // حدود الشكل
   r.ok(!RW('A', [['rooms/444444', { ...duoWaiting, p1name: 'ن'.repeat(129) }]], rooms0) && !RW('A', [['rooms/444444', { ...duoWaiting, cfg: { rows: 99, cols: 4 } }]], rooms0)
     && !RW('A', [['rooms/444444', { ...lobby, maxPlayers: 9 }]], rooms0) && !RW('A', [['rooms/222222/status', 'مخترقة']], rooms0)
@@ -521,6 +533,25 @@ export function rulesMatrix() {
     && RW4('A', [[D, dres({ result: 'loss', myScore: 3, oppScore: 2, duration: 2 })]]) && !RW4('A', [[D, dres({ result: 'loss', myScore: 20, oppScore: 6 })]])
     && RW4('A', [[D, dres({ myScore: 25, oppScore: 0, duration: 60 })]]) && !RW4('A', [['dailyChallenges/2026-11/results/A', dres()]]),
     'تحدي اليوم: فوز بنقاط أقل أو لوحة ناقصة/مدة قصيرة أو تعادل غير متساوٍ أو مجموع فوق 25 أو تاريخ مشوّه قُبل، أو نتيجة حقيقية (تعادل/خسارة بانسحاب) رُفضت');
+  // دفعة الثغرات (قرار المستخدم 2026-12-02): المحاولة تُسجَّل لحظة "ابدأ التحدي" — مرة واحدة لا تُعدَّل ولا تُمحى، صاحبها
+  // وحده يكتبها ويقرؤها، ووقتها وقت الخادم بالضبط (فلا محاولة "قديمة" تُكتب لتبدو قبل لوحة اليوم)، ومعها مُعرّف عشوائي
+  // (المراجعة N1): الصفحة التي كتبتها وحدها تعرفها — محاولتان بفارق لحظة كانتا تُفتحان معاً حين كان الوقت هو المعرّف
+  const AT = 'dailyChallenges/2026-11-12/attempts/A', NC = 'a1b2c3d4e5f6a7b8c9d0e1f2';
+  const att = (x = {}) => ({ t: SV, n: NC, ...x });
+  const tried = tree(() => {}); tried.dailyChallenges = { '2026-11-12': { attempts: { A: { t: T4 - 5000, n: NC } } } };
+  r.ok(RW4('A', [[AT, att()]]) && !RW4('B', [[AT, att()]]) && !RW4(null, [[AT, att()]]) && !RW4('A', [[AT, att()]], tried) && !RW4('A', [[AT, null]], tried)
+    && !RW4('A', [[AT + '/n', 'f'.repeat(24)]], tried) && !RW4('A', [[AT + '/t', SV]], tried)
+    && !RW4('A', [[AT, att({ t: T4 - 60_000 })]]) && !RW4('A', [[AT, att({ t: 'الآن' })]]) && !RW4('A', [[AT, SV]]) && !RW4('A', [[AT, { t: SV }]]) && !RW4('A', [[AT, { n: NC }]])
+    && !RW4('A', [['dailyChallenges/2026-11/attempts/A', att()]])
+    && !RW4('A', [['dailyChallenges/2026-11-12/attempts', { A: att() }]]) && !RW4('A', [['dailyChallenges/2026-11-12/junk/A', att()]]),
+    'محاولة تحدي اليوم: الأولى بوقت الخادم ومُعرّف رُفضت، أو محاولة لغيره/بلا دخول/فوق محاولة/تعديل مُعرّفها أو وقتها/حذفها/بوقت آخر/بلا مُعرّف أو بلا وقت/رقماً وحده/بتاريخ مشوّه/فرعٌ غريب قُبل');
+  r.ok(RW4('A', [[AT, att({ n: 'x'.repeat(8) })]]) && RW4('A', [[AT, att({ n: 'x'.repeat(32) })]]) && RW4('A', [[AT + '/t', SV], [AT + '/n', NC]])
+    && !RW4('A', [[AT, att({ n: 'x'.repeat(7) })]]) && !RW4('A', [[AT, att({ n: 'x'.repeat(33) })]]) && !RW4('A', [[AT, att({ n: 12345678 })]])
+    && !RW4('A', [[AT, att({ n: true })]]) && !RW4('A', [[AT, att({ junk: 1 })]]) && !RW4('A', [[AT + '/t', SV]]),
+    'محاولة تحدي اليوم: مُعرّف بطول 8 أو 32 أو كتابة الحقلين معاً رُفض، أو مُعرّف أقصر/أطول/رقم/منطقي، أو حقل زائد، أو الوقت وحده قُبل');
+  r.ok(canRead(NEW, AT, { uid: 'A', root: tried, now: T4 }) && !canRead(NEW, AT, { uid: 'B', root: tried, now: T4 })
+    && !canRead(NEW, 'dailyChallenges/2026-11-12/attempts', { uid: 'A', root: tried, now: T4 }) && !canRead(NEW, AT, { uid: null, root: tried, now: T4 }),
+    'محاولة تحدي اليوم: صاحبها لا يقرؤها، أو يقرؤها غيره أو يقرأ أحدٌ القائمة كلها');
   // ── 3.3ج-5أ: الشكل في كل مكان — ملف اللاعب بحقوله وحدودها، والحضور، والمفاتيح بحدّها (والحاويات والقوائم في الفحصين الدائمين) ──
   const N = (n) => 'ن'.repeat(n);
   r.ok(RW4('A', [['users/A/uid', 'A']]) && !RW4('A', [['users/A/uid', 'B']]) && RW4('A', [['users/A/name', N(128)]]) && !RW4('A', [['users/A/name', N(129)]])
@@ -915,4 +946,62 @@ export function rulesShapeSweep() {
   return r;
 }
 
-export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep];
+// ── 3.3هـ: دلالة المقارنة كما في محرّك Google (من الإعادة على الـEmulator، 2026-12-01) ─────────────────────────
+// عند Google: المقارنة < > <= >= بين قيمتين ليستا رقمين أو نصين من النوع نفسه (null، نص برقم، منطقي) خطأ يُسقط القاعدة كلها.
+// في سلسلة && الخطأ = false (رفض في الحالتين)؛ أما تحت ! أو يسار || أو شرط ?: فالخطأ يرفض حيث كان false سيسمح — كل مقارنة
+// هناك يجب أن تكون معاملاتها مضمونة النوع. القائمة المعتمدة أدناه بالسبب؛ مقارنة جديدة في موضع كهذا تُفشل الفحص حتى تُراجع.
+const APPROVED_RISKY = {
+  '/users/$uid/lastRead/$key/.validate|newData.val() >= data.val()': 'newData.isNumber() قبلها، و!data.isNumber() قبلها في ||',
+  "/rooms/$code/.write|root.child('roomAge').child($code).child('t').val() > now - 3600000": "isNumber() على العمر قبلها مباشرة (ج-6)",
+  "/rooms/$code/.write|newData.child('players').child(auth.uid).child('num').val() <= data.child('maxPlayers').val()": 'فرع الانضمام الجماعي: ما بعده فرع الحذف (!newData.exists()) لا يصدق مع وجود اللاعب — الخطأ والرفض سواء',
+  "/rooms/$code/.write|data.child('createdAt').val() < now - 3600000": "!data.child('createdAt').exists() قبلها، وcreatedAt رقم دائماً (.validate isNumber)",
+  "/rooms/$code/.write|root.child('roomAge').child($code).child('t').val() < now - 3600000": 'isNumber() على العمر قبلها مباشرة',
+  "/openRooms/$kind/$rows/$code/.write|newData.parent().parent().parent().parent().child('roomAge').child($code).child('t').val() > now - 3600000": 'isNumber() على العمر قبلها مباشرة',
+  "/openRooms/$kind/$rows/$code/.write|data.child('t').val() < now - 3600000": "t إلزامي ورقم في كل مدخل (.validate hasChildren(['t','u']) وt isNumber)",
+};
+export function rulesComparisonSemantics() {
+  const r = checker("3.3هـ: دلالة القواعد كمحرّك Google — مقارنة null أو نص برقم خطأ يرفض، == صارمة، null + نص خطأ، والمقارنات تحت ! ويسار || و?: كلها مضمونة النوع");
+  // المحرّك نفسه (ما أثبتته الإعادة على الـEmulator)
+  const W = (w, v, root = null) => checkWrite({ rules: { p: { '.write': w } } }, [['p', v]], { uid: 'u', root, now: 1 }).ok;
+  r.ok(!W("!(data.child('t').val() > 5)", 1) && !W("data.child('t').val() > 5 || newData.val() === 1", 1) && !W('!(newData.val() > 5)', 'abc'),
+    'Google: !(null > 5) و(null > 5 || صحيح) و!(نص > رقم) — مرفوضة (خطأ)، كما أثبت الـEmulator');
+  r.ok(!W("data.child('t').val() < 5", 1), 'null < 5 لم تعد true (JS يحوّل null إلى 0)');
+  r.ok(W("newData.val() === 1 || data.child('t').val() > 5", 1) && W("!(newData.val() === 2 && data.child('t').val() > 5)", 1)
+    && W("newData.val() === 1 ? true : data.child('t').val() > 5", 1), 'التقصير: ما لا يُقيَّم لا يخطئ');
+  r.ok(W('newData.val() > 5', 6) && W("newData.val() > 'abc'", 'abd') && W('newData.val() <= now + 1', 2), 'رقم برقم ونص بنص كما كانا');
+  // الجولة الثانية: == و!= صارمتان، وnull + نص خطأ، ورقم + نص يُوصل، ومقارنة < > مع true/false/null حرفياً لا تُحفظ
+  r.ok(!W('newData.val() == 1', '1') && W("newData.val() != '1'", 1) && W('newData.val() == 5', 5) && W("data.child('t').val() == null", 1),
+    "== و!= صارمتان كـGoogle (لا '1' == 1)");
+  r.ok(!W("newData.val() === data.child('t').val() + 'x'", 'nullx') && W("newData.val() === 1 + 'a'", '1a'), "null + 'x' خطأ، و1 + 'a' = '1a'");
+  // الجولة الثالثة: true + 'x' ليست 'truex' عند Google — + لرقم ونص فقط، ومنطقي أو كائن خطأ (حتى تحت != فلا يُقبل أي نص)
+  r.ok(!W("newData.val() === root.child('b').val() + 'x'", 'truex', { b: true }) && !W("root.child('b').val() + 'x' != 'zz'", 1, { b: true })
+    && !W("root.child('b').val() + 1 != -1", 1, { b: false }) && !W("root.child('o').val() + 'x' != 'zz'", 1, { o: { a: 1 } })
+    && W("newData.val() === 'a' + 1", 'a1') && W('newData.val() === 2 + 3', 5),
+    "+ مع منطقي أو كائن خطأ كـGoogle؛ 'a' + 1 = 'a1' و2 + 3 = 5");
+  let saved = true; try { W('!(newData.val() > false)', true); } catch { saved = false; }
+  r.ok(!saved, 'قاعدة تقارن < > مع false حرفياً تُرفض كما يرفض Google حفظها');
+  // مواضع الخطر في القواعد المنشورة
+  const acorn = (await_acorn());
+  const exprs = [];
+  (function walk(n, p) { if (n && typeof n === 'object') for (const [k, v] of Object.entries(n)) { if (['.read', '.write', '.validate'].includes(k) && typeof v === 'string') exprs.push([p + '/' + k, v]); else walk(v, p + '/' + k); } })(JSON.parse(fs.readFileSync(RULES_FILE, 'utf8')).rules, '');
+  let total = 0; const found = new Map();
+  for (const [p, e] of exprs) {
+    const visit = (n, risky) => {
+      if (!n || typeof n !== 'object') return;
+      if (n.type === 'BinaryExpression' && ['<', '>', '<=', '>='].includes(n.operator)) { total++; if (risky) { const k = p + '|' + e.slice(n.start, n.end); found.set(k, (found.get(k) || 0) + 1); } }
+      if (n.type === 'UnaryExpression' && n.operator === '!') return visit(n.argument, true);
+      if (n.type === 'LogicalExpression' && n.operator === '||') { visit(n.left, true); return visit(n.right, risky); }
+      if (n.type === 'ConditionalExpression') { visit(n.test, true); visit(n.consequent, risky); return visit(n.alternate, risky); }
+      for (const [k, v] of Object.entries(n)) if (!['type', 'start', 'end'].includes(k)) { if (Array.isArray(v)) v.forEach(x => visit(x, risky)); else if (v && typeof v === 'object' && v.type) visit(v, risky); }
+    };
+    visit(acorn.parseExpressionAt(e, 0, { ecmaVersion: 2020 }), false);
+  }
+  const unknown = [...found.keys()].filter(k => !APPROVED_RISKY[k]);
+  r.ok(total >= 100, `مقارنات في القواعد: ${total}`);
+  r.ok(unknown.length === 0, `مقارنة جديدة تحت ! أو يسار || أو ?: — تأكد أن معاملاتها رقم/نص دائماً ثم أضفها لـAPPROVED_RISKY بالسبب: ${unknown.join(' || ')}`);
+  r.ok(Object.keys(APPROVED_RISKY).every(k => found.has(k)), 'كل مقارنة في القائمة المعتمدة ما زالت في القواعد (القائمة لا تبقى قديمة)');
+  return r;
+}
+function await_acorn() { return createRequire(import.meta.url)('acorn'); }
+
+export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics];

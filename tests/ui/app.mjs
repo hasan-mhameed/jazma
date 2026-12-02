@@ -635,7 +635,7 @@ export async function localStatsKeys() {
 
 
 // بديل PIXI لا يرسم شيئاً: كل خاصية/استدعاء/إنشاء يرجع بديلاً مثله (وليس "thenable" فلا يعلّق await)
-function pixiStub() {
+export function pixiStub() {
   const handler = {
     get(t, k) {
       if (k === 'then') return undefined;
@@ -990,7 +990,8 @@ export async function shapeC5() {
     $(H, 'daily-start-btn').click(); await H.settle(0, 20);
     const SS = await H.import('js/core/specialSquares.js');
     const DC = await H.import('js/dailyChallenge.js');
-    return { H, SS, DC, map: JSON.stringify(SS.getElementMap()), shown: !$(H, 'board').classList.contains('hidden') };
+    // يوم التحدي لحظة بدئه (فحصٌ يعبر منتصف الليل بتوقيت غرينتش يقرأ يوم التحدي لا اليوم التالي — فشل مرة بتوقيته)
+    return { H, SS, DC, day: DC.todayStr(), map: JSON.stringify(SS.getElementMap()), shown: !$(H, 'board').classList.contains('hidden') };
   };
   {
     let A = null, B = null;
@@ -1001,12 +1002,14 @@ export async function shapeC5() {
       // يوم آخر بحجم لوحة اليوم نفسه (فالاختلاف من البذرة لا من الحجم): توزيعه غير توزيع اليوم
       const dayAt = (k) => new Date(Date.parse(A.DC.todayStr() + 'T12:00:00Z') + k * DAY).toISOString().slice(0, 10);
       const g0 = A.DC.getDailyConfig(A.DC.todayStr()).gridSize;
-      let k = 1; while (k < 40 && A.DC.getDailyConfig(dayAt(k)).gridSize !== g0) k++;
+      // (3.3هـ، 2026-12-01) كانت 40 يوماً: يوم 2026-11-30 (لوحة 4) لا يليه يوم بالحجم نفسه قبل 63 يوماً — فشل الفحص بتاريخه لا بخلل
+      let k = 1; while (k < 400 && A.DC.getDailyConfig(dayAt(k)).gridSize !== g0) k++;
       const O = await dailyMap(k * DAY);
       r.ok(O.DC.todayStr() === dayAt(k) && O.DC.getDailyConfig(dayAt(k)).gridSize === g0 && O.map !== '{}' && O.map !== A.map,
         `(ب) لوحة يوم آخر بالحجم نفسه (${dayAt(k)}) كلوحة اليوم: ${O.map} / ${A.map}`);
       O.H.close();
-      // (ج) خرج من التحدي قبل نهايته ثم لعب مباراة محلية وربحها 9–0: ليست نتيجة تحدي اليوم (كانت تُحفظ كفوز في متصدري اليوم)
+      // (ج) خرج من التحدي قبل نهايته ثم لعب مباراة محلية وربحها 9–0: ليست نتيجة تحدي اليوم (كانت تُحفظ كفوز في متصدري اليوم).
+      // دفعة الثغرات: والخروج نفسه خسارة بنقاطه لحظة الخروج (0–0 هنا) — المباراة المحلية بعده لا تغيّرها
       const { H, SS, DC } = A;
       const DUI = await H.import('js/ui/dailyChallengeUI.js');
       r.ok(DUI.isDailyActive() === true, '(ج) التحدي لم يبدأ (الفحص لا يختبر شيئاً)');
@@ -1020,9 +1023,10 @@ export async function shapeC5() {
       await G.endGame({ aiMode: 'human', online: false, rows: 4, cols: 4, players: 2, multiPlayers: null,
         localPlayerNames: { 1: 'أنا', 2: 'سيمو' }, colors: ['#f00', '#00f'] }, { 1: 9, 2: 0 });
       await H.settle(0, 20);
-      const day = DC.todayStr();
-      r.ok(H.fb.get(`dailyChallenges/${day}/results/me`) == null && Object.keys(H.fb.get('users/me/matchHistory') || {}).length === 1,
-        `(ج) مباراة محلية بعد الخروج من التحدي حُفظت نتيجةً لتحدي اليوم: ${JSON.stringify(H.fb.get(`dailyChallenges/${day}/results/me`))}`);
+      const day = A.day;
+      const dv = H.fb.get(`dailyChallenges/${day}/results/me`);
+      r.ok(dv?.result === 'loss' && dv.myScore === 0 && dv.oppScore === 0 && Object.keys(H.fb.get('users/me/matchHistory') || {}).length === 1,
+        `(ج) الخروج من التحدي ليس خسارة بنقاطه، أو المباراة المحلية بعده صارت نتيجته: ${JSON.stringify(dv)}`);
       // والمباراة العادية عشوائية: ثلاث لوحات متتالية ليست كلها لوحة التحدي
       const maps = [m1];
       for (let i = 0; i < 2; i++) { SS.generateSpecialSquares({ rows: 6, cols: 6 }); maps.push(JSON.stringify(SS.getElementMap())); }
@@ -1216,7 +1220,8 @@ export async function numbersC4() {
       let started = 0;
       UI.initDailyChallengeUI({ onGameStart: () => { started++; }, getAiPlayer: () => null });
       await H.settle(0, 10);
-      const start = async () => { H.doc.getElementById('daily-start-btn').click(); await H.settle(0, 10); };
+      // كل بدء هنا يومٌ جديد للمحاولة (دفعة الثغرات: المحاولة تُسجَّل عند البدء ولا تتكرّر — مفحوصة وحدها في (هـ))
+      const start = async () => { H.fb.set(`dailyChallenges/${DC.todayStr()}/attempts/me`, null); H.doc.getElementById('daily-start-btn').click(); await H.settle(0, 10); };
       const toasts = (t) => [...H.doc.body.children].filter(e => e.tagName === 'DIV' && !e.id && e.textContent.includes(t)).length;
       const ALREADY = 'مسجّلة من قبل', FAILED = 'تعذّر حفظ';
       const day = DC.todayStr();
@@ -1257,7 +1262,7 @@ export async function numbersC4() {
       const sqD = DC.boardSquares(DC.getDailyConfig(D).gridSize);
       await UI.finishDailyChallenge('win', sqD, 0); await H.settle(0, 10);
       const vD = H.fb.get(`dailyChallenges/${D}/results/me`);
-      const playedNext = await DC.hasPlayedToday();
+      const playedNext = (await DC.dailyStartState(DC.todayStr())) !== 'fresh';
       const xp2 = H.fb.get('users/me/xp');
       r.ok(started === 4 && vD?.result === 'win' && H.fb.get(`dailyChallenges/${D1}/results/me`) == null && DC.todayStr() === D1 && playedNext === false
         && DC.isValidDailyWin(vD, D) && xp2 - xp1 === xpFor(D) && xpFor(D) !== xpFor(D1),

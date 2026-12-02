@@ -12,8 +12,12 @@ import { RULES_ALL } from './rules.mjs';
 import { SW_ALL } from './sw.mjs';
 import { ROOMCODE_ALL } from './roomCode.mjs';
 import { CSP_ALL } from './csp.mjs';
+import { DAILY_ALL } from './daily.mjs';
 
 const only = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7);
+// اسم قسم (القواعد/sw/csp/عرض/اللعبة/daily) يشغّل ذلك القسم وحده — كلمة من العنوان تشغّل الكل وتعرض ما يطابق (للطفرات: قسم واحد أسرع)
+const SECTION = { 'القواعد': 'rules', sw: 'sw', csp: 'sw', 'عرض': 'render', 'اللعبة': 'app', daily: 'daily', guard: 'guard' }[only] || null;
+const skip = (s) => SECTION !== null && SECTION !== s;
 let bad = 0;
 
 if (!only || 'الحارس'.includes(only) || only === 'guard') {
@@ -30,7 +34,7 @@ if (!only || 'الحارس'.includes(only) || only === 'guard') {
 }
 
 console.log('\n🔐 قواعد الأمان المنشورة (database.rules.json)');
-for (const t of RULES_ALL) {
+for (const t of (skip('rules') ? [] : RULES_ALL)) {
   const r = await t();
   if (only && !r.title.includes(only) && only !== 'القواعد') continue;
   console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);
@@ -39,7 +43,7 @@ for (const t of RULES_ALL) {
 }
 
 console.log('\n⚙️ service worker (3.3ج-5ج) ورقم الغرفة (3.3ج-6) وسياسة CSP (3.3د)');
-for (const t of [...SW_ALL, ...ROOMCODE_ALL, ...CSP_ALL]) {
+for (const t of (skip('sw') ? [] : [...SW_ALL, ...ROOMCODE_ALL, ...CSP_ALL])) {
   const r = await t();
   if (only && !r.title.includes(only) && only !== 'sw' && !(only === 'csp' && r.title.startsWith('3.3د'))) continue;
   console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);
@@ -48,7 +52,7 @@ for (const t of [...SW_ALL, ...ROOMCODE_ALL, ...CSP_ALL]) {
 }
 
 console.log('\n🔤 العرض الحقيقي بأسماء ورسائل خبيثة (jsdom + صفحة اللعبة)');
-for (const t of ALL) {
+for (const t of (skip('render') ? [] : ALL)) {
   const r = await t();
   if (only && !r.title.includes(only) && only !== 'عرض') continue;
   console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);
@@ -57,9 +61,18 @@ for (const t of ALL) {
 }
 
 console.log('\n🎮 اللعبة كاملة (main.js الحقيقي فوق Firebase وهمي): الحساب والخروج والأصدقاء وأسماء الآخرين');
-for (const t of APP_ALL) {
+for (const t of (skip('app') ? [] : APP_ALL)) {
   const r = await t();
   if (only && !r.title.includes(only) && only !== 'اللعبة') continue;
+  console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);
+  r.notes.forEach(n => console.log('     ' + n));
+  if (r.fail) bad++;
+}
+
+console.log('\n📅 تحدي اليوم (دفعة الثغرات 2026-12-02): المحاولة والخروج والكمبيوتر وحجم اللوحة');
+for (const t of (skip('daily') ? [] : DAILY_ALL)) {
+  const r = await t();
+  if (only && !r.title.includes(only) && only !== 'daily') continue;
   console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);
   r.notes.forEach(n => console.log('     ' + n));
   if (r.fail) bad++;

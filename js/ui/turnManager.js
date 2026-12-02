@@ -1,7 +1,7 @@
 // 📄 turnManager.js — v15.8
-import { state }  from "../core/state.js?v=1795916532";
-import { config } from "../config/config.js?v=1795916532";
-import { isTimerEnabled, startTurnTimer, stopTurnTimer } from "./turnTimer.js?v=1795916532";
+import { state }  from "../core/state.js?v=1796236862";
+import { config } from "../config/config.js?v=1796236862";
+import { isTimerEnabled, startTurnTimer, stopTurnTimer } from "./turnTimer.js?v=1796236862";
 
 export function updateTurn(cfg) { updateTurnUI(cfg); }
 

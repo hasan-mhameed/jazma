@@ -45,6 +45,8 @@ export class FakeRTDB {
   // rules: قواعد الأمان (الافتراضي: database.rules.json للمشروع؛ null = بلا قواعد). denied: ما رُفض { conn, a, p }
   // order (3.3ب-2): ترتيب الخادم بين مقارنة قيمة المعاملة (hash) وقواعد الأمان — غير موثّق في Firebase، فنفحص الاثنين:
   // 'rules-first' (الافتراضي، الأشدّ: معاملة بتخمين قديم قد تُرفض بدل أن تُعاد) أو 'hash-first' (القديم يُعاد أولاً).
+  // 3.3هـ (2026-12-01): محرّك Google الرسمي (Emulator) **hash-first** — المعاملة بتخمين قديم تُعاد ثم تُقبل (فحص ترتيب المعاملة)؛
+  // نُبقي الترتيبين: الحقيقي، والأشدّ (يكشف كوداً لا يحتمل رفض معاملة).
   // JAZAM_RTDB_ORDER=hash-first npm test — الحزمة كلها بالترتيب الآخر
   constructor({ rules = RULES, order = process.env.JAZAM_RTDB_ORDER || 'rules-first' } = {}) { this.order = order; this.root = null; this.conns = new Set(); this.log = []; this.delay = 5; this.delayFor = null; this.replyDelayFor = null; this.detectDelay = 0; this.rules = rules; this.denied = []; }
   close() { for (const c of this.conns) { try { c.ws.close(); } catch {} } try { this.srv.close(); } catch {} }

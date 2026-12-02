@@ -3,6 +3,19 @@
 
 // كائن الحالة المحلي (بدل state العام)
 const _W = { lines: new Set() };
+const DAILY_NODE_BUDGET = 30000;   // كما في aiPlayer.js (تحدي اليوم)
+
+// دفعة الثغرات (تحدي اليوم): مولّد ببذرة — نسخة من core/rng.js (العامل معزول بلا استيراد). البذرة يحسبها aiPlayer.js
+// (بذرة اليوم + عدد الخطوط) فالعامل والاحتياط في الصفحة يختاران الحركة نفسها
+function mulberry32(a) {
+  a = a >>> 0;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 // makeKey معزولة (نسخة من utils)
 function makeKey(r1, c1, r2, c2) {
@@ -25,6 +38,8 @@ function checkForSquare(r, c) {
 class AIPlayer {
   constructor(difficulty = 'medium') {
     this.difficulty = difficulty; // easy, medium, hard
+    this._rng = Math.random;      // يُستبدل بمولّد ببذرة لتحدي اليوم (onmessage)
+    this._nodeBudget = null;      // وعدد عقد ثابت بدل حدّ الوقت
   }
 
   // 🎯 اختيار الحركة التالية حسب مستوى الصعوبة
@@ -78,7 +93,7 @@ class AIPlayer {
     // 30% احتمال يكمل مربع لو متاح
     const completingMoves = this.getCompletingMoves(moves, cfg);
     
-    if (completingMoves.length > 0 && Math.random() < 0.3) {
+    if (completingMoves.length > 0 && this._rng() < 0.3) {
       return this.randomChoice(completingMoves);
     }
     
@@ -158,6 +173,7 @@ class AIPlayer {
     this._startTime = performance.now();
     this._timeLimit = TIME_LIMIT;
     this._aborted = false;
+    this._nodes = 0;   // دفعة الثغرات: تحدي اليوم يقف عند عدد عقد ثابت لا عند وقت (_nodeBudget)
 
     // ترتيب الحركات مرة واحدة بس في البداية (مش في كل node)
     const orderedMoves = this.orderMovesNightmare(moves, cfg);
@@ -174,7 +190,7 @@ class AIPlayer {
       }
 
       // وقفنا؟ يعني الوقت خلص في منتصف هذا العمق
-      if (this._aborted || (performance.now() - this._startTime) >= TIME_LIMIT) break;
+      if (this._aborted || (this._nodeBudget == null && (performance.now() - this._startTime) >= TIME_LIMIT)) break;
     }
 
     return bestMove;
@@ -184,7 +200,9 @@ class AIPlayer {
   nightmareAlphaBeta(moves, cfg, depth, alpha, beta, isMaximizing) {
     // تحقق من الوقت كل فترة
     if (this._aborted) return { score: 0, move: null };
-    if ((performance.now() - this._startTime) >= this._timeLimit) {
+    // دفعة الثغرات (تحدي اليوم): حدّ بعدد العقد لا بالوقت — الوقت يجعل عمق البحث تابعاً لسرعة الجهاز (جهاز أسرع = كمبيوتر
+    // أقوى، والحالة نفسها تلقى ردّاً مختلفاً)؛ بعدد العقد يتوقف البحث عند العمق نفسه على كل جهاز
+    if (this._nodeBudget != null ? ++this._nodes > this._nodeBudget : (performance.now() - this._startTime) >= this._timeLimit) {
       this._aborted = true;
       return { score: 0, move: null };
     }
@@ -794,7 +812,7 @@ class AIPlayer {
 
   // 🎲 اختيار عشوائي من مصفوفة
   randomChoice(array) {
-    return array[Math.floor(Math.random() * array.length)];
+    return array[Math.floor(this._rng() * array.length)];
   }
 
   // 🔧 تغيير مستوى الصعوبة
@@ -806,10 +824,13 @@ class AIPlayer {
 
 // ── استقبال الطلبات من الـ thread الرئيسي ──
 self.onmessage = function(e) {
-  const { lines, cfg, difficulty, reqId } = e.data;
+  const { lines, cfg, difficulty, reqId, rngSeed } = e.data;
   // نبني الحالة المحلية من الخطوط المُمرّرة
   _W.lines = new Set(lines);
   const ai = new AIPlayer(difficulty);
+  const seeded = typeof rngSeed === 'number' && Number.isFinite(rngSeed);
+  ai._rng = seeded ? mulberry32(rngSeed) : Math.random;
+  ai._nodeBudget = seeded ? DAILY_NODE_BUDGET : null;   // تحدي اليوم: العمق نفسه على كل جهاز
   let move = null;
   try {
     move = ai.makeMove(cfg);

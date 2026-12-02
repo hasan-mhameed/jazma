@@ -5,7 +5,7 @@
     <!-- 3.3د: سياسة أمان المحتوى (CSP) — المتصفح لا يشغّل ولا يحمّل إلا من هذه المصادر. شرح كل مصدر في tests/ui/csp.mjs.
          أي مصدر جديد (مكتبة، خط، صورة من موقع آخر، ترقية حزمة Firebase) يُضاف هنا وإلا يمنعه المتصفح.
          وتفعيل reCAPTCHA أو App Check في إعدادات Firebase يحتاج إضافة نطاقاتهما هنا أولاً، وإلا يتعطّل الدخول. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/10.12.0/ https://apis.google.com/js/api.js https://apis.google.com/_/scs/; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://*.firebaseio.com; img-src 'self' data: https://*.googleusercontent.com; style-src 'self'; font-src 'self'; media-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src https://jazma-e17c5.firebaseapp.com; object-src 'none'; base-uri 'none'; form-action 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com/firebasejs/10.12.0/ https://apis.google.com/js/api.js https://apis.google.com/_/scs/; connect-src 'self' https://www.gstatic.com/firebasejs/10.12.0/ https://identitytoolkit.googleapis.com https://securetoken.googleapis.com wss://*.firebaseio.com; img-src 'self' data: https://*.googleusercontent.com; style-src 'self'; font-src 'self'; media-src 'self'; worker-src 'self'; manifest-src 'self'; frame-src https://jazma-e17c5.firebaseapp.com; object-src 'none'; base-uri 'none'; form-action 'self'" />
 
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#7c6af7"/>
@@ -500,6 +500,6 @@
     <!-- 3.3د: pixi من ملفات اللعبة نفسها (لا من موقع آخر). الثاني يجعله يعمل بلا eval (تمنعه CSP) -->
     <script src="lib/pixi.min.js?v=8.1.0"></script>
     <script src="lib/pixi-unsafe-eval.min.js?v=8.1.0"></script>
-    <script type="module" src="js/main.js?v=1795916532" defer></script>
+    <script type="module" src="js/main.js?v=1796236862" defer></script>
   </body>
 </html>
