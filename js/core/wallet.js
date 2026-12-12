@@ -3,7 +3,7 @@
 
 import { getDatabase, ref, get, set, runTransaction }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser } from "../auth.js?v=1796236862";
+import { getCurrentUser } from "../auth.js?v=1796573081";
 
 const db = getDatabase();
 

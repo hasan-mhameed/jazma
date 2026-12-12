@@ -1,8 +1,8 @@
 // 📄 dailyChallenge.js
 import { getDatabase, ref, get, set, serverTimestamp, onValue }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { currentUser } from "./auth.js?v=1796236862";
-import { mulberry32, hashStr } from "./core/rng.js?v=1796236862";
+import { currentUser } from "./auth.js?v=1796573081";
+import { mulberry32, hashStr } from "./core/rng.js?v=1796573081";
 
 const db = getDatabase();
 
@@ -57,6 +57,12 @@ export function difficultyName(d) {
 
 export function todayStr() {
   return new Date(serverNow()).toISOString().slice(0, 10);
+}
+
+// 3.6أ (قرار المستخدم 2026-12-03): كم بقي على التحدي التالي — منتصف ليل UTC التالي بساعة الخادم نفسها التي تحسب اليوم
+export function msToNextDaily() {
+  const now = serverNow(), d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now;
 }
 
 // مربعات لوحة بحجم g نقاط (4 نقاط = 3×3 = 9 مربعات)

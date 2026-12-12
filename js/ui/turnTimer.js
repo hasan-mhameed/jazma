@@ -2,9 +2,9 @@
 // مؤقّت الدور — نمطان:
 //   perTurn: عدّاد ثابت لكل خطوة (15 ثانية)
 //   bank:    بنك وقت لكل لاعب (Chess Clock) — ينزل بدوره فقط، نفاده = خسارة
-import { audioManager } from "../audio/audioManager.js?v=1796236862";
-import { state } from "../core/state.js?v=1796236862";
-import { getEffect, clearEffect } from "../core/powers.js?v=1796236862";
+import { audioManager } from "../audio/audioManager.js?v=1796573081";
+import { state } from "../core/state.js?v=1796573081";
+import { getEffect, clearEffect } from "../core/powers.js?v=1796573081";
 
 // ألوان اللاعبين (تطابق ألوان اللوحة والبطاقات)
 const PLAYER_COLORS = ['#2dd4bf', '#fb923c', '#a78bfa', '#fcd34d'];
@@ -90,6 +90,8 @@ function clockRemaining(player) {
   const base = Number(_clockState.banks[player] ?? 0);
   const clockCP = _clockState.currentPlayer;
   if (player !== clockCP) return base; // ليس دوره: بنكه ثابت
+  // 3.6أ: ساعة موقوفة (صاحب الدور غائب) — بنكه ثابت عند ما لعب حتى آخر نبض له، حتى يعود (تُستأنف من وقت عودته)
+  if (typeof _clockState.pausedAt === 'number') return base;
   const started = _clockState.turnStartAt;
   if (typeof started !== 'number' || !_serverNowFn) return base;
   const elapsed = Math.max(0, (_serverNowFn() - started) / 1000);

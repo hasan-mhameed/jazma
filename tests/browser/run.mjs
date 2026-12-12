@@ -87,9 +87,10 @@ function suite(title) {
 }
 
 // سياق متصفح بكل التزييف: يعيد { context, rtdb, log } — log: الطلبات الخارجية، اتصالات القاعدة، المخالفات، الأخطاء
-async function makeContext(browser, { uid = 'userA', ws = 'ok', sw = 'block', initLocalStorage = null, device = null, tokenTtl = '3600' } = {}) {
-  const rtdb = new FakeRTDB({ order: 'rules-first' }); rtdb.delay = 2;
-  await rtdb.listen(0);
+// shared: قاعدة سيناريو سابق في السيناريو نفسه (3.6أ: صفحتان لاعبان على قاعدة واحدة — كلٌّ بحسابه)
+async function makeContext(browser, { uid = 'userA', ws = 'ok', sw = 'block', initLocalStorage = null, device = null, tokenTtl = '3600', shared = null } = {}) {
+  const rtdb = shared || new FakeRTDB({ order: 'rules-first' });
+  if (!shared) { rtdb.delay = 2; await rtdb.listen(0); }
   // المصافحة تُعلن خادماً فرعياً (كـ s-gke-…firebaseio.com الحقيقي) — فإعادة الاتصال تذهب إليه وتمرّ على السياسة أيضاً
   const accept0 = rtdb.accept.bind(rtdb);
   rtdb.accept = (w) => { const send = w.send.bind(w); w.send = (m) => { try { const o = JSON.parse(m); if (o.t === 'c' && o.d && o.d.t === 'h') { o.d.d.h = 's-csp-1.firebaseio.com'; m = JSON.stringify(o); } } catch {} return send(m); }; return accept0(w); };
@@ -158,7 +159,7 @@ async function makeContext(browser, { uid = 'userA', ws = 'ok', sw = 'block', in
   await context.route(/^https:\/\/[^/]+\.googleusercontent\.com\//, route => route.fulfill({ status: 200, headers: { 'content-type': 'image/png' }, body: PNG_1x1 }));
   context.on('page', p => watchPage(p, log));
   if (process.env.CSP_DEBUG) context.on('request', q => { if (!q.url().startsWith(ORIGIN)) console.log('REQ', q.resourceType(), q.url().slice(0, 140)); });
-  return { context, rtdb, log, close: async () => { await context.close(); rtdb.close(); } };
+  return { context, rtdb, log, close: async () => { await context.close(); if (!shared) rtdb.close(); } };
 }
 function watchPage(p, log) {
   p.on('console', m => {
@@ -344,6 +345,186 @@ scenario('guest-game', async () => {
   r.ok(log.external.length === 0, `لا طلب لمضيف خارجي غير مزيَّف: ${log.external.slice(0, 5).join(' | ')}`);
   if (VERBOSE) console.log(log);
   await close();
+});
+
+// ── 3.6أ (المراجعة الأخيرة M2): الوصلات الحقيقية في main.js وboardRenderer.js — لا تمرّ بها المحاكاة (تستبدل اللوحة وتنسخ
+// تهيئة الساعة) ولا tests/ui. صفحتان في Chromium (حسابان) على قاعدة واحدة بقواعدها: مباراة ثنائية 3×3 كاملة بالنقر على اللوحة —
+// كل حركة في سجل المباراة مع الدور والساعة (clock: turnMoved)، والحركة الأخيرة تكتب النتيجة الطبيعية (final: {scores})؛
+// ثم مباراة ثانية ينفد فيها بنك صاحب الدور: main.js يطلب "نفد الوقت" من الخادم (claimTimeout) — لا نهاية بعدّاد الجهاز وحده
+// جاسوس على دوال onlineManager في الصفحة (الوحدة نفسها التي تستوردها اللعبة — بالرقم نفسه): يسجّل كل نداء ثم يمرّره كما هو.
+// للوصلات التي لا يظهر أثرها في القاعدة إلا في سباق (الحركة الأخيرة تنتظر قبولها) أو في حالة نادرة (الساعة الاحتياطية)
+const SPIED = ['settleFinal', 'ensureClock', 'initClock', 'timeOutSelfMulti', 'markSelfInactive', 'pushTurnSkip'];
+async function spy(page) {
+  await page.evaluate(async (names) => {
+    const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v');
+    const m = await import('/jazma/js/firebase.js?v=' + v);
+    window.__spy = {};
+    for (const n of names) {
+      const orig = m.onlineManager[n]; if (typeof orig !== 'function') continue;
+      window.__spy[n] = [];
+      m.onlineManager[n] = function (...a) {
+        let rec; try { rec = JSON.parse(JSON.stringify(a.map(x => (typeof x === 'function' || (x && typeof x.then === 'function')) ? '<fn>' : x))); } catch { rec = ['?']; }
+        window.__spy[n].push(rec);
+        return orig.apply(this, a);
+      };
+    }
+  }, SPIED);
+}
+const spied = (page) => page.evaluate(() => window.__spy || {});
+async function duoPages(browser, label) {
+  const A = await makeContext(browser, { uid: 'userA' });
+  const B = await makeContext(browser, { uid: 'userB', shared: A.rtdb });
+  const pa = await A.context.newPage(), pb = await B.context.newPage();
+  await guestLogin(pa, A.log);
+  await spy(pa);
+  await pa.evaluate(() => { const c = [...document.querySelectorAll('.chip')].find(x => x.textContent.trim() === '3×3'); c && c.click(); });
+  await pa.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+  await pa.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+  await pa.fill('#player-name-input', 'أحمد');
+  await pa.click('#create-room-btn');
+  await pa.waitForFunction(() => /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(document.getElementById('room-code-display')?.textContent.trim() || ''), null, { timeout: 12000 });
+  const code = (await pa.evaluate(() => document.getElementById('room-code-display').textContent.trim())).replace('-', '');
+  await guestLogin(pb, B.log);
+  await spy(pb);
+  await pb.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+  await pb.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+  await pb.fill('#player-name-input', 'باسل');
+  await pb.fill('#room-code-input', code);
+  await pb.click('#join-room-btn');
+  await pa.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+  await pb.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+  const rtdb = A.rtdb, room = () => (rtdb.root && rtdb.root.rooms && rtdb.root.rooms[code]) || {};
+  for (let i = 0; i < 60 && typeof room().clock?.startedAt !== 'number'; i++) await sleep(250);
+  return { A, B, pa, pb, code, rtdb, room, close: async () => { await B.close(); await A.close(); } };
+}
+const N3 = 3, LINES3 = [];
+for (let r = 0; r < N3; r++) for (let c = 0; c < N3; c++) {
+  if (c < N3 - 1) LINES3.push([r, c, r, c + 1]);
+  if (r < N3 - 1) LINES3.push([r, c, r + 1, c]);
+}
+async function clickLine(page, [r1, c1, r2, c2]) {
+  const box = await (await page.$('canvas')).boundingBox();
+  const f = i => 0.12 + 0.76 * i / (N3 - 1);
+  await page.mouse.click(box.x + box.width * f((c1 + c2) / 2), box.y + box.height * f((r1 + r2) / 2));
+}
+
+scenario('online-duo-wiring', async () => {
+  const r = suite('3.6أ متصفح: مباراة ثنائية كاملة بين صفحتين بالنقر — كل حركة مع الدور والساعة، والأخيرة تكتب النتيجة الطبيعية (main.js وboardRenderer.js الحقيقيان)');
+  const W = await duoPages(browser);
+  const { pa, pb, room } = W;
+  try {
+    r.ok(typeof room().clock?.startedAt === 'number' && room().status === 'playing', `بدأت المباراة وساعتها (${JSON.stringify({ st: room().status, c: room().clock && Object.keys(room().clock) })})`);
+    let clockFollows = true, stuck = '';
+    for (let step = 0; step < LINES3.length && room().status === 'playing'; step++) {
+      const rm = room(), moves = rm.moves || {}, n0 = Object.keys(moves).length;
+      const drawn = new Set(Object.values(moves).map(m => m && m.key));
+      const next = LINES3.find(([a, b, c, d]) => !drawn.has(`${a},${b}-${c},${d}`));
+      if (!next) break;
+      const seat = Number(rm.clock?.currentPlayer ?? rm.turn ?? 1);
+      await sleep(350);   // الصفحة الأخرى طبّقت الحركة السابقة (دورها عندها)
+      // بطاقة "قدرة جديدة!" (أول سمكة يربحها اللاعب) تغطي اللوحة — نغلقها كما يفعل اللاعب
+      const dismiss = (p) => p.evaluate(() => document.querySelectorAll('.power-tut-overlay .ptc-btn').forEach(b => b.click())).catch(() => {});
+      let ok = false;
+      for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+        await dismiss(pa); await dismiss(pb); if (attempt) await sleep(400);
+        await clickLine(seat === 1 ? pa : pb, next);
+        for (let i = 0; i < 30 && !ok; i++) { await sleep(100); ok = Object.keys(room().moves || {}).length > n0; }
+      }
+      if (!ok) {
+        const probe = async (p) => p.evaluate(async () => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v');
+          const m = await import('/jazma/js/core/state.js?v=' + v); return { cp: m.state.currentPlayer, n: m.state.lines.size, fin: m.state.gameFinished,
+            top: (() => { const c = document.querySelector('canvas').getBoundingClientRect(); const e = document.elementFromPoint(c.x + c.width * 0.12, c.y + c.height * 0.88); return e && (e.id || e.className || e.tagName); })() }; }).catch(e => String(e).slice(0, 120));
+        stuck = `الحركة ${step + 1} (${next}) من المقعد ${seat} لم تصل — ${JSON.stringify({ turn: room().turn, cp: room().clock?.currentPlayer, A: await probe(pa), B: await probe(pb) })}`; break;
+      }
+      const after = room(), last = (after.moves || {})[Object.keys(after.moves).sort().pop()] || {};
+      // الدور انتقل: الساعة معه في الكتابة نفسها (clock: turnMoved) — إلا الأخيرة (النتيجة)
+      if (after.status === 'playing' && typeof last.nextTurn === 'number' && last.nextTurn !== seat && Number(after.clock?.currentPlayer) !== last.nextTurn) clockFollows = false;
+    }
+    r.ok(!stuck, stuck || 'كل الحركات وصلت');
+    const rm = room(), res = rm.result || {};
+    const sum = Object.values(res.scores || {}).reduce((a, b) => a + Number(b), 0);
+    r.ok(Object.keys(rm.moves || {}).length === LINES3.length && rm.status === 'finished' && res.reason === 'natural' && sum === 4,
+      `النهاية الطبيعية من الحركة الأخيرة: ${JSON.stringify({ moves: Object.keys(rm.moves || {}).length, st: rm.status, res })}`);
+    r.ok(clockFollows, 'الساعة انتقلت مع الدور في كل حركة نقلته');
+    // الحركة الأخيرة تنتظر قبولها (settleFinal) عند صاحبها وحده؛ وتهيئة الساعة: المضيف يكتبها، والمنضمّ يجهّز الاحتياط بعد 6 ثوانٍ
+    const sa = await spied(pa), sb = await spied(pb);
+    const lastBy = Number((((rm.moves || {})[Object.keys(rm.moves || {}).sort().pop()]) || {}).by);
+    const mine = lastBy === 1 ? sa : sb, other = lastBy === 1 ? sb : sa;
+    r.ok((mine.settleFinal || []).length === 1 && (other.settleFinal || []).length === 0,
+      `الحركة الأخيرة انتظرت قبولها عند صاحبها (المقعد ${lastBy}): ${(mine.settleFinal || []).length}/${(other.settleFinal || []).length}`);
+    const ec = (sb.ensureClock || [])[0] || [];
+    r.ok((sa.initClock || []).length === 1 && (sb.initClock || []).length === 0 && (sb.ensureClock || []).length === 1
+      && ec[1] === 1 && ec[0] && ec[0][1] === ec[0][2] && ec[0][1] > 0 && ec[2] >= 6000,
+      `الساعة: المضيف يهيّئها والمنضمّ يجهّز الاحتياط (${JSON.stringify({ init: sa.initClock, ensure: sb.ensureClock })})`);
+    await sleep(1500);
+    const ended = async (p) => p.evaluate(() => { const w = document.getElementById('winner-screen'); return !!w && !w.classList.contains('hidden'); });
+    r.ok(await ended(pa) && await ended(pb), 'الصفحتان أظهرتا النهاية');
+    await settleNoViolations(r, pa, W.A.log, 'أحمد');
+  } finally { await W.close(); }
+});
+
+scenario('online-duo-timeout', async () => {
+  const r = suite('3.6أ متصفح: نفد بنك صاحب الدور — main.js يطلب "نفد الوقت" من الخادم فتُكتب النتيجة وتظهر عند الصفحتين');
+  const W = await duoPages(browser);
+  const { pa, pb, room, rtdb, code } = W;
+  try {
+    const cp = Number(room().clock?.currentPlayer || 1);
+    r.ok(typeof room().clock?.startedAt === 'number', 'بدأت المباراة وساعتها');
+    rtdb.setAt(`rooms/${code}/clock/banks/${cp}`, 2); rtdb.broadcast(`rooms/${code}/clock/banks/${cp}`);   // بنك صاحب الدور ثانيتان
+    let res = null;
+    for (let i = 0; i < 100 && !(res = room().result); i++) await sleep(150);
+    r.ok(res && res.reason === 'timeout' && res.loser === cp && room().status === 'finished', `نتيجة "نفد الوقت" من الخادم: ${JSON.stringify(res)}`);
+    await sleep(1500);
+    const ended = async (p) => p.evaluate(() => { const w = document.getElementById('winner-screen'); return !!w && !w.classList.contains('hidden'); });
+    r.ok(await ended(pa) && await ended(pb), 'الصفحتان أظهرتا النهاية');
+  } finally { await W.close(); }
+});
+
+scenario('online-duo-multi-timeout', async () => {
+  const r = suite('3.6أ متصفح: جماعي (لاعبان) — نفد بنكي: main.js ينقل الدور ثم يخرجني (timeOutSelfMulti — تخطٍّ وبنك صفر في كتابة، ثم الخروج بعدها)');
+  const A = await makeContext(browser, { uid: 'userA' });
+  const B = await makeContext(browser, { uid: 'userB', shared: A.rtdb });
+  const pa = await A.context.newPage(), pb = await B.context.newPage();
+  try {
+    await guestLogin(pa, A.log); await spy(pa);
+    await pa.evaluate(() => { const c = [...document.querySelectorAll('.chip')].find(x => x.textContent.trim() === '3×3'); c && c.click(); });
+    await pa.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+    await pa.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+    await pa.fill('#player-name-input', 'أحمد');
+    await pa.click('#create-multi-btn');
+    await pa.waitForSelector('#multi-count-chips .chip', { state: 'visible', timeout: 8000 });
+    await pa.evaluate(() => [...document.querySelectorAll('#multi-count-chips .chip')].find(c => c.textContent.includes('2'))?.click());
+    await pa.click('#multi-create-confirm');
+    await pa.waitForFunction(() => /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(document.getElementById('multi-code-display')?.textContent.trim() || ''), null, { timeout: 12000 });
+    const code = (await pa.evaluate(() => document.getElementById('multi-code-display').textContent.trim())).replace('-', '');
+    await guestLogin(pb, B.log); await spy(pb);
+    await pb.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+    await pb.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+    await pb.fill('#player-name-input', 'باسل');
+    await pb.fill('#room-code-input', code);
+    await pb.click('#join-room-btn');
+    await pa.waitForSelector('#multi-start-btn:not(.hidden)', { state: 'visible', timeout: 12000 });
+    await pa.click('#multi-start-btn');
+    await pa.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    await pb.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    const rtdb = A.rtdb, room = () => (rtdb.root && rtdb.root.rooms && rtdb.root.rooms[code]) || {};
+    for (let i = 0; i < 60 && typeof room().clock?.startedAt !== 'number'; i++) await sleep(250);
+    const cp = Number(room().clock?.currentPlayer || 1);
+    const seatOf = uid => Number(room().players?.[uid]?.num);
+    const outUid = seatOf('userA') === cp ? 'userA' : 'userB', page = outUid === 'userA' ? pa : pb, other = cp === 1 ? 2 : 1;
+    r.ok(typeof room().clock?.startedAt === 'number' && seatOf('userA') && seatOf('userB'), `بدأت المباراة الجماعية (${JSON.stringify(room().players && Object.values(room().players).map(p => p.num))})`);
+    rtdb.setAt(`rooms/${code}/clock/banks/${cp}`, 2); rtdb.broadcast(`rooms/${code}/clock/banks/${cp}`);
+    let p = null;
+    for (let i = 0; i < 100; i++) { p = room().players?.[outUid]; if (p && p.active === false) break; await sleep(150); }
+    await sleep(800);
+    const mv = Object.values(room().moves || {}).filter(m => m && m.key === '__skip__' && m.by === cp);
+    r.ok(p && p.active === false && p.outReason === 'time', `النافد خرج "نفد وقته" (${JSON.stringify(p && { active: p.active, why: p.outReason })})`);
+    r.ok(mv.length === 1 && mv[0].nextTurn === other, `ونقل الدور قبل خروجه بحركة تخطٍّ منه (${JSON.stringify(mv)})`);
+    const sp = await spied(page);
+    r.ok((sp.timeOutSelfMulti || []).length === 1 && sp.timeOutSelfMulti[0][0] === other && (sp.pushTurnSkip || []).length === 0,
+      `main.js: timeOutSelfMulti(${other}) مرة واحدة، لا تخطٍّ منفصل (${JSON.stringify({ t: sp.timeOutSelfMulti, s: sp.pushTurnSkip })})`);
+    await settleNoViolations(r, pa, A.log, 'أحمد');
+  } finally { await B.close(); await A.close(); }
 });
 
 scenario('online-room', async () => {

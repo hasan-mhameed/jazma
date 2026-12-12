@@ -65,8 +65,8 @@ export async function messagesList() {
 export async function dailyLeaderboard() {
   const r = checker('متصدرو تحدي اليوم: الاسم والنقاط (يكتبها كل لاعب بنفسه) نص لا شيفرة');
   const H = boot({ stubs: {
-    'js/dailyChallenge.js': { getDailyConfig: () => ({ gridSize: 4, difficulty: 'medium' }), difficultyName: () => 'متوسط',
-      startDailyAttempt: async () => 'ok', isConnected: async () => true, dailyStartState: async () => 'fresh', dailyBoardShown: () => {}, saveDailyResult: async () => {}, todayStr: () => '2026-10-18',
+    'js/dailyChallenge.js': { getDailyConfig: () => ({ date: '2026-10-18', gridSize: 4, difficulty: 'medium' }), difficultyName: () => 'متوسط',
+      startDailyAttempt: async () => 'ok', isConnected: async () => true, dailyStartState: async () => 'fresh', dailyBoardShown: () => {}, saveDailyResult: async () => {}, todayStr: () => '2026-10-18', msToNextDaily: () => 3_600_000,
       getDailyLeaderboard: async () => [
         { uid: 'x', name: XSS_NAME, myScore: XSS_NUM, duration: 75 },
         { uid: 'me', name: 'أنا', myScore: 9, duration: 61 },

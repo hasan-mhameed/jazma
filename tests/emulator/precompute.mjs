@@ -99,6 +99,20 @@ const PROBES = [
   ['boolPlusNumAny', { p: { '.write': "root.child('b').val() + 1 != -1" } }, { b: false }, [['p', 1]]],
   ['objPlusStrAny', { p: { '.write': "root.child('o').val() + 'x' != 'zz'" } }, { o: { a: 1 } }, [['p', 1]]],
   ['strPlusNum', { p: { '.write': "newData.val() === 'a' + 1" } }, null, [['p', 'a1']]],
+  // الجولة الخامسة (3.6أ): قواعد الحضور تحسب بـ- و* و/ — (now - away) * 2 >= المهلة، وbank * 1000، و(now - turnStartAt) / 1000.
+  // المحرّك يجعلها لأرقام فقط (null أو نص خطأ يرفض): هل Google كذلك؟ وهل الأولوية والقسمة العشرية كما في JS؟
+  ['mulNum', { p: { '.write': 'newData.val() === 2 * 3' } }, null, [['p', 6]]],
+  ['divNumFrac', { p: { '.write': 'newData.val() === 7 / 2' } }, null, [['p', 3.5]]],
+  ['mulPrecedence', { p: { '.write': 'newData.val() === 1 + 2 * 3' } }, null, [['p', 7]]],
+  ['unaryMinus', { p: { '.write': 'newData.val() === -1' } }, null, [['p', -1]]],
+  ['mulNowDiffOk', { p: { '.write': '(now - newData.val()) * 2 >= 30000' } }, null, [['p', NOWP - 20000]]],
+  ['mulNowDiffEarly', { p: { '.write': '(now - newData.val()) * 2 >= 30000' } }, null, [['p', NOWP - 5000]]],
+  ['minusNullNeg', { p: { '.write': "!(now - data.child('t').val() < 5)" } }, null, [['p', 1]]],
+  ['mulNullNeg', { p: { '.write': "!(data.child('t').val() * 2 > 5)" } }, null, [['p', 1]]],
+  ['mulNullOr', { p: { '.write': "data.child('t').val() * 2 != 7 || newData.val() === 1" } }, null, [['p', 1]]],
+  ['divNullNeg', { p: { '.write': "!(data.child('t').val() / 2 > 1)" } }, null, [['p', 1]]],
+  ['minusStrNeg', { p: { '.write': "!(newData.val() - 1 > 5)" } }, null, [['p', 'abc']]],
+  ['mulGuarded', { p: { '.write': "(data.child('t').isNumber() && data.child('t').val() * 2 >= 4) || newData.val() === 1" } }, null, [['p', 1]]],
 ];
 for (const [name, r, root, writes, uid = 'probeUser'] of PROBES) {
   const rules = { rules: r };

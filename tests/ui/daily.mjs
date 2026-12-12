@@ -502,6 +502,58 @@ async function dailyAttemptUI() {
 }
 
 // ── (4) زر الخروج في اللعبة كاملة: تأكيد، ثم خسارة بنقاط لحظتها؛ والإلغاء يُبقي التحدي ──
+// ── 3.6أ: عدّاد التحدي التالي (قرار المستخدم 2026-12-03) — ساعة الخادم تقترب من منتصف ليل UTC ──
+async function dailyCountdown() {
+  const r = checker('3.6أ: عدّاد "التحدي الجاي بعد" من ساعة الخادم — في النافذة ورسالة "لعبت اليوم"، وعند الصفر تُرسم النافذة بتحدي اليوم الجديد، وعدّاد واحد يتوقف حين تُغلق');
+  const H = boot({ firebase: true, polyfills: true, rules: RULES });
+  const real = Date.now(), MARGIN = 6000;
+  const nd = new Date(real); let midnight = Date.UTC(nd.getUTCFullYear(), nd.getUTCMonth(), nd.getUTCDate() + 1);
+  H.fb.serverSkew = (midnight - MARGIN) - real;     // الخادم: قبل منتصف ليل UTC بست ثوانٍ (ساعة الجهاز أيّاً كانت)
+  const day = new Date(midnight - MARGIN).toISOString().slice(0, 10), next = new Date(midnight + 1000).toISOString().slice(0, 10);
+  const label = d => new Date(d + 'T12:00:00Z').toLocaleDateString('ar', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const live = new Set();
+  const si = H.win.setInterval.bind(H.win), ci = H.win.clearInterval.bind(H.win);
+  H.win.setInterval = (fn, ms, ...a) => { const id = si(fn, ms, ...a); if (ms === 1000) live.add(id); return id; };
+  H.win.clearInterval = (id) => { live.delete(id); return ci(id); };
+  try {
+    H.fb.set('users/me', { uid: 'me', name: 'أنا', xp: 300 }); H.fb.set('profiles/me', { name: 'أنا', photo: '', xp: 300 });
+    H.fb.auth.currentUser = JSON.parse(JSON.stringify(ME));
+    await H.loaded();
+    const A = await H.import('js/auth.js'); A.onUserChange(() => {}); await H.settle(0, 10);
+    const DC = await H.import('js/dailyChallenge.js'), UI = await H.import('js/ui/dailyChallengeUI.js');
+    UI.initDailyChallengeUI({ onGameStart: () => {}, getAiPlayer: () => null });
+    await H.settle(0, 10);
+    const $ = id => H.doc.getElementById(id);
+    const secs = () => { const m = /^⏳ التحدي الجاي بعد (\d\d):(\d\d):(\d\d)$/.exec($('daily-next')?.textContent || ''); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : null; };
+    const base = live.size;
+    $('daily-btn').click(); await H.settle(0, 20);
+    r.ok(DC.todayStr() === day && secs() !== null && secs() >= 1 && secs() <= 6, `قبل منتصف الليل: اليوم ${DC.todayStr()}/${day}، العدّاد "${$('daily-next')?.textContent}"`);
+    r.ok($('daily-info').querySelector('.daily-date')?.textContent === '📅 ' + label(day), `تاريخ النافذة ليس يوم التحدي: "${$('daily-info').querySelector('.daily-date')?.textContent}"`);
+    r.ok(!$('daily-start-btn').disabled && live.size === base + 1, `الزر ${$('daily-start-btn').disabled ? 'معطّل' : 'مفعّل'}، عدّادات ${live.size - base}`);
+    // جهاز آخر لعب تحدي اليوم والنافذة مفتوحة هنا: "ابدأ التحدي" ← رسالة "لعبت اليوم" ومعها العدّاد
+    H.fb.set(`dailyChallenges/${day}/results/me`, { result: 'win', myScore: 5, oppScore: 4, duration: 60, name: 'أنا' });
+    $('daily-start-btn').click(); await H.settle(0, 20);
+    const al = H.errors.filter(e => e.startsWith('alert: '));
+    r.ok(al.length === 1 && /^alert: لعبت التحدي اليوم — التحدي الجاي بعد 00:00:0[0-6] 📅$/.test(al[0]), `رسالة "لعبت اليوم": ${JSON.stringify(al)}`);
+    $('daily-btn').click(); await H.settle(0, 20);         // فتح ثانٍ والنافذة مفتوحة: عدّاد واحد
+    r.ok($('daily-start-btn').disabled && live.size === base + 1, `بعد إعادة الفتح: الزر ${$('daily-start-btn').disabled ? 'معطّل' : 'مفعّل'} (لعبت)، عدّادات ${live.size - base}`);
+    // الصفر: يومٌ جديد بساعة الخادم — النافذة تُرسم وحدها: تاريخ اليوم الجديد، والزر مفعّل، والعدّاد من 24 ساعة
+    for (let i = 0; i < 60 && DC.todayStr() !== next; i++) await H.settle(200, 1);
+    await H.settle(300, 5);
+    const s = secs();
+    r.ok(DC.todayStr() === next && s !== null && s > 86_390 && s <= 86_400, `بعد الصفر: اليوم ${DC.todayStr()}/${next}، العدّاد "${$('daily-next')?.textContent}"`);
+    r.ok($('daily-info').querySelector('.daily-date')?.textContent === '📅 ' + label(next) && !$('daily-start-btn').disabled && $('daily-start-btn').textContent === '🚀 ابدأ التحدي',
+      `النافذة لم تتحدّث لليوم الجديد: "${$('daily-info').querySelector('.daily-date')?.textContent}"، الزر "${$('daily-start-btn').textContent}"`);
+    r.ok(live.size === base + 1, `عدّادات بعد الصفر ${live.size - base} (المطلوب 1)`);
+    $('close-daily-btn').click(); await H.settle(0, 5);
+    const t1 = $('daily-next')?.textContent; await H.settle(1100, 1);
+    r.ok(live.size === base && $('daily-next')?.textContent === t1, `بعد الإغلاق: عدّادات ${live.size - base}، النص تغيّر ${$('daily-next')?.textContent !== t1}`);
+    r.ok(H.errors.filter(e => !e.startsWith('alert: ')).length === 0, 'أخطاء: ' + H.errors.filter(e => !e.startsWith('alert: ')).slice(0, 2).join(' | '));
+  } catch (e) { r.ok(false, 'خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
 async function dailyExitButton() {
   const r = checker('دفعة الثغرات: زر الخروج من تحدي اليوم (اللعبة كاملة) — يسأل أولاً، والخروج خسارة بنقاط لحظتها، والتراجع يُبقي التحدي');
   const H = await bootApp({ data: { 'users/me': { uid: 'me', name: 'أنا', xp: 100 } } });
@@ -548,4 +600,4 @@ async function gapsWiring() {
   return r;
 }
 
-export const DAILY_ALL = [dailyGenerator, dailyAiSeed, dailyAttemptUI, dailyExitButton, gapsWiring];
+export const DAILY_ALL = [dailyGenerator, dailyAiSeed, dailyAttemptUI, dailyCountdown, dailyExitButton, gapsWiring];

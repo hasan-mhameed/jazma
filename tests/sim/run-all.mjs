@@ -7,6 +7,8 @@ import * as TS from './textsafety.mjs';
 import * as RM from './rooms.mjs';
 import * as RI from './roomIndex.mjs';
 import { GAPS_ALL } from './gaps.mjs';
+import { PRESENCE36_ALL } from './presence36.mjs';
+import { REVIEW36_ALL } from './review36.mjs';
 
 const N = Number(process.argv.find(a => /^\d+$/.test(a)) || 100);
 const verbose = process.argv.includes('-v');
@@ -27,7 +29,7 @@ const sections = [
     () => S.duoHostClosesAtCreate(verbose), () => S.duoCancelThenClose(verbose), () => S.duoHostBlip(verbose),
     () => S.duoCodeRaces(verbose)]],
   ['🚪 نهايات الانسحاب', [
-    () => S.duoWithdrawEnding(verbose), () => S.duoDropEnding(verbose), () => S.duoRealDrop(verbose), () => S.duoLongDrop(verbose),
+    () => S.duoWithdrawEnding(verbose),
     () => S.duoSecondMatch(verbose), () => S.multiLastStanding(verbose), () => S.multiLateMark(verbose)]],
   ['🚷 الخروج من مباراة جماعية جارية', [
     () => S.multiOutDropped(verbose), () => S.multiOutTime(verbose), () => S.multiExitOrder(verbose),
@@ -46,6 +48,8 @@ const sections = [
   ['🗂️ الغرف لا تُقرأ كلها وأرقامها الخاصة لا تُكشف (3.3ج-5ب، 5ج)', [() => RI.duoIndexLifecycle(verbose), () => RI.duoIndexBothSidesDrop(verbose), () => RI.ownEntrySkipped(verbose), () => RI.duoIndexCancelClose(verbose), () => RI.restoreReindexes(verbose),
     () => RI.staleEntries(verbose), () => RI.multiIndex(verbose), () => RI.poisonedBucket(verbose), () => RI.cleanupByAge(verbose), () => RI.privateCodeHidden(verbose), () => RI.nearExpiryEntries(verbose)]],
   ['⏳ دفعة الثغرات: عمر الغرفة أثناء المباراة، و1.16، واختفاء غرفة جارية', GAPS_ALL(verbose)],
+  ['📡 3.6أ: الحضور في المباراة الثنائية — النبض والغياب ومهلة العودة والنتيجة الواحدة', PRESENCE36_ALL(verbose)],
+  ['🔎 3.6أ (المراجعة): سباقات العودة والحركة والنتيجة', REVIEW36_ALL(verbose)],
 ];
 
 for (const [title, runs] of sections) {

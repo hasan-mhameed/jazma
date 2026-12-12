@@ -197,50 +197,107 @@ export async function codeFormatJoin(verbose = false) {
   return r;
 }
 
-// ── 4) 3.3ج-6 (مراجعة L3): الغرفة الخاصة لا تنتظر فوق 55 دقيقة ولا تُعاد بعدها — بعد الساعة يُقرأ رقمها من الأعمار ──
+// ── 4) 3.6أ (قرار المستخدم 9): الانتظار بلا حدّ — عمر الغرفة يتجدّد من إنشائها ما دامت صفحة صاحبها مفتوحة. يبقى من 3.3ج-6
+// (مراجعة L3): غرفة خاصة لم يتجدّد عمرها 55 دقيقة (صفحة جُمّدت) لا تُجدَّد ولا تُعاد — بعد الساعة يُقرأ رقمها من الأعمار ──
+const ageOf = (w, code) => w.server.getAt(`roomAge/${code}`) || {};
+const ageBound = (w, code) => { const a = ageOf(w, code); return typeof a.k === 'string' && typeof a.t === 'number'
+  && w.server.getAt('ageList/' + a.k) === a.t && w.server.getAt('ageCode/' + a.k) === code; };
+const pairGone = (w, k) => w.server.getAt('ageList/' + k) === null && w.server.getAt('ageCode/' + k) === null;
+async function cleanupBy(w, c) { c.safe(() => c.mods.fb.cleanupOldRooms()); await w.run(3000); }
 export async function codeHostExpiry(verbose = false) {
-  const r = suite('3.3ج-6: انتظار الغرفة الخاصة حدّه 55 دقيقة — تُلغى مع عمرها وتذكرتها ويُبلَّغ صاحبها، ولا تُعاد بعدها'); r.verbose = verbose;
+  const r = suite('3.6أ (قرار 9): الغرفة تنتظر بلا حدّ وعمرها يتجدّد (الخاصة والعامة ومدخلها واللوبي)؛ وصفحة جُمّدت 55 دقيقة تُلغى غرفتها الخاصة ولا تُعاد'); r.verbose = verbose;
   const MIN = 60 * 1000;
-  // (أ) المؤقّت: بعد 55 دقيقة تُلغى الغرفة وعمرها وتذكرتها، والشاشة ترجع برسالة
+  // (أ) غرفة خاصة تنتظر 3 ساعات: عمرها يتجدّد كل 30 دقيقة بتذكرة جديدة (والقديمة تُمحى)، والتنظيف لا يمسحها، وصديقٌ يدخلها
+  {
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
+    A.createDuoRoom(); await w.run(1200);
+    const code = A.om.roomCode, k0 = ageOf(w, code).k;
+    await w.run(31 * MIN);
+    const a1 = ageOf(w, code);
+    r.ok(a1.k !== k0 && ageBound(w, code) && pairGone(w, k0) && Math.abs(clock.now - a1.t) < 2 * MIN,
+      `(أ) بعد 31 دقيقة انتظار: العمر تجدّد بتذكرة جديدة والقديمة مُحيت (${a1.k !== k0}، ${pairGone(w, k0)})`);
+    await w.run(95 * MIN); await cleanupBy(w, C);
+    r.ok(w.server.getAt(`rooms/${code}/status`) === 'waiting' && A.om.roomCode === code && ageBound(w, code) && clock.now - ageOf(w, code).t < 31 * MIN,
+      '(أ) بعد ساعتين والتنظيف يعمل: ما زالت تنتظر وعمرها حديث');
+    r.ok(A.errorText() === '' && !A.hidden('online-step-lobby'), `(أ) لا رسالة انتهاء (${A.errorText()})`);
+    await w.run(55 * MIN);
+    B.joinCode(code);
+    r.ok(await waitFor(w, () => A.matches.length && B.matches.length, 8000), '(أ) صديقٌ دخلها بعد 3 ساعات انتظار وبدأت المباراة');
+    r.ok(roomDenials(w).length === 0 && w.server.denied.filter(d => /^(roomAge|ageList|ageCode|openRooms)/.test(String(d.path))).length === 0,
+      '(أ) لا رفض من القواعد' + (w.server.denied[0] ? `: ${w.server.denied[0].op} ${w.server.denied[0].path}` : ''));
+    noErr(r, w); w.dispose();
+  }
+  // (ب) الصفحة جُمّدت (مؤقّتها لا يعمل) فمسح المنظّف غرفتها بعد الساعة — لا تُعاد (رقمها معروف)، وصاحبها يُبلَّغ
+  {
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد'), C = await w.client('كريم');
+    A.createDuoRoom(); await w.run(1200);
+    const code = A.om.roomCode;
+    clock.clearInterval(A.om._ageTimer);            // مؤقّت الصفحة على ساعة المحاكي: مجمَّد
+    await w.run(63 * MIN); await cleanupBy(w, C);
+    r.ok(w.server.getAt('rooms/' + code) === null, '(ب) المنظّف مسحها بعد الساعة ولم تُعَد (كانت ستُعاد "حديثة" برقم معروف)');
+    r.ok(!A.hidden('online-step-name') && /انتهت مدة انتظار الغرفة/.test(A.errorText()), `(ب) وصاحبها أُبلغ ورجع لشاشة الاسم (${A.errorText()})`);
+    noErr(r, w); w.dispose();
+  }
+  // (ب2) جُمّدت ولم يمرّ منظّف، ثم عادت: مؤقّتها المتأخر يصل أولاً — لا يجدّد عمراً قديماً، يلغيها مع عمرها وتذكرتها ويُبلغ
   {
     const w = new World(); w.quiet = true;
     const A = await w.client('أحمد');
     A.createDuoRoom(); await w.run(1200);
-    const code = A.om.roomCode, k = w.server.getAt(`roomAge/${code}/k`);
-    await w.run(50 * MIN);
-    r.ok(w.server.getAt('rooms/' + code) !== null && A.om.roomCode === code, '(أ) بعد 50 دقيقة ما زالت تنتظر');
-    await w.run(6 * MIN);
-    r.ok(w.server.getAt('rooms/' + code) === null && w.server.getAt('roomAge/' + code) === null
-      && w.server.getAt('ageList/' + k) === null && w.server.getAt('ageCode/' + k) === null,
-      '(أ) بعد 55 دقيقة: الغرفة وعمرها وتذكرتها مُحيت');
-    r.ok(!A.hidden('online-step-name') && /انتهت مدة انتظار الغرفة/.test(A.errorText()), `(أ) رجع لشاشة الاسم برسالة واضحة (${A.errorText()})`);
+    const code = A.om.roomCode, k0 = ageOf(w, code).k;
+    clock.clearInterval(A.om._ageTimer);
+    await w.run(56 * MIN);
+    A.safe(() => A.om._ageTick(code)); await w.run(3000);
+    r.ok(w.server.getAt('rooms/' + code) === null && w.server.getAt('roomAge/' + code) === null && pairGone(w, k0),
+      '(ب2) أُلغيت مع عمرها وتذكرتها (لا تجديد بعد 55 دقيقة بلا تجديد)');
+    r.ok(!A.hidden('online-step-name') && /انتهت مدة انتظار الغرفة/.test(A.errorText()), `(ب2) وصاحبها أُبلغ (${A.errorText()})`);
     noErr(r, w); w.dispose();
   }
-  // (ب) لا إعادة بعد المدة: صفحة جُمّد مؤقّتها (تبويب في الخلفية) ومسح المنظّف غرفتها بعد الساعة — لا تعود (رقمها معروف)
+  // (ج) قبل ذلك تبقى الإعادة كما هي (انقطاع لحظي بعد 40 دقيقة — العمر تجدّد عند الثلاثين)
   {
     const w = new World(); w.quiet = true;
     const A = await w.client('أحمد');
     A.createDuoRoom(); await w.run(1200);
     const code = A.om.roomCode;
-    clock.clearTimeout(A.om._hostTimer);            // مؤقّت الصفحة على ساعة المحاكي
-    await w.run(61 * MIN);
-    r.ok(w.server.getAt('rooms/' + code) !== null && A.om.roomCode === code, '(ب) المؤقّت مجمَّد: ما زالت تنتظر بعد الساعة');
-    w.server.setAt('rooms/' + code, null); w.server.notify();   // المنظّف مسحها (عمرها فوق ساعة)
-    await w.run(3000);
-    r.ok(w.server.getAt('rooms/' + code) === null, '(ب) لم تُعَد بعد المدة (كانت ستُعاد "حديثة" برقم معروف)');
-    r.ok(!A.hidden('online-step-name') && /انتهت مدة انتظار الغرفة/.test(A.errorText()), '(ب) وصاحبها أُبلغ ورجع لشاشة الاسم');
-    noErr(r, w); w.dispose();
-  }
-  // (ج) قبل المدة تبقى الإعادة كما هي (انقطاع لحظي بعد 10 دقائق)
-  {
-    const w = new World(); w.quiet = true;
-    const A = await w.client('أحمد');
-    A.createDuoRoom(); await w.run(1200);
-    const code = A.om.roomCode;
-    await w.run(10 * MIN);
+    await w.run(40 * MIN);
     w.server.setAt('rooms/' + code, null); w.server.notify();
     await w.run(3000);
-    r.ok(w.server.getAt(`rooms/${code}/status`) === 'waiting' && A.om.roomCode === code, '(ج) قبل المدة: الغرفة المختفية تُعاد كما كانت');
+    r.ok(w.server.getAt(`rooms/${code}/status`) === 'waiting' && A.om.roomCode === code && ageBound(w, code), '(ج) الغرفة المختفية تُعاد كما كانت بعمرها');
+    noErr(r, w); w.dispose();
+  }
+  // (د) غرفة ثنائية عامة (بحث عشوائي) تنتظر ساعتين: مدخلها في الفهرس يتجدّد مع العمر — باحثٌ بعدهما يجدها ويدخلها
+  {
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
+    await A.startSearch(2); await w.run(3000);
+    const code = A.om.roomCode, rows = w.server.getAt(`rooms/${code}/cfg/rows`);
+    r.ok(isRoomCodeShape(code) && w.server.getAt(`rooms/${code}/public`) === true, `(د) غرفة عامة تنتظر (${code})`);
+    const born = w.server.getAt(`rooms/${code}/createdAt`);
+    await w.run(125 * MIN);
+    const e = w.server.getAt(`openRooms/d/${rows}/${code}`);
+    r.ok(w.server.getAt(`rooms/${code}/status`) === 'waiting' && e && clock.now - e.t < 31 * MIN && ageBound(w, code) && clock.now - ageOf(w, code).t < 31 * MIN,
+      `(د) بعد ساعتين (قبل أي تنظيف): تنتظر ومدخلها وعمرها حديثان (${e ? Math.round((clock.now - e.t) / MIN) + ' دقيقة' : 'لا مدخل'})`);
+    await cleanupBy(w, C);
+    r.ok(w.server.getAt(`rooms/${code}/createdAt`) === born, '(د) والتنظيف لم يمسحها (لم تُعَد بعد مسح — هي نفسها)');
+    await B.startSearch(2);
+    r.ok(await waitFor(w, () => A.matches.length && B.matches.length, 15000), '(د) باحثٌ بعد ساعتين وجدها وبدأت المباراة');
+    r.ok(w.server.denied.length === 0, '(د) لا رفض' + (w.server.denied[0] ? `: ${w.server.denied[0].op} ${w.server.denied[0].path}` : ''));
+    noErr(r, w); w.dispose();
+  }
+  // (هـ) لوبي جماعي بالكود ينتظر ساعتين: منشئه يجدّد عمره (كان بلا حدّ فيُرفض الانضمام بعد ساعة وصاحبه ينتظر)
+  {
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
+    A.createCodeRoom(3); await w.run(400);
+    const code = A.codeShown(), k0 = ageOf(w, code).k;
+    await w.run(125 * MIN); await cleanupBy(w, C);
+    r.ok(w.server.getAt(`rooms/${code}/status`) === 'lobby' && ageBound(w, code) && pairGone(w, k0) && clock.now - ageOf(w, code).t < 31 * MIN,
+      '(هـ) بعد ساعتين: اللوبي باقٍ وعمره حديث والتذكرة الأولى مُحيت');
+    B.joinCode(code); await w.run(1500);
+    r.ok(B.lobbyList().length === 2 && w.server.getAt(`rooms/${code}/players/${B.uid}`) != null,
+      `(هـ) لاعبٌ انضمّ بعد ساعتين (${B.lobbyList().length} في القائمة، ${B.errorText()})`);
+    r.ok(w.server.denied.length === 0, '(هـ) لا رفض' + (w.server.denied[0] ? `: ${w.server.denied[0].op} ${w.server.denied[0].path}` : ''));
     noErr(r, w); w.dispose();
   }
   return r;

@@ -2156,6 +2156,12 @@ h1 {
   font-size: 0.88rem;
   margin-top: 6px;
 }
+.daily-next {
+  color: #cbd5e1;
+  font-size: 0.85rem;
+  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
+}
 
 .daily-start {
   display: block;
@@ -2307,3 +2313,33 @@ h1 {
 iframe[src*="/__/auth/iframe"] { position: absolute; top: -100px; width: 1px; height: 1px; border: 0; }
 /* اللعبة داخل إطار صفحة أخرى تُخفى (main.js) */
 html[hidden] { display: none !important; }
+
+/* 3.6أ: الخصم انقطع — بانتظار عودته (مهلة العودة) */
+#away-banner {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  background: #1e3a8a;
+  color: #e0e7ff;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  direction: rtl;
+  z-index: 9998;
+  animation: slideDown 0.3s ease;
+}
+#away-banner .away-declare {
+  background: #f59e0b;
+  color: #111827;
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+#away-banner .away-declare:disabled { opacity: 0.6; cursor: default; }
+#away-banner .hidden { display: none; }

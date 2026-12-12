@@ -223,7 +223,8 @@ export async function multiFinishedMark(verbose = false) {
     const { A, code, ok } = await match3(w);
     w.server.setAt('rooms/' + code, null); w.server.notify(); await w.run(500);
     let res = null; A.safe(async () => { res = await A.om.markMultiFinished(); }); await w.run(1500);
-    r.ok(ok && res === false && w.server.getAt('rooms/' + code) === null && denied(w).length === 0,
+    // (نبضٌ في الطريق لحظة المسح يُرفض بلا أثر — لا يُنشئ عقدة؛ النبض يتوقف حين تصل الصفحةَ لقطةُ المسح)
+    r.ok(ok && res === false && w.server.getAt('rooms/' + code) === null && denied(w, d => !String(d.path).startsWith('live/')).length === 0,
       `(ج) لا عقدة فوق غرفة مُسحت ولا محاولة كتابة (${JSON.stringify(w.server.getAt('rooms/' + code))}، رفض ${denied(w).map(d => d.op + ' ' + d.path).join(' | ')})`);
     w.dispose();
   }

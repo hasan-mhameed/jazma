@@ -1,18 +1,26 @@
 // 📄 ui/dailyChallengeUI.js
 import { getDailyConfig, difficultyName, startDailyAttempt, isConnected, dailyStartState, dailyBoardShown,
-         saveDailyResult, getDailyLeaderboard, todayStr } from "../dailyChallenge.js?v=1796236862";
-import { config }      from "../config/config.js?v=1796236862";
-import { AIPlayer }    from "../ai/aiPlayer.js?v=1796236862";
-import { addXP, calcXP } from "../xp.js?v=1796236862";
-import { showXPGain }  from "./xpUI.js?v=1796236862";
-import { getCurrentUser } from "../auth.js?v=1796236862";
-import { esc } from "./safeText.js?v=1796236862";
-import { seedNextElements } from "../core/specialSquares.js?v=1796236862";
+         saveDailyResult, getDailyLeaderboard, todayStr, msToNextDaily } from "../dailyChallenge.js?v=1796573081";
+import { config }      from "../config/config.js?v=1796573081";
+import { AIPlayer }    from "../ai/aiPlayer.js?v=1796573081";
+import { addXP, calcXP } from "../xp.js?v=1796573081";
+import { showXPGain }  from "./xpUI.js?v=1796573081";
+import { getCurrentUser } from "../auth.js?v=1796573081";
+import { esc } from "./safeText.js?v=1796573081";
+import { seedNextElements } from "../core/specialSquares.js?v=1796573081";
 
 const SLOW_MSG = "⏳ الاتصال بطيء — اضغط \"ابدأ التحدي\" بعد لحظات (محاولتك محفوظة)";
 const OFFLINE_MSG = "⚠️ تحدي اليوم يحتاج اتصالاً — تحقّق من اتصالك";
 const FAIL_MSG = "⚠️ تعذّر بدء التحدي — حاول مرة أخرى";
-const PLAYED_MSG = 'لعبت التحدي اليوم — عد غداً! 📅';
+// 3.6أ: عدّاد التحدي التالي (قرار المستخدم 2026-12-03 — اليوم يبقى بتوقيت UTC واحداً للعالم، والعدّاد يقول متى يتجدّد)
+function fmtLeft(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60].map(n => String(n).padStart(2, '0')).join(':');
+}
+const nextText = () => `التحدي الجاي بعد ${fmtLeft(msToNextDaily())}`;
+const playedMsg = () => `لعبت التحدي اليوم — ${nextText()} 📅`;
+let _nextTimer = null;
+function stopNextCountdown() { if (_nextTimer) { clearInterval(_nextTimer); _nextTimer = null; } }
 
 let _dailyActive    = false;
 let _dailyStartTime = null;
@@ -48,8 +56,8 @@ export function initDailyChallengeUI({ onGameStart, getAiPlayer }) {
     await renderDailyModal();
   });
 
-  close?.addEventListener('click',  () => modal.classList.add('hidden'));
-  modal?.addEventListener('click', e => { if (e.target === modal) modal.classList.add('hidden'); });
+  close?.addEventListener('click',  () => { modal.classList.add('hidden'); stopNextCountdown(); });
+  modal?.addEventListener('click', e => { if (e.target === modal) { modal.classList.add('hidden'); stopNextCountdown(); } });
 
   // إعادة المراجعة (بقية N1): تبويبان من المتصفح نفسه ينقران معاً — القفل (Web Locks) يجعل الثاني ينتظر حتى يحسم الأول
   // فيرى محاولته (مُعرّفها ليس له، والعلامة مُحيت): "لعبت اليوم". بلا القفل (متصفح قديم) يبقى الحكم بالمُعرّف
@@ -67,14 +75,14 @@ export function initDailyChallengeUI({ onGameStart, getAiPlayer }) {
   async function decideAndLaunch(cfg) {
     let st;
     try { st = await dailyStartState(cfg.date); } catch { return ['toast', FAIL_MSG]; }
-    if (st === "played") return ['alert', PLAYED_MSG];
+    if (st === "played") return ['alert', playedMsg()];
     // المراجعة N1: محاولتنا في الطريق — لا تُرسل أخرى بمُعرّف جديد (كانت تُفتح لوحتان)
     if (st === "pending") return ['toast', SLOW_MSG];
     // دفعة الثغرات (قرار المستخدم 2026-12-02): المحاولة تُحسب من الآن — تُسجَّل قبل أن تظهر اللوحة، فالخروج أو إغلاق
     // الصفحة بعد رؤيتها لا يعطي محاولة ثانية. "resume": محاولتنا سُجّلت ولم تظهر لوحتها (ردّ بطيء أو ضائع — المراجعة M2)
     if (st === "fresh") {
       const att = await startDailyAttempt(cfg.date);
-      if (att === "already") return ['alert', PLAYED_MSG, true];
+      if (att === "already") return ['alert', playedMsg(), true];
       if (att === "slow") return ['toast', SLOW_MSG];
       if (att !== "ok") return ['toast', att === "offline" ? OFFLINE_MSG : FAIL_MSG];
     }
@@ -116,6 +124,7 @@ export function initDailyChallengeUI({ onGameStart, getAiPlayer }) {
     _dailyStartTime = Date.now();
 
     modal.classList.add('hidden');
+    stopNextCountdown();
     seedNextElements(cfg.elementSeed);   // 1.17: أدوات لوحة التحدي من بذرة اليوم (اللوحة التالية فقط)
     onGameStart(window._dailyAiPlayer);
   }
@@ -186,14 +195,29 @@ async function renderDailyModal() {
   const played  = (await dailyStartState(cfg.date).catch(() => "fresh")) === "played";
 
   if (info) {
+    // 3.6أ: تاريخ التحدي نفسه (يوم الخادم بتوقيت UTC) — كان تاريخ الجهاز، فيختلفان بين منتصف ليل UTC ومنتصف الليل عنده
+    let dayLabel = cfg.date;
+    try { dayLabel = new Date(cfg.date + 'T12:00:00Z').toLocaleDateString('ar', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' }); } catch {}
     info.innerHTML = `
-      <div class="daily-date">📅 ${esc(new Date().toLocaleDateString('ar',
-        { weekday: 'long', day: 'numeric', month: 'long' }))}</div>
+      <div class="daily-date">📅 ${esc(dayLabel)}</div>
       <div class="daily-details">
         <span>🗺️ ${esc(gridLabel(cfg.gridSize))}</span>
         <span>⚡ ${esc(difficultyName(cfg.difficulty))}</span>
       </div>
-      ${played ? '<div class="daily-played">✅ لعبت التحدي اليوم!</div>' : ''}`;
+      ${played ? '<div class="daily-played">✅ لعبت التحدي اليوم!</div>' : ''}
+      <div class="daily-next" id="daily-next"></div>`;
+    // العدّاد: كل ثانية ما دامت النافذة ظاهرة، وعند الصفر (يومٌ جديد بساعة الخادم) تُرسم النافذة من جديد بتحدي اليوم الجديد.
+    // يُوقَف قبل تشغيله مباشرة (لا انتظار بينهما) — فرسمتان متداخلتان (فتح النافذة والصفر معاً) لا تتركان عدّادين
+    const tick = () => {
+      const m = document.getElementById('daily-modal');
+      if (!m || m.classList.contains('hidden')) { stopNextCountdown(); return; }
+      const el = document.getElementById('daily-next');
+      if (el) el.textContent = '⏳ ' + nextText();
+      if (cfg.date && todayStr() !== cfg.date) { stopNextCountdown(); renderDailyModal().catch(() => {}); }
+    };
+    stopNextCountdown();
+    _nextTimer = setInterval(tick, 1000);
+    tick();
   }
 
   if (startBtn) {

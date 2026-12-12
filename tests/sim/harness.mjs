@@ -110,7 +110,8 @@ class Server {
     return cur === undefined ? null : cur;
   }
   setAt(p, value) {
-    const keys = this.parts(p); const v = normalize(value); this.writes++;
+    const keys = this.parts(p); const v = normalize(value);
+    if (keys[0] === 'live') this.liveWrites = (this.liveWrites || 0) + 1; else this.writes++;   // 3.6أ: النبض يُعدّ وحده
     if (!keys.length) { this.root = v; return; }
     if (this.root == null || typeof this.root !== 'object') { if (v === null) return; this.root = {}; }
     let cur = this.root; const stack = [];
@@ -157,16 +158,20 @@ class Server {
   // صفحة أُغلقت (dead) لا تكتب شيئاً بعد إغلاقها ولا تكمل: طلب لم يصل الخادم قبل الإغلاق يضيع
   // (v35.8 — كان بحث جارٍ في صفحة مغلقة يكمل وينشئ غرفة منتظرة بلا صاحب: غير واقعي)
   // writes: [[path, value]] — تُطبَّق كلها أو لا شيء (كتابة متعددة المسارات ذرّية)، بعد فحص القواعد لحظة وصولها
+  // 3.6أ: كتابة جهاز غير متصل تنتظر عودته (كالحزمة: تُرسل عند الاتصال) — كانت تصل الخادم والجهاز "منقطع"، فلا يغيب نبضه أبداً
   write(client, writes, op = 'write') {
-    client.writes = (client.writes || 0) + 1;
+    // 3.6أ: نبض المباراة (كل 3 ثوانٍ) لا يُعدّ في "كتابات الهدوء" — يُعدّ وحده
+    if (writes.length === 1 && String(writes[0][0]).startsWith('live/')) client.liveWrites = (client.liveWrites || 0) + 1;
+    else client.writes = (client.writes || 0) + 1;
     return new Promise((res, rej) => {
-      clock.setTimeout(() => {
+      const send = () => clock.setTimeout(() => {
         if (client.dead) return;
         const resolved = writes.map(([p, v]) => [p, resolveSV(clone(v), clock.now)]);
         if (!this.allowWrite(client, resolved, op)) { clock.setTimeout(() => rej(DENIED()), client.down); return; }
         for (const [p, v] of resolved) this.setAt(p, v);
         this.notify(); clock.setTimeout(res, client.down);
       }, client.up);
+      if (client.connected || client.dead) send(); else (client.waiters ||= []).push(send);
     });
   }
   transaction(client, path, fn) {
@@ -201,7 +206,8 @@ class Server {
       return () => { L.dead = true; };
     }
     if (path === '.info/serverTimeOffset') {
-      clock.setTimeout(() => { if (!L.dead) client.safe(() => cb(makeSnap('serverTimeOffset', 0))); }, 1);
+      // client.serverOffset: تقدير هذا الجهاز لساعة الخادم منحرف (موجب = يظنها متقدّمة) — المراجعة #7
+      clock.setTimeout(() => { if (!L.dead) client.safe(() => cb(makeSnap('serverTimeOffset', client.serverOffset || 0))); }, 1);
       return () => { L.dead = true; };
     }
     const v = toRead(clone(this.getAt(path)));
@@ -408,7 +414,8 @@ const REAL = { 'firebase.js': '/js/firebase.js', 'onlineGame.js': '/js/ui/online
   'inviteUI.js': '/js/ui/inviteUI.js', 'invite.js': '/js/invite.js',    // دعوات الأصدقاء (v35.9)
   'presence.js': '/js/presence.js',     // الحضور الحقيقي: ما يكتبه هو ما يراه الأصدقاء (v35.9)
   'safeText.js': '/js/ui/safeText.js',  // تهريب النصوص الحقيقي (v36.0 — 1.10)
-  'roomCode.js': '/js/core/roomCode.js' }; // رقم الغرفة 8 خانات (3.3ج-6)
+  'roomCode.js': '/js/core/roomCode.js',   // رقم الغرفة 8 خانات (3.3ج-6)
+  'presenceRules.js': '/js/core/presenceRules.js' }; // 3.6أ: الحضور والمهلة ورصيد الغياب
 // 3.3ج-6: شكل رقم الغرفة الجديد (8 خانات من 31 رمزاً بلا 0/O و1/I/L)
 export const isRoomCodeShape = (c) => /^[2-9A-HJKMNP-Z]{8}$/.test(String(c));
 
@@ -514,6 +521,15 @@ class Client {
       const nums = client.om._isMulti
         ? Object.values(cfg.multiPlayers || {}).map(p => p.num).sort()
         : [1, 2];
+      // كما يفعل main.js (نمط البنك أونلاين): أصغر مقعد يهيّئ الساعة — 3.6أ: ومعها بدء المباراة بساعة الخادم ورصيد الغياب
+      const banks = {}; nums.forEach(n => { banks[n] = 180; });
+      if (!client.noClockInit && nums.length && cfg.onlinePlayerNum === Math.min(...nums)) {
+        client.safe(() => client.om.initClock(banks, Math.min(...nums)));
+      } else if (!client.noClockInit && !client.noClockFallback && nums.length) {
+        // كما في main.js (المراجعة #9): غيره يكتبها بعد مهلة إن لم تُكتب
+        const sorted = nums.slice().sort((a, b) => a - b);
+        client.safe(() => client.om.ensureClock(banks, sorted[0], 5000 + 1000 * Math.max(1, sorted.indexOf(cfg.onlinePlayerNum))));
+      }
       client.matches.push({ at: clock.now, num: cfg.onlinePlayerNum, nums, turn: client.mods.state.currentPlayer, room: client.om.roomCode });
       client.event('MATCH', `بدأت مباراة غرفة=${client.om.roomCode} أنا=${cfg.onlinePlayerNum} اللاعبون=[${nums}] الدور الأول=${client.mods.state.currentPlayer}`);
     };

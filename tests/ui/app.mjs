@@ -943,9 +943,60 @@ export async function privacyProfileSplit() {
   return r;
 }
 
+// ── 3.6أ: زر المشاهدة حين تُرفض — رسالة الخطأ تبقى ظاهرة في خطوة الكود (كانت شاشة "🏠 غرفتك جاهزة!" تخفيها) ──
+export async function spectateErrorScreen() {
+  const r = checker('3.6أ: مشاهدة بكود مباراة انتهت أو غير موجود — خطوة الكود ظاهرة والرسالة فيها، لا شاشة انتظار المنشئ');
+  const H = await bootApp({ data: {
+    'users/me': { uid: 'me', name: 'أنا' },
+    'rooms/K7Q4M3XP': { multi: true, status: 'finished', hostUid: 'x', maxPlayers: 3, createdAt: 1, cfg: { rows: 4, cols: 4 } },
+  } });
+  try {
+    const shown = id => !$(H, id).classList.contains('hidden');
+    for (const [code, want] of [['K7Q4-M3XP', 'انتهت هذه المباراة!'], ['ZZZZ-ZZZZ', 'المباراة غير موجودة!']]) {
+      $(H, 'room-code-input').value = code;
+      $(H, 'spectate-btn').click();
+      await H.settle(0, 30);
+      const err = $(H, 'online-error');
+      r.ok(shown('online-error') && err.textContent === want, `${code}: الرسالة ("${err.textContent}"، ظاهرة ${shown('online-error')}، المطلوب "${want}")`);
+      r.ok(shown('online-step-name'), `${code}: خطوة الكود مخفية`);
+      r.ok(!shown('online-step-lobby') && !shown('online-step-playing'), `${code}: ظهرت شاشة الانتظار (${shown('online-step-lobby')}) أو اللعب (${shown('online-step-playing')})`);
+      r.ok(!$(H, 'spectate-btn').disabled, `${code}: الزر بقي معطّلاً`);
+    }
+    r.ok(H.fb.get('rooms/ZZZZZZZZ') == null, 'كود غير موجود أنشأ غرفة');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (e) { r.ok(false, 'خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
+// ── 3.6أ (قرار 4): ساعة صاحب الدور الغائب موقوفة — العدّاد يعرض بنكه كما هو (لا ينزل محلياً حتى الصفر ولا يعلن نفاداً) ──
+export async function pausedClockFrozen() {
+  const r = checker('3.6أ: الساعة الموقوفة (صاحب الدور غائب) — العدّاد ثابت عند بنكه ولا نفاد، وبعد الاستئناف ينزل من جديد');
+  const H = boot({ polyfills: true });
+  try {
+    const TT = await H.import('js/ui/turnTimer.js');
+    let srv = 1_800_000_000_000, timeouts = [];
+    TT.initTurnTimer({ enabled: true, mode: 'bank', players: 2, bankSeconds: 180 });
+    TT.enableCentralClock(() => srv, (p) => timeouts.push(p));
+    const text = () => (H.win.document.getElementById('turn-timer') || {}).textContent || '';
+    // دور اللاعب 2 بدأ قبل 60 ثانية وبنكه 50: لولا الإيقاف لنفد (0:00) قبل 10 ثوانٍ
+    TT.applyClockState({ banks: { 1: 180, 2: 50 }, currentPlayer: 2, turnStartAt: srv - 60_000, pausedAt: srv - 30_000 });
+    r.ok(text() === '⏱️ 0:50', `موقوفة: العدّاد "${text()}" (المطلوب 0:50)`);
+    await new Promise(res => setTimeout(res, 600));
+    r.ok(timeouts.length === 0 && text() === '⏱️ 0:50', `موقوفة: بعد نبضات العدّاد "${text()}"، نفاد ${JSON.stringify(timeouts)}`);
+    // عاد: الاستئناف من وقت عودته (turnStartAt = الآن) — ينزل من 50
+    TT.applyClockState({ banks: { 1: 180, 2: 50 }, currentPlayer: 2, turnStartAt: srv - 20_000 });
+    r.ok(text() === '⏱️ 0:30', `بعد الاستئناف: العدّاد "${text()}" (المطلوب 0:30)`);
+    TT.stopTurnTimer();
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (e) { r.ok(false, 'خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
 export const APP_ALL = [friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
   repeatedSameAccountEvent, namesAndPhotosInDomUIs, friendsUnderRules, localStatsKeys, presenceSelfHeal, uiNotes115, privacyProfileSplit,
-  chatUnderRules, friendRequestsC2, numbersC4, shapeC5];
+  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen];
 
 // ── 3.3ج-5أ: الشكل في كل مكان — ما يكتبه الكود يمرّ فوق القواعد الجديدة (ملف اللاعب بحقوله وحدودها)، وما ضُمّ للدفعة:
 // أدوات تحدي اليوم من بذرة اليوم (1.17)، وتحدٍّ خرج منه اللاعب لا يأخذ نتيجة مباراة أخرى، وطلب صداقة ضاع ردّه ──
@@ -1190,7 +1241,9 @@ export async function numbersC4() {
       // نتائج أخرى في قائمة اليوم: فوز وقته أمس (كُتب ليوم آخر)، وفوز بلوحة غير لوحة اليوم — لا يظهران
       const start = Date.parse(serverDay + 'T00:00:00Z');
       H.fb.set(`dailyChallenges/${serverDay}/results/o`, { result: 'win', myScore: sq, oppScore: 0, duration: 50, name: 'عمر', ts: start - 3 * 3600_000 });
-      H.fb.set(`dailyChallenges/${serverDay}/results/x`, { result: 'win', myScore: sq === 25 ? 16 : 25, oppScore: 0, duration: 50, name: 'إكس', ts: start + 3600_000 });
+      // لوحة غير لوحة اليوم — ولا لوحة المولّد القديم في أيام الانتقال (كانت 16 أو 25 ثابتة فتصادف القديمة أيام الانتقال)
+      const otherSq = [9, 16, 25, 36].find(q => q !== sq && !DC.isValidDailyWin({ result: 'win', myScore: q, oppScore: 0, ts: start + 3600_000 }, serverDay));
+      H.fb.set(`dailyChallenges/${serverDay}/results/x`, { result: 'win', myScore: otherSq, oppScore: 0, duration: 50, name: 'إكس', ts: start + 3600_000 });
       const lb = await DC.getDailyLeaderboard();
       r.ok(lb.length === 1 && lb[0].uid === 'me', `(ج) المتصدرون: ${JSON.stringify(lb.map(e => e.uid))} (المطلوب نتيجتي وحدها)`);
       // حدود الفلتر: ربع ساعة قبل اليوم وبعده، ولوحة اليوم كاملة، وفوز حقيقي

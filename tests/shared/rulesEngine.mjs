@@ -138,6 +138,17 @@ export function __add(a, b) {
   }
   return a + b;
 }
+// 3.6أ: - و* و/ و% لرقمين فقط — JS يحسب null - 5 = -5 و(now - null) * 2 = now*2 بلا خطأ، فتمرّ شروط مثل "(now - away) * 2 >= 30000"
+// هنا وغيابٌ غير مكتوب؛ والمرجّح عند Google خطأ يُسقط القاعدة (كـ+ مع منطقي أو null — الجولة الثالثة). المحرّك يرمي (= رفض)،
+// وفحوص الدلالة في حزمة الـEmulator (الجولة الخامسة: mul*/div*/minus*) تثبت جواب Google
+export function __num(op, a, b) {
+  if (typeof a !== 'number' || typeof b !== 'number') {
+    const t = (x) => (x === null ? 'null' : x === undefined ? 'undefined' : typeof x);
+    throw new Error(`rulesEngine: ${op} بين ${t(a)} و${t(b)} — خطأ عند Google (أرقام فقط)`);
+  }
+  return op === '-' ? a - b : op === '*' ? a * b : op === '/' ? a / b : a % b;
+}
+const ARITH = new Set(['-', '*', '/', '%']);
 const REL = new Set(['<', '>', '<=', '>=']);
 const STRICT = { '==': '===', '!=': '!==' };
 function genJS(n) {
@@ -147,7 +158,7 @@ function genJS(n) {
     case 'MemberExpression': return n.computed ? `${genJS(n.object)}[${genJS(n.property)}]` : `${genJS(n.object)}.${n.property.name}`;
     case 'CallExpression': return `${genJS(n.callee)}(${n.arguments.map(genJS).join(', ')})`;
     case 'ArrayExpression': return `[${n.elements.map(genJS).join(', ')}]`;
-    case 'UnaryExpression': return `(${n.operator}${genJS(n.argument)})`;
+    case 'UnaryExpression': return n.operator === '-' ? `__num('-', 0, ${genJS(n.argument)})` : `(${n.operator}${genJS(n.argument)})`;
     case 'BinaryExpression':
       if (REL.has(n.operator)) {
         for (const s of [n.left, n.right]) if (s.type === 'Literal' && (typeof s.value === 'boolean' || s.value === null))
@@ -155,15 +166,25 @@ function genJS(n) {
         return `__rel(${JSON.stringify(n.operator)}, ${genJS(n.left)}, ${genJS(n.right)})`;
       }
       if (n.operator === '+') return `__add(${genJS(n.left)}, ${genJS(n.right)})`;
+      if (ARITH.has(n.operator)) return `__num(${JSON.stringify(n.operator)}, ${genJS(n.left)}, ${genJS(n.right)})`;
       return `(${genJS(n.left)} ${STRICT[n.operator] || n.operator} ${genJS(n.right)})`;
     case 'LogicalExpression': return `(${genJS(n.left)} ${n.operator} ${genJS(n.right)})`;
     case 'ConditionalExpression': return `(${genJS(n.test)} ? ${genJS(n.consequent)} : ${genJS(n.alternate)})`;
     default: throw new Error('rulesEngine: تركيب غير متوقع في قاعدة: ' + n.type);
   }
 }
+// 3.6أ (حزمة Google r6، 2026-12-09): parseExpressionAt يقرأ أطول تعبير من البداية ويتجاهل ما بعده — قاعدتان بقوس زائد في آخرهما
+// مرّتا هنا كل الفحوص، والـEmulator رفض تحميل الملف كله ("missing ; before statement"). أي نص بعد نهاية التعبير خطأ هنا أيضاً
+function parseWhole(js) {
+  const ast = acorn.parseExpressionAt(js, 0, { ecmaVersion: 2020 });
+  const rest = js.slice(ast.end);
+  if (rest.trim()) throw new Error(`rulesEngine: نص بعد نهاية القاعدة (${JSON.stringify(rest.slice(0, 20))}) — Google يرفض تحميل ملف القواعد كله`);
+  return ast;
+}
 function relToGoogle(js) {
-  if (!/[<>=!+]/.test(js)) return js;
-  return genJS(acorn.parseExpressionAt(js, 0, { ecmaVersion: 2020 }));
+  const ast = parseWhole(js);
+  if (!/[<>=!+\-*\/%]/.test(js)) return js;
+  return genJS(ast);
 }
 
 const compiled = new Map();
@@ -198,10 +219,10 @@ function evalRule(expr, ctx, vars) {
   let fn = compiled.get(key);
   if (!fn) {
     if (/query\./.test(expr)) assertQueryGuards(expr);
-    fn = new Function('__rel', '__add', 'auth', 'now', 'root', 'data', 'newData', 'query', ...names, `"use strict"; return (${toJS(expr)});`);
+    fn = new Function('__rel', '__add', '__num', 'auth', 'now', 'root', 'data', 'newData', 'query', ...names, `"use strict"; return (${toJS(expr)});`);
     compiled.set(key, fn);
   }
-  try { return fn(__rel, __add, ctx.auth, ctx.now, ctx.root, ctx.data, ctx.newData, ctx.query || NO_QUERY, ...names.map(n => vars[n])) === true; }
+  try { return fn(__rel, __add, __num, ctx.auth, ctx.now, ctx.root, ctx.data, ctx.newData, ctx.query || NO_QUERY, ...names.map(n => vars[n])) === true; }
   catch { return false; }
 }
 

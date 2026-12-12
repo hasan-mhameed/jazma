@@ -998,65 +998,8 @@ export async function duoWithdrawEnding(verbose = false) {
   return r;
 }
 
-// ── 20) الثنائي: الخصم يغلق تبويبه ──
-export async function duoDropEnding(verbose = false) {
-  const r = suite('الثنائي: الخصم يغلق تبويبه → فوز مسجّل للباقي'); r.verbose = verbose;
-  const w = new World(); w.quiet = true; w.startSampler(100);
-  const { A, B } = await duoMatch(w);
-  const code = A.om.roomCode;
-  B.closeTab(); await w.run(3000);
-  r.ok(w.server.getAt(`rooms/${code}/dropped2`) === true, 'الغرفة تعرف من انقطع (dropped2)');
-  const e = endsOf(A, 'end');
-  r.ok(e.length === 1 && e[0].exitInfo?.[2] === 'انقطع' && /انقطع اتصال باسل/.test(e[0].title || ''), `الفائز: "${e[0]?.title}" ${JSON.stringify(e[0]?.exitInfo)}`);
-  noErr(r, w); w.dispose(); return r;
-}
-
-// ── 21) الثنائي: انقطاع حقيقي (Firebase يطبّق onDisconnect محلياً أولاً) — من انقطع لا يفوز ──
-// اكتشفه مراجع v35.6: المنقطع يرى "انتهت" قبل الخادم؛ لو قرأ الغرفة من الشبكة وجدها "جارية" فأعلن فوزه
-async function dropCase(r, dropper, label, timing) {
-  const w = new World(); w.quiet = true; w.startSampler(100);
-  const { A, B } = await duoMatch(w);
-  const D = dropper === 'A' ? A : B, S = dropper === 'A' ? B : A;
-  const dNum = dropper === 'A' ? 1 : 2;
-  D.drop(timing); await w.run(Math.max(timing.offlineMs, timing.serverDetectMs) + 4000);
-  const eS = endsOf(S, 'end');
-  r.ok(eS.length === 1 && eS[0].exitInfo?.[dNum] === 'انقطع' && /فزت/.test(eS[0].title || ''), `${label}: الباقي يفوز: "${eS[0]?.title}"`);
-  r.ok(endsOf(D, 'end').length === 0, `${label}: من انقطع لا نافذة فوز عنده ولا تسجيل`);
-  r.ok(/انقطع اتصالك/.test(D.toasts()), `${label}: ومن انقطع يرى "انقطع اتصالك — انتهت المباراة"`);
-  noErr(r, w); w.dispose();
-}
-export async function duoRealDrop(verbose = false) {
-  const r = suite('الثنائي: انقطاع حقيقي للمضيف أو المنضم → الباقي يفوز، ومن انقطع لا يعلن فوزه'); r.verbose = verbose;
-  // الخادم يلاحظ أولاً، ثم يعود الجهاز
-  await dropCase(r, 'A', 'المضيف ينقطع (الخادم يلاحظ أولاً)', { offlineMs: 4000, serverDetectMs: 1500 });
-  await dropCase(r, 'B', 'المنضم ينقطع (الخادم يلاحظ أولاً)', { offlineMs: 4000, serverDetectMs: 1500 });
-  // الأصعب والأشيع: انقطاع قصير يعود منه الجهاز قبل أن يلاحظ الخادم (قد يتأخر حتى دقيقة) —
-  // الخادم ما زال "جارية" عند العودة، فأي قراءة شبكة كانت تُعلن فوز المنقطع
-  await dropCase(r, 'A', 'المضيف ينقطع (يعود قبل الخادم)', { offlineMs: 3000, serverDetectMs: 20000 });
-  await dropCase(r, 'B', 'المنضم ينقطع (يعود قبل الخادم)', { offlineMs: 3000, serverDetectMs: 20000 });
-  return r;
-}
-
-// ── 21ب) انقطاع طويل: الفائز يخرج (أو يغلق صفحته) قبل عودة المنقطع — لا يُقرأ خروجه انسحاباً ──
-export async function duoLongDrop(verbose = false) {
-  const r = suite('الثنائي: انقطاع طويل ثم خروج الفائز → العائد لا يعلن فوزه'); r.verbose = verbose;
-  for (const how of ['زر الخروج', 'إغلاق الصفحة']) {
-    const w = new World(); w.quiet = true; w.startSampler(100);
-    const { A, B } = await duoMatch(w);
-    const code = A.om.roomCode;
-    B.drop({ offlineMs: 20000, serverDetectMs: 1500 }); await w.run(4000);
-    r.ok(endsOf(A, 'end').length === 1, `${how}: المضيف فاز بانقطاع المنضم`);
-    if (how === 'زر الخروج') A.withdraw(); else A.closeTab();
-    await w.run(3000);
-    r.ok(w.server.getAt(`rooms/${code}/leftBy`) == null && w.server.getAt(`rooms/${code}/dropped1`) == null,
-      `${how}: خروج الفائز بعد النهاية صامت (لا leftBy ولا dropped1 فوق غرفة انتهت)`);
-    r.ok(endsOf(A, 'forfeit').length === 0, `${how}: الفائز لا تُسجَّل عليه خسارة بخروجه بعد النهاية`);
-    await w.run(20000);   // المنقطع يعود
-    r.ok(endsOf(B, 'end').length === 0 && /انقطع اتصالك/.test(B.toasts()), `${how}: العائد يعرف أنه هو من انقطع، بلا فوز`);
-    noErr(r, w); w.dispose();
-  }
-  return r;
-}
+// ── 20–21ب) الثنائي: إغلاق التبويب والانقطاع (قصيراً وطويلاً) — صارت في presence36.mjs (3.6أ): الانقطاع لا ينهي المباراة
+// فوراً؛ له مهلة عودة 30 ثانية، والنتيجة الواحدة يكتبها الحاضر بعدها (duoCloseTabAbsence، duoBlipReturns، duoLongDropLoses)
 
 // ── 21ج) مباراة ثانية بعد الأولى: معالجات الأولى لا تبقى، وما يصل قبل تحميل الثانية لا يضيع ──
 // (مراجعة v35.6: المعالجات القديمة كانت تلتقط أحداث الغرفة الجديدة قبل أن تسجّل معالجاتها
@@ -1085,20 +1028,24 @@ export async function duoSecondMatch(verbose = false) {
 // (مراجعة v35.6: بعد انقطاع قصير قد ينفّذ الخادم onDisconnect الاتصال القديم بعد العودة —
 //  فيُكتب ختم لا يمسحه أحد، ويُخرَج اللاعب المتصل بعد 10ث وتُسجَّل خسارته)
 export async function multiLateMark(verbose = false) {
-  const r = suite('الجماعي: ختم انقطاع متأخر بعد العودة لا يُخرج اللاعب'); r.verbose = verbose;
+  const r = suite('الجماعي (3.6أ): أمر انقطاع متأخر يمحو نبض لاعب عاد — يعيده فوراً فلا يُعلَّم غائباً ولا يُخرَج'); r.verbose = verbose;
   const w = new World(); w.quiet = true; w.startSampler(100);
   const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
   const code = await makeCodeRoom(w, A, 3);
   B.joinCode(code); await w.run(600); C.joinCode(code); await w.run(800);
   A.startCode();
   r.ok(await waitFor(w, () => A.matches.length && B.matches.length && C.matches.length, 8000), 'بدأت المباراة للثلاثة');
-  await w.run(6000);
-  C.drop({ offlineMs: 3000, serverDetectMs: 20000 });   // يعود بعد 3ث، والخادم يلاحظ بعد 20ث
-  await w.run(40000);
-  // الختم المتأخر ظهر فعلاً عند الباقين (بعد عودة كريم بـ17ث) — الحالة التي نفحصها
-  r.ok(/كريم يعاني انقطاعاً/.test(A.toasts()), 'الخادم كتب ختم الانقطاع متأخراً بعد عودة كريم');
-  r.ok(w.server.getAt(`rooms/${code}/players/${C.uid}/active`) !== false, 'كريم ما زال في المباراة (لم يُخرَج)');
-  r.ok(w.server.getAt(`rooms/${code}/players/${C.uid}/disconnectedAt`) == null, 'الختم المتأخر مُسح');
+  await w.run(12000);
+  const beats0 = w.server.liveWrites || 0;
+  C.drop({ offlineMs: 3000, serverDetectMs: 20000 });   // يعود بعد 3ث، والخادم يلاحظ بعد 20ث (يمحو نبضه وهو متصل)
+  await w.run(19500);
+  const before = w.server.getAt(`live/${code}/3`);
+  await w.run(1200);
+  const after = w.server.getAt(`live/${code}/3`);
+  r.ok(before && after && after.t > before.t, 'الخادم محا نبض كريم متأخراً بعد عودته، وصفحته أعادته فوراً');
+  await w.run(20000);
+  r.ok(w.server.getAt(`rooms/${code}/away/3`) == null && w.server.getAt(`rooms/${code}/players/${C.uid}/active`) !== false, 'كريم لم يُعلَّم غائباً ولم يُخرَج');
+  r.ok((w.server.liveWrites || 0) > beats0, 'النبض مستمر');
   r.ok([A, B, C].every(c => endsOf(c, 'end').length === 0 && endsOf(c, 'forfeit').length === 0), 'لا نهاية ولا خسارة لأحد');
   noErr(r, w); w.dispose(); return r;
 }
@@ -1112,11 +1059,11 @@ export async function multiLastStanding(verbose = false) {
   B.joinCode(code); await w.run(600); C.joinCode(code); await w.run(800);
   A.startCode();
   r.ok(await waitFor(w, () => A.matches.length && B.matches.length && C.matches.length, 8000), 'بدأت المباراة للثلاثة');
-  await w.run(6000);
+  await w.run(12000);
   B.withdraw(); await w.run(2000);
   r.ok(endsOf(B, 'forfeit').length === 1, 'باسل انسحب بالزر: خسارته مسجّلة');
   r.ok(endsOf(A, 'end').length === 0 && endsOf(C, 'end').length === 0, 'بقي اثنان: المباراة تكمل بلا نهاية');
-  C.drop({ offlineMs: 15000, serverDetectMs: 1500 }); await w.run(17000);   // كريم ينقطع أكثر من مهلة السماح (10ث) وصفحته مفتوحة
+  C.drop({ offlineMs: 30000, serverDetectMs: 1500 }); await w.run(33000);   // كريم ينقطع أكثر من مهلة العودة (20ث) وصفحته مفتوحة
   const eA = endsOf(A, 'end'), eC = endsOf(C, 'end');
   r.ok(eA.length === 1 && /فزت بالمباراة/.test(eA[0].title || '') && /جميع خصومك/.test(eA[0].title || ''), `أحمد آخر الباقين: "${eA[0]?.title}"`);
   r.ok(eC.length === 1 && /كنت خارجها/.test(eC[0].title || ''), `كريم (خرج وصفحته مفتوحة): "${eC[0]?.title}"`);
@@ -1135,13 +1082,15 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const cardOf = c => c.toasts().split('\n').filter(l => /خرجت من المباراة/.test(l) && /تابع المشاهدة/.test(l));
 const setScores = (cs, sc) => cs.forEach(c => { c.mods.state.scores = { ...sc }; });
 const seat = (w, code, c) => w.server.getAt(`rooms/${code}/players/${c.uid}`) || {};
+// 3.6أ: 12 ثانية بعد البدء — تجاوزنا أول 9 ثوانٍ (حضور). ومن ينقطع ولا يعود: يُمحى نبضه حين يلاحظ الخادم (1.5ث)، وبعد
+// ثانيتين علامة غياب، ثم مهلة الجماعي 20ث — فيخرج بعد نحو 24ث من انقطاعه (كانت مهلة 10ث على ختم disconnectedAt)
 async function codeMatch3(w) {
   const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
   const code = await makeCodeRoom(w, A, 3);
   B.joinCode(code); await w.run(600); C.joinCode(code); await w.run(800);
   A.startCode();
   const ok = await waitFor(w, () => A.matches.length && B.matches.length && C.matches.length, 8000);
-  await w.run(6000);
+  await w.run(12000);
   return { A, B, C, code, ok };
 }
 
@@ -1152,8 +1101,8 @@ export async function multiOutDropped(verbose = false) {
   const { A, B, C, code, ok } = await codeMatch3(w);
   r.ok(ok, 'بدأت المباراة للثلاثة');
   setScores([A, B, C], { 1: 2, 2: 1, 3: 3 });
-  C.drop({ offlineMs: 16000, serverDetectMs: 1500 });
-  await w.run(14000);   // الخادم لاحظ بعد 1.5ث، ومهلة 10ث انقضت عند الباقين
+  C.drop({ offlineMs: 30000, serverDetectMs: 1500 });
+  await w.run(27000);   // الخادم لاحظ بعد 1.5ث، وعلامة الغياب بعد ثانيتين، ومهلة 20ث انقضت عند الباقين
   const s = seat(w, code, C);
   r.ok(s.active === false && s.outReason === 'dropped' && typeof s.outAt === 'number',
     `المقعد: خارج بسبب "انقطع" مع لحظة الخروج (${JSON.stringify({ active: s.active, why: s.outReason ?? null, at: typeof s.outAt })})`);
@@ -1167,7 +1116,7 @@ export async function multiOutDropped(verbose = false) {
   r.ok(card.length === 1 && /انقطع اتصالك ولم تعد خلال المهلة/.test(card[0]) && /المركز 3 من 3/.test(card[0]) && /العودة للقائمة/.test(card[0]),
     `بطاقة بمركزه وخيارين: ${card[0] ? card[0].replace(/^.*toast\s+/, '').slice(0, 150) : '—'}`);
   r.ok(C.mods.og.isOutOfMatch?.() === true, 'حالته: خارج المباراة (يشاهد)');
-  r.ok(!C.onDisc.some(o => o.path.endsWith(`${C.uid}/disconnectedAt`)), 'لا أمر انقطاع مسلّح على مقعده الخارج (مراجعة v35.7)');
+  r.ok(!C.onDisc.some(o => o.path.endsWith(`${C.uid}/disconnectedAt`)), 'لا ختم انقطاع مسلّح (3.6أ: النبض بدلاً منه)');
   // النص الظاهر فوق اللوحة (nat-turn-text) — كان الفحص على عنصر شاشة الأونلاين المخفي أثناء اللعب فنجح والمستخدم لا يرى شيئاً
   const shown = C.el('nat-turn-text').textContent || '';
   r.ok(/خرجت من المباراة/.test(shown) && /تشاهد/.test(shown) && /دور /.test(shown), `فوق اللوحة: "${shown}"`);
@@ -1206,6 +1155,10 @@ export async function multiOutTime(verbose = false) {
   r.ok(endsOf(C, 'elim').length === 1, 'وتسجيل الخروج مرة واحدة');
   // جهاز منقطع (قائمته قديمة: يظن نفسه ما زال في المباراة) يعلن نفاد وقته بعد أن أخرجه غيره —
   // الفحص المسبق لا يكفي هنا؛ المعاملة الذرّية ترفض الإخراج الثاني فلا تتغيّر لحظة خروجه
+  // 3.6أ: إخراج غيري "نفد وقته" بشرط النفاد فعلاً (القواعد) — نفد بنك باسل وهو حاضر، ثم انقطع وقائمته قديمة
+  w.server.setAt(`rooms/${code}/clock/currentPlayer`, 2); w.server.setAt(`rooms/${code}/clock/banks/2`, 1);
+  w.server.setAt(`rooms/${code}/clock/turnStartAt`, clock.now - 5000); w.server.setAt(`rooms/${code}/clock/pausedAt`, null); w.server.notify();
+  await w.run(3500);
   B.drop({ offlineMs: 8000, serverDetectMs: 30000 });
   A.safe(() => A.om.markPlayerInactiveByNum(2)); await w.run(1500);
   const b1 = seat(w, code, B);
@@ -1232,7 +1185,7 @@ export async function multiExitOrder(verbose = false) {
   const fC = endsOf(C, 'forfeit')[0], fB = endsOf(B, 'forfeit')[0];
   r.ok(fC?.myRank === 4, `كريم (خرج أولاً، متقدّم بالنقاط): المركز 4 (${fC?.myRank})`);
   r.ok(fB?.myRank === 3, `باسل (خرج ثانياً): المركز 3 — لا يتكرّر مع كريم (${fB?.myRank})`);
-  D.drop({ offlineMs: 16000, serverDetectMs: 1500 }); await w.run(19000);   // دانة لا تعود بالمهلة → أحمد آخر الباقين
+  D.drop({ offlineMs: 30000, serverDetectMs: 1500 }); await w.run(33000);   // دانة لا تعود بالمهلة → أحمد آخر الباقين
   const eA = endsOf(A, 'end')[0];
   const order = eA ? eA.ranking.map(x => `${x.player}:${x.rank}`).join(' ') : '—';
   r.ok(eA && same(eA.ranking.map(x => [x.player, x.rank]), [[1, 1], [4, 2], [2, 3], [3, 4]]), `نافذة أحمد بترتيب الخروج (${order})`);
@@ -1251,7 +1204,7 @@ export async function multiOutWatchToEnd(verbose = false) {
   const { A, B, C, ok } = await codeMatch3(w);
   r.ok(ok, 'بدأت المباراة للثلاثة');
   setScores([A, B, C], { 1: 1, 2: 0, 3: 6 });
-  C.drop({ offlineMs: 16000, serverDetectMs: 1500 }); await w.run(18000);
+  C.drop({ offlineMs: 30000, serverDetectMs: 1500 }); await w.run(33000);
   r.ok(endsOf(C, 'elim')[0]?.myRank === 3, `كريم خرج (انقطع) ومركزه 3 (${endsOf(C, 'elim')[0]?.myRank})`);
   B.withdraw(); await w.run(3000);
   const fB = endsOf(B, 'forfeit')[0];
@@ -1272,14 +1225,14 @@ export async function multiOutNaturalEndWhileAway(verbose = false) {
   const { A, B, C, code, ok } = await codeMatch3(w);
   r.ok(ok, 'بدأت المباراة للثلاثة');
   setScores([A, B, C], { 1: 2, 2: 1, 3: 6 });   // كريم متقدّم بالنقاط
-  C.drop({ offlineMs: 30000, serverDetectMs: 1500 });
-  await w.run(14000);                            // أُخرج كريم بعد المهلة ("انقطع")
+  C.drop({ offlineMs: 45000, serverDetectMs: 1500 });
+  await w.run(27000);                            // أُخرج كريم بعد المهلة ("انقطع")
   r.ok(seat(w, code, C).outReason === 'dropped', 'كريم أُخرج أثناء غيابه');
   A.safe(() => A.om.pushMultiMove('__final__', 2, Date.now()));   // اكتملت اللوحة وكريم غائب
   await w.run(2000);
   const eB = endsOf(B, 'end')[0];
   r.ok(eB && eB.ranking.find(x => x.player === 3)?.exited === 'انقطع', 'عند باسل: كريم خارج ("انقطع")');
-  await w.run(16000);                            // عاد كريم: الحركات ثم القائمة في دفعة واحدة
+  await w.run(18000);                            // عاد كريم: الحركات ثم القائمة في دفعة واحدة
   const eC = endsOf(C, 'end')[0], xC = endsOf(C, 'elim');
   r.ok(xC.length === 1 && xC[0].reason === 'dropped' && xC[0].myRank === 3, `خروجه مسجّل قبل النهاية (${JSON.stringify(xC[0] ? { why: xC[0].reason, rank: xC[0].myRank } : null)})`);
   r.ok(eC && eC.myResult === 'loss' && eC.myRank === 3, `نافذته: خسارة بالمركز 3 لا فوز (${eC?.myResult}/${eC?.myRank})`);
@@ -1357,10 +1310,10 @@ export async function multiCreatorDrops(verbose = false) {
   const w = new World(); w.quiet = true; w.startSampler(100);
   const { A, B, C, code, ok } = await codeMatch3(w);
   r.ok(ok, 'بدأت المباراة للثلاثة');
-  r.ok(A.onDisc.some(o => o.path.endsWith(`${A.uid}/disconnectedAt`) && o.op === 'set'), 'المنشئ: أمر ختم الانقطاع مسلّح بعد البدء');
+  r.ok(A.onDisc.some(o => o.path === `live/${code}/1` && o.op === 'remove'), 'المنشئ: أمر محو نبضه مسلّح بعد البدء (3.6أ)');
   setScores([A, B, C], { 1: 3, 2: 1, 3: 1 });
-  A.drop({ offlineMs: 16000, serverDetectMs: 1500 });
-  await w.run(14000);
+  A.drop({ offlineMs: 30000, serverDetectMs: 1500 });
+  await w.run(27000);
   const s = seat(w, code, A);
   r.ok(s.active === false && s.outReason === 'dropped', `المقعد 1: خارج بسبب "انقطع" بعد المهلة (${JSON.stringify({ active: s.active, why: s.outReason ?? null })})`);
   r.ok(/انقطع أحمد ولم يعد/.test(B.toasts()), 'الباقون يرون "انقطع أحمد ولم يعد"');

@@ -3,8 +3,10 @@ import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/fir
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp,
          query, orderByChild, orderByValue, limitToFirst, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1796236862";
-import { genRoomCode }      from "./core/roomCode.js?v=1796236862";
+import { getCurrentUser }   from "./auth.js?v=1796573081";
+import { genRoomCode }      from "./core/roomCode.js?v=1796573081";
+import { BEAT_MS, ABSENT_MS, seatAbsent, graceTimes, budgetAfterReturn, bankAtPause, BUDGET_MS }
+                            from "./core/presenceRules.js?v=1796573081";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -68,15 +70,27 @@ function isOrphanRoomNode(room) {
 const OPEN_LIMIT = 10;                 // حدّ القواعد لقراءة الفهرس
 const JOIN_TRIES = 5;                  // غرف نجرّب دخولها في البحث الواحد
 const ROOM_TTL   = 60 * 60 * 1000;     // عمر الغرفة قبل تنظيفها (كما في القواعد)
-// 3.3ج-6 (مراجعة L3): الغرفة الخاصة لا تنتظر أكثر من 55 دقيقة — بعد الساعة يُقرأ رقمها من ageCode (وهي جاهزة للتنظيف)،
-// والقواعد لا تسمح بالانضمام لغرفة عمرها فوق ساعة. فالمنتظر يُبلَّغ ويُلغيها قبلها، ولا يعيدها بعدها
-const HOST_WAIT_MAX = ROOM_TTL - 5 * 60 * 1000;
-// دفعة الثغرات: تجديد عمر الغرفة أثناء المباراة (نصف عمرها — فلا تقترب من الساعة ما دام أحد يلعب)
+// 3.6أ (قرار المستخدم 9، 2026-12-06): لا حدّ لانتظار الغرفة — عمرها يتجدّد من لحظة إنشائها ما دامت صفحة صاحبها مفتوحة
+// (كان 55 دقيقة ثابتة للخاصة، واللوبي بلا حدّ فيُرفض الانضمام إليه بعد ساعة وصاحبه ينتظر). يبقى حدّ واحد (3.3ج-6، مراجعة
+// L3): غرفة لم يتجدّد عمرها 55 دقيقة (صفحة متجمّدة في الخلفية أو بلا شبكة) لا تُجدَّد ولا تُعاد — بعد الساعة يُقرأ رقمها من
+// ageCode (وهي جاهزة للتنظيف) والقواعد لا تسمح بالانضمام إليها؛ فصاحب الخاصة يُبلَّغ ويُلغيها
+const AGE_STALE_MAX = ROOM_TTL - 5 * 60 * 1000;
+// دفعة الثغرات: تجديد عمر الغرفة (نصف عمرها — فلا تقترب من الساعة ما دام أحد ينتظر فيها أو يلعب)
 const AGE_RENEW_MS = 30 * 60 * 1000;
 const DUO_KIND   = "d";
 const multiKind  = (max) => "m" + max;
 const openPath   = (kind, rows, code) => `openRooms/${kind}/${rows}/${code}`;
 const openEntry  = (uid) => ({ t: serverTimestamp(), u: uid });
+// 3.6أ: رقم الحركة في سجل المباراة — أربع خانات فيترتّب السجل بالترتيب الذي لُعب به (القواعد: كل رقم يُكتب مرة)
+const moveKey    = (n) => String(n).padStart(4, "0");
+// 3.6أ (المراجعة H3): نسخة البروتوكول — صفحة قديمة (بلا نبض ولا نتيجة واحدة) لا تنشئ غرفة ولا تنضم لغرفة جديدة، ولا جديدة
+// لقديمة: الغرفة تحمل pv من منشئها، والمنضمّ يكتب نسخته بنفسه (p2pv / players/<أنا>/pv) — القواعد تشترطهما
+export const PV = 36;
+// 3.6أ: معرّف هذه الصفحة (جلسة) — يُكتب مع النبض (3.6ب: الجلسة الواحدة تميّز صفحة قديمة من الحالية)
+const SESSION = (() => {
+  try { const b = new Uint8Array(8); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, "0")).join(""); }
+  catch { return (Math.random().toString(16).slice(2) + "0000000000000000").slice(0, 16); }
+})();
 // 3.3ج-5ج: التذكرة 30 حرفاً ست عشرية عشوائية (لا تُخمَّن — فلا يحجز غريبٌ تذكرة غيره مسبقاً)، جديدة لكل إنشاء أو إعادة
 function newAgeTok() {
   try { const b = new Uint8Array(15); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, "0")).join(""); }
@@ -187,7 +201,8 @@ async function cleanAgeTok({ tok, t }) {
   if (typeof code !== "string" || !code) return update(ref(db), pair).then(() => true, () => false);   // بقايا بلا رقم
   let born = null;
   try { born = (await get(ref(db, `rooms/${code}/createdAt`))).val(); } catch {}
-  const full = { [`rooms/${code}`]: null, [`roomAge/${code}`]: null, ...pair };
+  // 3.6أ: ونبض لاعبيها (live/<الكود>) — القواعد تسمح بمحوه مع غرفته
+  const full = { [`rooms/${code}`]: null, [`roomAge/${code}`]: null, [`live/${code}`]: null, ...pair };
   for (const w of (typeof born === "number" && born > t ? [pair, full] : [full, pair])) {
     try { await update(ref(db), w); return true; } catch (e) { if (!isDenied(e)) return false; }
   }
@@ -229,9 +244,29 @@ export class OnlineManager {
     this._restoringCode = null; // إعادة غرفتي المختفية جارية
     this._ageTok = null;        // 3.3ج-5ج: تذكرة عمر غرفتي الثنائية المنتظرة { code, tok } — تُمحى مع الإعادة والإلغاء
     this._ageTimer = null;      // دفعة الثغرات: تجديد عمر الغرفة كل 30 دقيقة أثناء المباراة
-    this._hostSince = 0;        // 3.3ج-6: متى بدأ انتظاري في غرفتي الخاصة (ساعة الجهاز — للمدة فقط)
-    this._hostTimer = null;
+    this._ageAt = 0;            // 3.6أ: آخر كتابة ناجحة لعمر غرفتي (ساعة الجهاز — للمدة فقط): إنشاء أو تجديد أو إعادة
+    this._ageWaiting = null;    // 3.6أ: التجديد يعمل وغرفتي تنتظر (رمزها) — لا حين انتهت مباراتها
+    this._ageMine = null;       // هل التجديد عليّ الآن؟ (يُحسب عند كل دورة)
+    this._multiOpen = null;     // 3.6أ: مدخل لوبيي الجماعي العام في الفهرس { kind, rows, code, uid } — يتجدّد وقته مع العمر
     this._cbHostExpired = null; // الواجهة: انتهت مدة انتظار غرفتي الخاصة
+    // ── 3.6أ: الحضور في المباراة ──
+    this._moveN = 0;            // رقم الحركة التالية في سجل المباراة (من السجل نفسه)
+    this._liveCode = null;      // مباراة أنبض فيها (رمزها) ومقعدي
+    this._liveSeat = null;
+    this._beatTimer = null;
+    this._absTimer = null;
+    this._liveUnsubs = [];
+    this._live = {};            // آخر نبض لكل مقعد { t, s }
+    this._lastBeatT = {};       // آخر وقت نبض عرفناه لكل مقعد (يبقى بعد محو نبضه)
+    this._missingSince = {};    // متى اختفى نبض مقعد (ساعة الجهاز)
+    this._awayMap = {};         // rooms/<الكود>/away
+    this._matchResult = null;   // rooms/<الكود>/result
+    this._beatOkAt = 0;         // آخر نبض لي أكّده الخادم (ساعة الجهاز)
+    this._onlineSince = 0;      // متى عاد الاتصال (لا حكم بغياب أحد قبل أن تصل حالة حديثة)
+    this._firstSeen = {};       // أول مرة رأيتُ فيها شرطاً لمقعد (مَن ليس المكلَّف يكتب بعد مهلة)
+    this._inflight = {};        // كتابة جارية لشرطٍ (لا نكرّرها)
+    this._cbAway = null;
+    this._cbResult = null;
   }
 
   // ══ إنشاء غرفة ══════════════════════════════════════════════
@@ -252,6 +287,7 @@ export class OnlineManager {
         cfg:       { rows: cfg.rows, cols: cfg.cols },
         p1name:    name,
         p1uid:     getCurrentUser()?.uid || "",
+        pv:        PV,
       };
       const ageTok = newAgeTok();
       this._ageTok = { code, tok: ageTok };
@@ -267,9 +303,11 @@ export class OnlineManager {
             p2uid:     "",
             createdAt: serverTimestamp(),
             move:      { key: "", by: 0, seq: 0 },
+            pv:        PV,
           },
           ...ageWrites(code, ageTok),
         });
+        this._ageAt = Date.now();
         break;
       } catch (e) {
         // رقم مأخوذ (3.3ب-1): لا نمسّ غرفة غيري بأمر انقطاع — ونجرّب رقماً آخر (ما لم نغادر في الأثناء)
@@ -285,10 +323,8 @@ export class OnlineManager {
     // ونسلّحه مرة ثانية بعد الإنشاء (مراجعة v35.8): انقطاع لحظي والإنشاء في الطريق يستهلك الأمر الأول عند
     // الخادم (يمسح غرفة لم تُنشأ بعد)، ثم يُعاد إرسال الإنشاء بعد العودة فتبقى غرفة بلا أمر مسح. التكرار لا يضر.
     try { onDisconnect(ref(db, `rooms/${code}`)).remove().catch(() => {}); } catch {}
-    // 3.3ج-6: مدة الانتظار القصوى للغرفة الخاصة (انظر HOST_WAIT_MAX)
-    this._hostSince = Date.now();
-    try { clearTimeout(this._hostTimer); } catch {}
-    this._hostTimer = setTimeout(() => this._hostExpire(code), HOST_WAIT_MAX);
+    // 3.6أ (قرار 9): عمرها يتجدّد وهي تنتظر، ما دامت الصفحة مفتوحة — لا حدّ 55 دقيقة (انظر AGE_STALE_MAX)
+    this._startAgeRenewal(code, () => true, { now: false, waiting: true });
 
     this._listenForPlayer2(code);
     this._listenForMoves(code);
@@ -307,6 +343,7 @@ export class OnlineManager {
     if (!snap.exists())             throw new Error("الغرفة غير موجودة!");
     const room = snap.val();
     if (room.status !== "waiting")  throw new Error("الغرفة ممتلئة أو انتهت!");
+    if (room.pv !== PV) throw new Error("هذه الغرفة من نسخة أخرى من اللعبة — اطلب من صاحبها تحديث الصفحة (أو حدّثها أنت)");
 
     // ذرّياً (v35.8): لا ندخل إلا غرفة ما زالت تنتظر وحدها — منضمّان بنفس اللحظة: واحد فقط يدخل،
     // وغرفة ألغاها صاحبها للتوّ لا "تُبعث" بكتابتنا غرفةً شبحية بلا منشئ (كانت كتابة عمياء فوق ما قرأناه)
@@ -319,9 +356,8 @@ export class OnlineManager {
     this._gameStarted = false;
     this._lastRoom = null;
 
-    // الانقطاع ينهي المباراة ويسجّل من انقطع (droppedN) في كتابة واحدة ذرّية —
-    // فيعرف الطرف الآخر أنه فاز، ويعرف المنقطع (لو عاد) أنه هو من خرج (v35.6)
-    this._armDuoDisconnect(code);
+    // 3.6أ: الانقطاع لا ينهي المباراة بأمر عند الخادم (كان droppedN فوراً — انقطاع لحظي على الجوال يخسرها): نبضه يُمحى،
+    // وله مهلة عودة، والنتيجة تكتبها صفحة حاضرة بعدها وتتحقق منها القواعد (startMatchLive)
     this._listenForMoves(code);
     this._listenBankUpdate(code);
     this._listenClock(code);
@@ -369,8 +405,7 @@ export class OnlineManager {
       this._gameStarted = false;
       this._duoPublic = false;
       this._lastRoom = null;
-      // انقطاع = إنهاء + تسجيل من انقطع (ذرّياً) — انظر joinRoom
-      this._armDuoDisconnect(joinCode);
+      // 3.6أ: لا أمر إنهاء عند الانقطاع — انظر joinRoom
       this._listenForMoves(joinCode);
       this._listenBankUpdate(joinCode);
       this._listenClock(joinCode);
@@ -398,7 +433,7 @@ export class OnlineManager {
       // ومدخل الفهرس معها (3.3ج-5ب): صفحة أُغلقت وهي تنتظر لا تترك مدخلاً يدلّ الباحثين على غرفة ممسوحة
       const openP = openPath(DUO_KIND, cfg.rows, code);
       try { onDisconnect(ref(db, openP)).remove().catch(() => {}); } catch {}
-      this._duoHostData = { cfg: { rows: cfg.rows, cols: cfg.cols }, public: true, p1name: name, p1uid: myUid };
+      this._duoHostData = { cfg: { rows: cfg.rows, cols: cfg.cols }, public: true, p1name: name, p1uid: myUid, pv: PV };
       this._openEntry = { kind: DUO_KIND, rows: cfg.rows, code };
       const ageTok = newAgeTok();
       this._ageTok = { code, tok: ageTok };
@@ -414,10 +449,12 @@ export class OnlineManager {
             p2name:    "", p2uid: "",
             createdAt: serverTimestamp(),
             move:      { key: "", by: 0, seq: 0 },
+            pv:        PV,
           },
           ...ageWrites(code, ageTok),
           [openP]: openEntry(myUid),
         });
+        this._ageAt = Date.now();
         break;
       } catch (e) {
         // رقم مأخوذ (3.3ب-1) — كما في createRoom
@@ -436,6 +473,8 @@ export class OnlineManager {
     // عند الخادم، ثم يُعاد إرسال الإنشاء بعد العودة فتبقى غرفة بلا أمر مسح. التكرار لا يضر.
     try { onDisconnect(ref(db, `rooms/${code}`)).remove().catch(() => {}); } catch {}
     try { onDisconnect(ref(db, openPath(DUO_KIND, cfg.rows, code))).remove().catch(() => {}); } catch {}
+    // 3.6أ (قرار 9): عمرها ومدخلها في الفهرس يتجدّدان وهي تنتظر — كانت تختفي من البحث بعد ساعة وصاحبها ينتظر
+    this._startAgeRenewal(code, () => true, { now: false, waiting: true });
     this._listenForPlayer2(code);
     this._listenForMoves(code);
     this._listenBankUpdate(code);
@@ -495,7 +534,8 @@ export class OnlineManager {
         // (ولو غير موجودة فعلاً: لا شيء يُكتب، والنتيجة فارغة = لم ننضم). وإن رفضته القواعد: txnAsJoiner
         if (room === null) return null;
         if (!this._duoJoinable(room, myUid, rows, publicOnly)) return;
-        return { ...room, p2name: name, p2uid: myUid, status: "playing", public: false };
+        if (room.pv !== PV) return;     // 3.6أ: غرفة صفحة أقدم (أو أحدث) — لا نلعب معاً (ومدخلها في الفهرس يبقى لصفحاتها)
+        return { ...room, p2name: name, p2uid: myUid, p2pv: PV, status: "playing", public: false };
       });
       const v = res && res.committed && res.snapshot ? res.snapshot.val() : null;
       // الغرفة كما هي عند الخادم بعد المحاولة (3.3ج-5ب): مدخل فهرسٍ غرفته لم تعد مفتوحة يُمحى. ورفضُ القواعد للمحاولتين
@@ -513,11 +553,16 @@ export class OnlineManager {
   // دالة التحديث تقرّر من جديد على قيمة الخادم الحقيقية، فالإعادة آمنة (مراجعة v35.8: عمليات الإلغاء والإعادة
   // كانت محاولة واحدة؛ ضياع ردّها ترك منتظراً أمام خصم غائب أو في غرفة منتهية). المحاولة الأولى تبدأ في اللحظة
   // نفسها (قبل أي انتظار) — فتقرأ ذاكرة الغرفة كما هي الآن. يرجع نتيجة المعاملة، أو null بعد استنفاد المحاولات.
+  // (3.6أ — إعادة المراجعة R3: لاعب لا يمحو غرفة مباراة جارية. معاملة بذاكرة باردة تبدأ بتخمين فارغ فتقترح "امسح الغرفة"،
+  //  وخادمٌ يقيّم القواعد قبل البصمة يرفضها بدل أن يردّها قديمة — فبعد رفضٍ نُدفئ الذاكرة بمستمع مؤقت كما في txnAsJoiner)
   async _roomTxnReliably(code, update, tries = 6) {
+    let denied = false;
     for (let i = 0; i < tries; i++) {
+      let unsub = null;
       try {
+        if (denied) await new Promise(res => { unsub = onValue(ref(db, `rooms/${code}`), () => res(), () => res()); });
         return await runTransaction(ref(db, `rooms/${code}`), update, { applyLocally: false });
-      } catch {}
+      } catch (e) { denied = isDenied(e); } finally { try { unsub && unsub(); } catch {} }
       await this._waitOnline();
       await new Promise(res => setTimeout(res, 300 * (i + 1)));
     }
@@ -583,9 +628,9 @@ export class OnlineManager {
     }).then(res => {
       // 3.3ج-5ب: غرفتي العامة عادت تنتظر — مدخلها في الفهرس من جديد (مُحي حين دخلها المنضمّ الذي ألغى)
       const v = res && res.committed && res.snapshot ? res.snapshot.val() : null;
-      // 3.3ج-6 (مراجعة): غرفة قاربت الساعة لا تُفهرس من جديد — القواعد لا تسمح بمدخل لغرفة عمرها فوق ساعة (كتابة مرفوضة
-      // بتحذير)، ولا يدخلها أحد بعد الساعة أصلاً. فقط حين نعرف وقت الخادم (وإلا نحاول كالسابق)
-      const nearTtl = _srvKnown && v && typeof v.createdAt === "number" && srvNow() - v.createdAt > ROOM_TTL - 120000;
+      // 3.3ج-6 (مراجعة): غرفة قارب عمرها الساعة لا تُفهرس من جديد — القواعد لا تسمح بمدخل لغرفة عمرها فوق ساعة (كتابة مرفوضة
+      // بتحذير)، ولا يدخلها أحد بعد الساعة أصلاً. 3.6أ: العمر من آخر تجديد لا من الإنشاء (الغرفة تنتظر بلا حدّ وعمرها يتجدّد)
+      const nearTtl = this._ageAt > 0 && Date.now() - this._ageAt > ROOM_TTL - 120000;
       if (pub && v && v.status === "waiting" && this._stillHostingDuo(code) && !nearTtl) this._putMyOpen(DUO_KIND, v.cfg && v.cfg.rows, code);
     }).catch(() => {}).finally(() => { if (this._reopeningCode === code) this._reopeningCode = null; });
   }
@@ -615,8 +660,8 @@ export class OnlineManager {
   // مفتوحة تنتظر، فلا يجدها باحث ولا صديق معه الكود ("الغرفة غير موجودة!") ونحن ننتظر للأبد. وقد يُنفَّذ الأمر
   // متأخراً بعد عودتنا (اتصال قديم لاحظ الخادم سقوطه لاحقاً)، أو يمسحها منظّف الغرف — المستمع يرى الاختفاء كله.
   // أمر المسح يُسلَّح أولاً على الاتصال الحالي (كالإنشاء)، والإعادة بمعاملة: فقط إن كانت غير موجودة فعلاً.
-  // 3.3ج-6: انتهت مدة انتظار غرفتي الخاصة — الواجهة تلغيها وتُبلغ (لا تبقى تنتظر غرفة لا يدخلها أحد). المؤقّت يُسلَّح
-  // في createRoom وحدها (الغرفة الخاصة)، وغرفة أخرى بعدها برقم آخر لا يمسّها
+  // 3.3ج-6 / 3.6أ: غرفتي الخاصة لم يتجدّد عمرها 55 دقيقة (صفحة جُمّدت ثم عادت) — الواجهة تلغيها وتُبلغ (لا تبقى تنتظر غرفة
+  // رقمها مكشوف ولا يدخلها أحد). يُحكم بها في دورة التجديد وفي الإعادة، وغرفة أخرى بعدها برقم آخر لا تمسّها
   _hostExpire(code) {
     if (!this._stillHostingDuo(code)) return;
     try { this._cbHostExpired && this._cbHostExpired(code); } catch {}
@@ -624,9 +669,9 @@ export class OnlineManager {
   onHostExpired(cb) { this._cbHostExpired = cb; }
   async _restoreDuoRoom(code) {
     if (this._restoringCode === code || !this._duoHostData) return;
-    // 3.3ج-6 (مراجعة L3): غرفة خاصة تجاوزت مدة الانتظار لا تُعاد — رقمها صار يُقرأ، والإعادة كانت تجعلها "حديثة"
-    // فيدخلها من عرفه. ننهي الانتظار بدلها
-    if (!this._duoHostData.public && this._hostSince && Date.now() - this._hostSince > HOST_WAIT_MAX) { this._hostExpire(code); return; }
+    // 3.3ج-6 (مراجعة L3): غرفة خاصة لم يتجدّد عمرها 55 دقيقة لا تُعاد — رقمها صار يُقرأ، والإعادة كانت تجعلها "حديثة"
+    // فيدخلها من عرفه. ننهي الانتظار بدلها (3.6أ: من آخر تجديد — الانتظار نفسه بلا حدّ)
+    if (!this._duoHostData.public && this._ageStale()) { this._hostExpire(code); return; }
     this._restoringCode = code;
     const data = this._duoHostData;
     try {
@@ -651,7 +696,7 @@ export class OnlineManager {
         const tok = newAgeTok();
         try {
           update(ref(db), { ...ageWrites(code, tok), ...agePairNull(prev !== tok ? prev : null) })
-            .then(() => { if (!this._ageTok || this._ageTok.code === code) this._ageTok = { code, tok }; }, () => {});
+            .then(() => { if (!this._ageTok || this._ageTok.code === code) { this._ageTok = { code, tok }; this._ageAt = Date.now(); } }, () => {});
         } catch {}
       }
       if (v && v.status === "waiting" && this._stillHostingDuo(code) && data.public) this._putMyOpen(DUO_KIND, data.cfg.rows, code);
@@ -673,23 +718,74 @@ export class OnlineManager {
   }
 
   // ══ إرسال حركة ══════════════════════════════════════════════
-  async pushMove(lineKey, seq, bankLeft = null, nextTurn = null) {
-    if (!this.roomCode) return;
-    const payload = {
-      key: lineKey,
-      by:  this.playerNum,
-      seq: seq,  // رقم تسلسلي يضمن عدم تكرار نفس الحركة
-      ...(bankLeft != null ? { bank: bankLeft } : {}),
-      ...(nextTurn != null ? { nextTurn } : {}),
+  // 3.6أ (المراجعة M1 / 3.5): كتابة واحدة — الحركة في سجل المباراة برقمها (moves/0000، 0001...) ومعها الدور والساعة،
+  // والنتيجة إن كانت الأخيرة. كانت كتابتين أو ثلاثاً (الحركة، ثم السجل للمشاهدين، ثم الساعة) فيضيع بعضها بانقطاع بينها،
+  // وسجلٌّ مرتّب بساعة كل جهاز؛ والثنائي يستمع لآخر حركة فقط فيفوته ما لُعب وهو غائب. الآن الثنائي والجماعي يستمعان للسجل.
+  //   clock: الدور انتقل (بنكي يُكتب ويبدأ دور التالي — وتُوقَف ساعته فوراً إن كان غائباً)
+  //   final: آخر حركة — النتيجة الطبيعية معها (المراجعة 2، رقم 5: لا يسبقها خاسر بادّعاء غياب الفائز)
+  // المراجعة #12: بالترتيب — حركة تُرسل بعد أن تُحسم سابقتها (رُفضت حركة لاصطدام رقمها فسبقتها التالية، فوصل الدور معكوساً)
+  // (بلا حركة معلّقة تُرسل فوراً — في اللحظة نفسها، قبل ما يكتبه المستدعي بعدها: "منتهية" الجماعي مثلاً)
+  // (_turnGen: حركة مباراة غادرناها تُحسم لاحقاً لا تُنقص عدّاد المباراة التالية — إعادة المراجعة N4)
+  pushTurn(args) {
+    const gen = this._turnGen || 0;
+    const busy = (this._turnPending || 0) > 0;
+    this._turnPending = (this._turnPending || 0) + 1;
+    const p = busy ? this._turnChain.then(() => this._pushTurnNow(args)) : this._pushTurnNow(args);
+    this._turnChain = p.then(() => {}, () => {}).then(() => { if ((this._turnGen || 0) === gen) this._turnPending--; });
+    return p;
+  }
+  // الجماعي: نفد بنكي — نقل الدور (تخطٍّ + بنكي صفر + الساعة) في كتابة واحدة، ثم خروجي "نفد وقته" بعد أن تُحسم
+  // (القواعد لا تقبل حركة من مقعد خارج — إعادة المراجعة N5: حركة معلّقة قبلها كانت تؤخّر التخطّي فيسبقه خروجي فيُرفض)
+  timeOutSelfMulti(next) {
+    const skip = typeof next === "number" && next !== this.playerNum
+      ? this.pushTurn({ key: "__skip__", nextTurn: next, clock: true, bankLeft: 0 }) : Promise.resolve(true);
+    return skip.then(() => this.markSelfInactive(), () => this.markSelfInactive());
+  }
+  async _pushTurnNow({ key, nextTurn, bankLeft = null, clock = false, final = null }) {
+    const code = this.roomCode, by = this.playerNum;
+    if (!code || !by) return false;
+    const mv = { key, by, seq: Date.now(), ...(typeof nextTurn === "number" ? { nextTurn } : {}), ...(typeof bankLeft === "number" ? { bank: bankLeft } : {}) };
+    const build = (n) => {
+      const base = `rooms/${code}`;
+      const w = { [`${base}/moves/${moveKey(n)}`]: mv };
+      if (typeof nextTurn === "number") w[`${base}/turn`] = nextTurn;
+      if (clock && typeof nextTurn === "number") {
+        w[`${base}/clock/currentPlayer`] = nextTurn;
+        w[`${base}/clock/turnStartAt`] = serverTimestamp();
+        if (typeof bankLeft === "number") w[`${base}/clock/banks/${by}`] = Math.max(0, Math.round(bankLeft));
+        w[`${base}/clock/pausedAt`] = typeof (this._awayMap || {})[nextTurn] === "number" ? serverTimestamp() : null;
+      }
+      if (final) Object.assign(w, this._resultWrites({ reason: "natural", ...final }));
+      return w;
     };
-    // مسار اللاعبين كما هو تماماً (لا نغيّر شيئاً في منطقهم المستقر)
-    await update(ref(db, `rooms/${this.roomCode}/move`), payload);
-    // + سجل موازٍ (append) للمشاهدين: يتيح رؤية ما فات عند الدخول من المنتصف
-    // لا يقرأه اللاعبون إطلاقاً — إضافة صامتة آمنة
+    // رقمها: التالي في السجل كما وصلنا. سُبقنا إليه (حركة تخطٍّ من غيرنا بلحظتها): نقرأ السجل ونكتب بالتالي
+    let pendingFinal = !!final;
+    const doneFinal = pendingFinal ? this._pendResult() : null;   // (نتيجتي الطبيعية لا يُعمل بها قبل قبولها — R1)
     try {
-      const mref = push(ref(db, `rooms/${this.roomCode}/moves`));
-      await set(mref, payload);
-    } catch {}
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const n = this._moveN;
+      this._moveN = n + 1;
+      try {
+        await update(ref(db), build(n));
+        if (final && this._pendingAgeTok && this._pendingAgeTok.code === code) this._ageTok = this._pendingAgeTok;
+        if (pendingFinal) { pendingFinal = false; doneFinal(); await this._afterMyResult(code); }
+        return true;
+      } catch (e) {
+        if (!isDenied(e) || code !== this.roomCode) return false;
+        try {
+          // (الإيقاف يُبنى من جديد من _awayMap: تغيّرُ الغياب الذي رفض كتابتنا وصل مستمعَه قبل ردّ الرفض — الاتصال نفسه بترتيبه)
+          const snap = await get(ref(db, `rooms/${code}/moves`));
+          let max = -1;
+          snap.forEach(ch => { if (/^\d{4}$/.test(ch.key)) max = Math.max(max, Number(ch.key)); });
+          this._moveN = Math.max(this._moveN - 1, max + 1);
+        } catch { return false; }
+      }
+    }
+    return false;
+    } finally { if (pendingFinal) doneFinal(); }
+  }
+  async pushMove(lineKey, seq, bankLeft = null, nextTurn = null) {
+    return this.pushTurn({ key: lineKey, nextTurn: nextTurn ?? undefined, bankLeft });
   }
 
   // ══ الثنائي: من انقطع؟ (v35.6) ══════════════════════════════
@@ -701,6 +797,41 @@ export class OnlineManager {
     try {
       onDisconnect(ref(db, `rooms/${code}`)).update({ status: "finished", ["dropped" + this.playerNum]: true }).catch(() => {});
     } catch {}
+  }
+  // المراجعة #11: حركتي الأخيرة رُفضت لأن للمباراة نتيجة سبقتها (أعلن الخصم غيابي بلحظتها): النتيجة منها هي — لا فوز
+  // طبيعي يراه جهازي وحده. يرجع true إن سلّمها للصفحة
+  onFinalDenied(cb) { this._cbFinalDenied = cb; }
+  // الثنائي: نهاية اللوحة عندي — ننتظر قبول حركتي الأخيرة (3 ثوانٍ على الأكثر؛ بلا شبكة: النهاية الطبيعية كما كانت)،
+  // ورُفضت لنتيجة سبقتها: تلك النتيجة. endNatural: النهاية الطبيعية (نافذة النتيجة من النقاط)
+  // (إعادة المراجعة N3: كان حدّ 3 ثوانٍ ثابتاً — والمعلَّم غائباً للتوّ بطيء الاتصال، فينتهي عنده طبيعياً والخادم سجّل غيره.
+  //  الآن ننتظر القبول أو وصول نتيجة أخرى؛ بلا شبكة 3 ثوانٍ كما كان، ومتصلاً 20 ثانية حدّاً أخيراً لاتصال عالق)
+  async settleFinal(push, endNatural) {
+    let ok = null;
+    try {
+      ok = await new Promise((resolve) => {
+        let done = false, iv = null;
+        const fin = (v) => { if (done) return; done = true; if (iv) clearInterval(iv); resolve(v); };
+        Promise.resolve(push).then(fin, () => fin(false));
+        const t0 = Date.now();
+        iv = setInterval(() => {
+          const res = this._matchResult, waited = Date.now() - t0;
+          if (res && res.reason !== "natural") fin(false);             // سبقتنا نتيجة أخرى: حركتنا لن تُقبل
+          else if ((this._online === false && waited >= 3000) || waited >= 20000) fin(null);
+        }, 250);
+      });
+    } catch { ok = null; }
+    if (ok === false && await this.deniedFinal()) return "result";
+    endNatural();
+    return "natural";
+  }
+  async deniedFinal() {
+    const code = this.roomCode;
+    let res = this._matchResult;
+    // (لا نتيجة عندنا، أو هي نتيجتي أنا: نسأل الخادم عمّا حفظه فعلاً)
+    if ((!res || res.by === this.playerNum) && code) { try { const s = await get(ref(db, `rooms/${code}/result`)); res = s.exists() ? s.val() : null; } catch {} }
+    if (!res || res.reason === "natural" || !this._cbFinalDenied || code !== this.roomCode) return false;
+    try { this._cbFinalDenied(res); } catch {}
+    return true;
   }
   // نهاية المباراة عندي: لا نكتب شيئاً بعدها لو أغلقتُ الصفحة (كانت تبقى مسلّحة للأبد)
   // المشاهد لا يملك أمراً على مستوى الغرفة — والإلغاء عليها يلغي معه تنظيف حضوره (spectators/uid)
@@ -740,10 +871,10 @@ export class OnlineManager {
         // بدأ اللعب: نغيّر سلوك الانقطاع من "مسح" إلى "إنهاء" (ليصل إشعار للخصم)
         // + تسجيل من انقطع (droppedN) في نفس الكتابة الذرّية (v35.6)
         try { onDisconnect(ref(db, `rooms/${code}`)).cancel().catch(() => {}); } catch {}
-        this._armDuoDisconnect(code);
+        // 3.6أ: لا أمر "انتهت + انقطع" — النبض ومهلة العودة (startMatchLive من الواجهة مع اللوحة)
         this._cbJoined && this._cbJoined(room.p2name);
       }
-      if (room.status === "finished" && this._gameStarted) {
+      if (room.status === "finished" && this._gameStarted && !this._myResultUnconfirmed(room)) {
         // نمرّر اللقطة نفسها: القرار (من خرج؟) يُتّخذ منها لا من قراءة شبكة قد تتأخر أو تتقادم
         this._cbLeft && this._cbLeft(room);
       }
@@ -899,10 +1030,14 @@ export class OnlineManager {
             turn:       1,
             move:       { key: "", by: 0, seq: 0 },
             createdAt:  serverTimestamp(),
+            pv:         PV,
           },
           ...ageWrites(code, ageTok),
         });
         this._ageTok = { code, tok: ageTok };   // دفعة الثغرات: يجدّد بها العمر عند البدء ويمحو القديمة
+        this._myName = name;
+        this._lobbyLost = null;
+        this._lobbyHostData = { cfg: { rows: cfg.rows, cols: cfg.cols }, maxPlayers: Math.min(Math.max(maxPlayers, 2), 4), hostUid: myUid };
         break;
       } catch (e) {
         // رقم مأخوذ (3.3ب-1): نجرّب رقماً آخر (ما لم نغادر في الأثناء)
@@ -925,6 +1060,8 @@ export class OnlineManager {
     this._watchServerOffset();
     this._monitorConnection();
     this._listenSpectators(code);
+    this._ageAt = Date.now();
+    this._startLobbyAgeRenewal(code);
     return { code };
   }
 
@@ -937,9 +1074,39 @@ export class OnlineManager {
     const room = snap.val();
     if (!room.multi) throw new Error("هذه ليست غرفة متعددة!");
     if (room.status !== "lobby") throw new Error("المباراة بدأت أو انتهت!");
+    if (room.pv !== PV) throw new Error("هذه الغرفة من نسخة أخرى من اللعبة — اطلب من صاحبها تحديث الصفحة (أو حدّثها أنت)");
     // العدد الفعلي لا playerCount (قد يتقادم بعد إزالة منقطع) — والترانزاكشن تحسم السباق
     if (Object.keys(room.players || {}).length >= room.maxPlayers) throw new Error("الغرفة ممتلئة!");
 
+    const myNum = await this._seatInLobby(code, name, myUid);
+    if (!myNum) throw new Error("تعذّر الانضمام (الغرفة ممتلئة أو بدأت)!");
+    this._myName = name;
+    this._lobbyLost = null;
+
+    this.roomCode  = code;
+    this.playerNum = myNum;
+    this._isMulti  = true;
+    this._gameStarted = false;
+    this._myUid = myUid;
+
+    // عند انقطاع اللاعب: نعلّمه غير نشط
+    // أثناء اللوبي/البحث: الانقطاع (تحديث الصفحة/إغلاقها) = خروج فوري
+    // لا مهلة سماح هنا — وإلا يبقى اسمه في القائمة فتعلق جولة الموافقة بانتظار غائب
+    onDisconnect(ref(db, `rooms/${code}/players/${myUid}`)).remove();
+    this._listenLobby(code);
+    this._listenForMultiMoves(code);
+    this._listenBankUpdate(code);
+    this._listenClock(code);
+    this._listenApproval(code);
+    this._watchServerOffset();
+    this._monitorConnection();
+    this._listenSpectators(code);
+    this._startLobbyAgeRenewal(code);
+    return { code, myNum, cfg: room.cfg, maxPlayers: room.maxPlayers };
+  }
+
+  // مقعد في لوبي (معاملة تضمن رقماً فريداً) — للانضمام، وللعودة بعد انقطاع (1.9). يرجع رقم المقعد أو null
+  async _seatInLobby(code, name, myUid) {
     // نستخدم transaction لضمان رقم لاعب فريد (يمنع تعارض الانضمام المتزامن)
     let myNum = null;
     const res = await txnAsJoiner(`rooms/${code}`, (cur) => {
@@ -970,36 +1137,55 @@ export class OnlineManager {
         cur.approval.decisions[myNum] = null;
       }
       cur.players[myUid] = voting
-        ? { name, num: myNum, active: true, waiting: true }
-        : { name, num: myNum, active: true };
+        ? { name, num: myNum, active: true, waiting: true, pv: PV }
+        : { name, num: myNum, active: true, pv: PV };
       cur.playerCount = count + 1;   // العدد الفعلي (لا رقم المقعد)
       return cur;
     });
 
     // المقعد كما اعتمده الخادم فعلاً (لا كما ظنّه آخر تشغيل للدالة)
     const mine = res && res.committed && res.snapshot ? res.snapshot.child(`players/${myUid}`).val() : null;
-    myNum = mine && typeof mine.num === 'number' ? mine.num : null;
-    if (!myNum) throw new Error("تعذّر الانضمام (الغرفة ممتلئة أو بدأت)!");
+    return mine && typeof mine.num === 'number' ? mine.num : null;
+  }
 
-    this.roomCode  = code;
-    this.playerNum = myNum;
-    this._isMulti  = true;
-    this._gameStarted = false;
-    this._myUid = myUid;
-
-    // عند انقطاع اللاعب: نعلّمه غير نشط
-    // أثناء اللوبي/البحث: الانقطاع (تحديث الصفحة/إغلاقها) = خروج فوري
-    // لا مهلة سماح هنا — وإلا يبقى اسمه في القائمة فتعلق جولة الموافقة بانتظار غائب
-    onDisconnect(ref(db, `rooms/${code}/players/${myUid}`)).remove();
-    this._listenLobby(code);
-    this._listenForMultiMoves(code);
-    this._listenBankUpdate(code);
-    this._listenClock(code);
-    this._listenApproval(code);
-    this._watchServerOffset();
-    this._monitorConnection();
-    this._listenSpectators(code);
-    return { code, myNum, cfg: room.cfg, maxPlayers: room.maxPlayers };
+  // ── 1.9 (3.6أ): انقطعتُ في اللوبي — أمر إزالة مقعدي نفّذه الخادم (قصداً: لا ينتظر أحدٌ غائباً). كانت الصفحة ترجع
+  // للقائمة، أو تبقى في لوبي ليس فيه مقعدي ولا يراها أحد. الآن: "نعيد الاتصال…" ثم نستعيد مقعداً بمعاملة الانضمام نفسها،
+  // وإن مُسحت الغرفة لأنها فرغت وأنا منشئها أعيدها بالكود نفسه وتذكرة عمر جديدة. امتلأت أثناء غيابي: "امتلأت الغرفة".
+  async _rejoinLobby(code) {
+    if (this._rejoining === code) return;
+    this._rejoining = code;
+    try {
+      await this._waitOnline();
+      if (this.roomCode !== code || this._gameStarted || this._lobbyLost !== code) return;
+      const me = this._myUid, name = this._myName || getCurrentUser()?.displayName || "لاعب";
+      let room = null;
+      try { const snap = await get(ref(db, `rooms/${code}`)); room = snap.exists() ? snap.val() : null; } catch { return; }
+      if (this.roomCode !== code || this._lobbyLost !== code) return;
+      const h = this._lobbyHostData;
+      if (!room && h && h.hostUid === me) {
+        const tok = newAgeTok();
+        await update(ref(db), {
+          [`rooms/${code}`]: { cfg: h.cfg, status: "lobby", multi: true, maxPlayers: h.maxPlayers, hostUid: me,
+            players: { [me]: { name, num: 1, active: true } }, playerCount: 1, turn: 1, move: { key: "", by: 0, seq: 0 },
+            createdAt: serverTimestamp(), pv: PV, ...(h.public ? { public: true } : {}) },
+          ...ageWrites(code, tok),
+        });
+        this._ageTok = { code, tok }; this._ageAt = Date.now();
+        this.playerNum = 1;
+      } else if (!room || room.status !== "lobby") {
+        this._lobbyLost = null;
+        this._cbPlayerLeft && this._cbPlayerLeft(room ? "started_without_me" : "host_left");
+        return;
+      } else {
+        const num = await this._seatInLobby(code, name, me);
+        if (this.roomCode !== code) return;
+        if (!num) { this._lobbyLost = null; this._cbPlayerLeft && this._cbPlayerLeft("lobby_full"); return; }
+        this.playerNum = num;
+      }
+      try { onDisconnect(ref(db, `rooms/${code}/players/${me}`)).remove(); } catch {}
+      this._lobbyLost = null;
+      this._cbPlayerLeft && this._cbPlayerLeft("rejoined");
+    } catch {} finally { if (this._rejoining === code) this._rejoining = null; }
   }
 
   // المضيف يبدأ المباراة
@@ -1031,6 +1217,8 @@ export class OnlineManager {
         }
         cur.players = kept;
         cur.playerCount = nums.length;
+        // 3.6أ (المراجعة M7): من بدأ ومقعده — مرة واحدة. مقعدٌ أزاله أمر لوبي متأخر لحظة البدء يستعيده صاحبه برقمه المسجّل
+        cur.startedWith = Object.fromEntries(Object.entries(kept).map(([uid, p]) => [uid, p.num]));
         cur.status = "playing";
         cur.turn = Math.min(...nums);                        // أصغر مقعد حاضر (لا "1" ثابتاً)
         return cur;
@@ -1038,20 +1226,59 @@ export class OnlineManager {
     } catch {}
   }
 
+  // استعادة مقعدي برقمي المسجّل في startedWith — ويُعاد كل 5 ثوانٍ (6 مرات) ما دام غائباً ولو لم تتغيّر الغرفة
+  _restoreMySeat(code, sw, tries = 0) {
+    if (this.roomCode !== code || tries > 6 || !this._myUid) return;
+    this._restoredSeat = Date.now();
+    // (خرجتُ قبل أن يُمحى مقعدي: أستعيده خارجاً كما كان — إعادة المراجعة N6: كان يعود "نشطاً" فينتظر الباقون بنكه كاملاً)
+    const was = this._mySeatSeen && this._mySeatSeen.code === code ? this._mySeatSeen.seat : null;
+    const seat = was && was.active === false
+      ? { name: was.name || this._myName || "لاعب", num: sw, active: false, ...(typeof was.outReason === "string" ? { outReason: was.outReason } : {}), ...(typeof was.outAt === "number" ? { outAt: was.outAt } : {}) }
+      : { name: this._myName || "لاعب", num: sw, active: true };
+    try { update(ref(db, `rooms/${code}/players/${this._myUid}`), seat).catch(() => {}); } catch {}
+    setTimeout(() => {
+      const pl = this._lastPlayers;
+      if (this.roomCode === code && pl && !pl[this._myUid] && this._online === true) this._restoreMySeat(code, sw, tries + 1);
+    }, 5000);
+  }
+
   // الاستماع للوبي (انضمام/خروج لاعبين + بدء المباراة)
   _listenLobby(code) {
+    this._restoredSeat = false;
     const unsub = onValue(ref(db, `rooms/${code}`), (snap) => {
-      if (!snap.exists()) { this._cbPlayerLeft && this._cbPlayerLeft("host_left"); return; }
+      if (!snap.exists()) {
+        if (this._gameStarted) this.stopMatchLive({ remove: false });
+        // 1.9: مُسحت وأنا منقطع (فرغت): أعيدها إن كنتُ منشئها حين أعود — لا نغادر الآن
+        else if (this._lobbyLost === code || (this._online === false && this._myUid)) {
+          this._lobbyLost = code;
+          this._cbPlayerLeft && this._cbPlayerLeft("reconnecting");
+          if (this._online === true) this._rejoinLobby(code);
+          return;
+        }
+        this._cbPlayerLeft && this._cbPlayerLeft("host_left"); return;
+      }
       const room = snap.val();
       const players = room.players || {};
       this._lastPlayers = players;   // v35.7: هل خرجتُ؟ (لا يُعاد إخراج من خرج)
-      // عدنا للاتصال ومقعدي لم يظهر حيّاً بعد في نسختنا المحلية: نسلّح الختم مع أول لقطة تُظهره (مراجعة v35.7 الثالثة)
-      if (this._rearmPending && this._gameStarted && !this._leaving && this._mySeatLive()) {
-        this._rearmPending = false;
-        this._armMyStamp(code);
+      if (this._myUid && players[this._myUid]) this._mySeatSeen = { code, seat: players[this._myUid] };
+      // 1.9: مقعدي غائب وأنا غير متصل (أمر الإزالة طُبّق) = "نعيد الاتصال…"، لا "أُزلت"؛ وعدتُ ومقعدي ما زال = لا شيء ضاع
+      if (this._myUid && !this._gameStarted && room.status === "lobby") {
+        if (players[this._myUid]) {
+          if (this._lobbyLost === code) { this._lobbyLost = null; this._cbPlayerLeft && this._cbPlayerLeft("rejoined"); }
+        } else if (this._online === false || this._lobbyLost === code) {
+          if (this._lobbyLost !== code) { this._lobbyLost = code; this._cbPlayerLeft && this._cbPlayerLeft("reconnecting"); }
+          if (this._online === true) this._rejoinLobby(code);
+          this._cbLobby && this._cbLobby(players, room);
+          return;
+        }
       }
+      // 3.6أ: بدأت ومقعدي اختفى (أمر إزالة لوبي متأخر نفّذه الخادم لحظة البدء) وأنا من الجالسين — أستعيده برقمي المسجّل
+      const sw = room.startedWith && this._myUid ? room.startedWith[this._myUid] : null;
+      // (مرة كل 5 ثوانٍ ما دام غائباً — المراجعة #18: كتابة استعادة ضاعت أو رُفضت كانت تتركه بلا مقعد للأبد)
+      if (room.status === "playing" && typeof sw === "number" && !players[this._myUid] && this._online === true
+          && Date.now() - (this._restoredSeat || 0) >= 5000) this._restoreMySeat(code, sw);
       // أُزلنا من الغرفة (كنّا منتظرين والمباراة بدأت بالمصوّتين) → نبحث من جديد
-      if (this._myUid && !this._gameStarted && players && !players[this._myUid]
+      if (this._myUid && !this._gameStarted && players && !players[this._myUid] && typeof sw !== "number"
           && Object.keys(players).length > 0) {
         this._cbPlayerLeft && this._cbPlayerLeft("removed_waiting");
         return;
@@ -1067,6 +1294,7 @@ export class OnlineManager {
         // 3.3ج-5ب: الغرفة العامة بدأت — مدخلها في الفهرس يُمحى (أي لاعب: لم تعد مفتوحة)
         if (room.public === true && room.cfg) dropOpenEntry(multiKind(room.maxPlayers), room.cfg.rows, code);
         if (this._openEntry && this._openEntry.code === code) this._openEntry = null;
+        if (this._multiOpen && this._multiOpen.code === code) this._multiOpen = null;
         // عند بدء اللعب: نبدّل سلوك الانقطاع من "إزالة فورية" (المناسب للوبي)
         // إلى "ختم انقطاع" (مهلة السماح) — لكل اللاعبين، لا المضيف وحده.
         // الترتيب مهم (مراجعة v35.7): إلغاء أوامر مسار يلغي معها كل ما تحته — فالإلغاءات أولاً ثم الختم.
@@ -1074,13 +1302,11 @@ export class OnlineManager {
         // تُرسل الثلاثة معاً بترتيبها بلا انتظار: الخادم ينفّذ طلبات الاتصال الواحد بترتيبها، وانتظار
         // تأكيد الإلغاءات كان يُسقط التسليح كلياً لو انقطعنا قبل وصول التأكيد (مراجعة v35.7 الثالثة).
         // (وعودة الاتصال أثناء المباراة تعيد تسليحه على الاتصال الجديد — _monitorConnection)
+        // 3.6أ: بلا ختم انقطاع (كان disconnectedAt ومهلة 10 ثوانٍ) — النبض والغياب ومهلة 20 ثانية (startMatchLive من الواجهة)
         try {
           const uid = this._myUid;
           if (this.playerNum === 1) onDisconnect(ref(db, `rooms/${code}`)).cancel().catch(() => {});   // مسح الغرفة (قديم)
-          if (uid) {
-            onDisconnect(ref(db, `rooms/${code}/players/${uid}`)).cancel().catch(() => {});             // إزالة اللوبي
-            onDisconnect(ref(db, `rooms/${code}/players/${uid}/disconnectedAt`)).set(serverTimestamp()).catch(() => {});
-          }
+          if (uid) onDisconnect(ref(db, `rooms/${code}/players/${uid}`)).cancel().catch(() => {});      // إزالة اللوبي
         } catch {}
         this._cbMultiStart && this._cbMultiStart(room);
       }
@@ -1105,16 +1331,45 @@ export class OnlineManager {
     const prev = this._ageTok && this._ageTok.code === code ? this._ageTok.tok : null;
     const tok = newAgeTok();
     return update(ref(db), { ...ageWrites(code, tok), ...agePairNull(prev) })
-      .then(() => { if (this.roomCode === code) this._ageTok = { code, tok }; return true; }, () => false);
+      .then(() => {
+        if (this.roomCode === code) { this._ageTok = { code, tok }; this._ageAt = Date.now(); this._refreshMyOpen(code); }
+        return true;
+      }, () => false);
   }
   // mine(): هل التجديد عليّ الآن؟ (الثنائي: دائماً للمنشئ؛ الجماعي: أصغر مقعد نشط في آخر قائمة وصلت)
-  _startAgeRenewal(code, mine = () => true) {
+  // 3.6أ (قرار 9): waiting — يبدأ وهي تنتظر (now:false — الإنشاء كتب عمرها للتوّ)، ويستمر ما دامت تنتظر؛ وبدء مباراتها
+  // يعيد تشغيله بتجديد فوري (كما في دفعة الثغرات)
+  _startAgeRenewal(code, mine = () => true, { now = true, waiting = false } = {}) {
     this._stopAgeRenewal();
-    if (mine()) this._renewRoomAge(code);
-    this._ageTimer = setInterval(() => {
-      if (this.roomCode !== code || !this._gameStarted) { this._stopAgeRenewal(); return; }
-      if (mine()) this._renewRoomAge(code);
-    }, AGE_RENEW_MS);
+    this._ageWaiting = waiting ? code : null;
+    this._ageMine = mine;
+    if (now && mine()) this._renewRoomAge(code);
+    this._ageTimer = setInterval(() => this._ageTick(code), AGE_RENEW_MS);
+  }
+  // دورة التجديد: غرفة غادرناها، أو انتظار انتهى بلا مباراة جارية — يتوقف. وغرفتي الخاصة المنتظرة إن لم يتجدّد عمرها
+  // 55 دقيقة (صفحة جُمّدت في الخلفية ثم عادت — مؤقّتها المتأخر يصل أولاً) لا تُجدَّد: رقمها صار يُقرأ — ننهي انتظارها
+  _ageTick(code) {
+    if (this.roomCode !== code || (!this._gameStarted && this._ageWaiting !== code)) { this._stopAgeRenewal(); return; }
+    if (!this._gameStarted && !this._duoPublic && this._stillHostingDuo(code) && this._ageStale()) {
+      this._stopAgeRenewal(); this._hostExpire(code); return;
+    }
+    if (!this._ageMine || this._ageMine()) this._renewRoomAge(code);
+  }
+  _ageStale() { return this._ageAt > 0 && Date.now() - this._ageAt > AGE_STALE_MAX; }
+  // لوبي جماعي ينتظر: يجدّد أصغر مقعد حاضر (عادةً منشئه، وهو وحده يعرف التذكرة القديمة فيمحوها)
+  _startLobbyAgeRenewal(code) {
+    this._startAgeRenewal(code, () => this._lowestActiveSeat(this._lastPlayers) === this.playerNum, { now: false, waiting: true });
+  }
+  // 3.6أ: مدخل غرفتي المنتظرة في الفهرس بوقت جديد مع كل تجديد — الباحثون يتخطّون مدخلاً قارب الساعة ويمحون ما تجاوزها،
+  // فكانت الغرفة العامة تختفي من البحث بعد ساعة وصاحبها ينتظر. المدخل لا يكتبه إلا صاحبه (القواعد)، ولا أمر انقطاع جديد
+  // (أمر الإنشاء ما زال مسلّحاً للثنائي، واللوبي بلا أمر أصلاً)
+  _refreshMyOpen(code) {
+    if (this._gameStarted) return;
+    let p = null, uid = "";
+    if (this._openEntry && this._openEntry.code === code) { p = openPath(this._openEntry.kind, this._openEntry.rows, code); uid = getCurrentUser()?.uid || ""; }
+    else if (this._multiOpen && this._multiOpen.code === code) { p = openPath(this._multiOpen.kind, this._multiOpen.rows, code); uid = this._multiOpen.uid; }
+    if (!p || !uid) return;
+    try { set(ref(db, p), openEntry(uid)).catch(() => {}); } catch {}
   }
   _lowestActiveSeat(players) {
     const nums = Object.values(players || {}).filter(p => p && typeof p === "object" && p.active !== false && typeof p.num === "number").map(p => p.num);
@@ -1122,7 +1377,7 @@ export class OnlineManager {
   }
   // نهاية المباراة (طبيعية، أو بخروج، أو اختفاء الغرفة): لا تجديد بعدها — الغرفة المنتهية تُترك لتنظيفها (المراجعة L1)
   stopAgeRenewal() { this._stopAgeRenewal(); }
-  _stopAgeRenewal() { if (this._ageTimer) { clearInterval(this._ageTimer); this._ageTimer = null; } }
+  _stopAgeRenewal() { if (this._ageTimer) { clearInterval(this._ageTimer); this._ageTimer = null; } this._ageWaiting = null; }
 
   // 1.16 (دفعة الثغرات 2026-12-02): نهاية الجماعية تُعلَّم "منتهية" كما تنتهي الثنائية — كانت تبقى "جارية" حتى ينظّفها مرور
   // ساعة، فالمشاهدة بكودها تدخل على حالتها القديمة وساعتها ("نفد الوقت"). الآن ترفضها ("انتهت هذه المباراة!").
@@ -1132,6 +1387,8 @@ export class OnlineManager {
     const code = this.roomCode;
     if (!code || !this._isMulti || this.isSpectator) return false;
     this._stopAgeRenewal();
+    // بعد حركاتي المعلّقة (الأخيرة منها): "منتهية" قبلها = رفض الحركة الأخيرة (القواعد: لا حركة في مباراة منتهية)
+    if ((this._turnPending || 0) > 0) { try { await this._turnChain; } catch {} }
     try {
       const res = await runTransaction(ref(db, `rooms/${code}/status`), (cur) => (cur === "playing" ? "finished" : undefined), { applyLocally: false });
       return !!(res && res.committed);
@@ -1140,20 +1397,12 @@ export class OnlineManager {
 
   // إرسال حركة متعددة (مع رقم الدور التالي)
   async pushMultiMove(lineKey, nextTurn, seq, bankLeft = null) {
-    if (!this.roomCode) return;
-    // سجل حركات كامل (append) — لا حركة تمحو أخرى، والمتأخر يستلم الكل بالترتيب
-    const mref = push(ref(db, `rooms/${this.roomCode}/moves`));
-    await set(mref, { key: lineKey, by: this.playerNum, seq: seq || Date.now(), nextTurn,
-      ...(bankLeft != null ? { bank: bankLeft } : {}) });
-    await update(ref(db, `rooms/${this.roomCode}`), { turn: nextTurn });
+    return this.pushTurn({ key: lineKey, nextTurn, bankLeft });
   }
 
-  // نقل الدور بدون حركة (انتهاء الوقت) — عبر نفس سجل الحركات الموثوق
+  // نقل الدور بدون حركة (انتهاء الوقت) — عبر نفس سجل الحركات (3.6أ: برقمه، والدور معه في كتابة واحدة)
   async pushTurnSkip(nextTurn) {
-    if (!this.roomCode) return;
-    const mref = push(ref(db, `rooms/${this.roomCode}/moves`));
-    await set(mref, { key: "__skip__", by: this.playerNum, seq: Date.now(), nextTurn });
-    await update(ref(db, `rooms/${this.roomCode}`), { turn: nextTurn });
+    return this.pushTurn({ key: "__skip__", nextTurn });
   }
 
   // ══ مطابقة عشوائية جماعية (3-4) — تطابق العدد والحجم ══════════
@@ -1188,6 +1437,7 @@ export class OnlineManager {
         try { update(ref(db), { [`rooms/${code}`]: null, [`roomAge/${code}`]: null, [openPath(kind, cfg.rows, code)]: null }).catch(() => {}); } catch {}
         continue;
       }
+      if (room.pv !== PV) continue;   // 3.6أ: لوبي صفحة من نسخة أخرى — لا ندخله (ولا نمحو مدخله: صفحاتها تجده)
       // ملاحظة: لا نمنع العودة للغرفة التي غادرناها — المنع كان يشتّت
       // لاعبَين متاحين في غرفتين منفصلتين. الحماية الحقيقية: الرافض لا يُحبس
       // في جولته (أدناه + في الواجهة)، وقراره القديم يُزال عند عودته.
@@ -1220,6 +1470,9 @@ export class OnlineManager {
     // "عامة" ومدخلها في فهرس الغرف المفتوحة في كتابة واحدة (3.3ج-5ب). لا أمر محو عند الانقطاع: انقطاع المنشئ في اللوبي
     // يُزيله هو وحده والغرفة تستمر للباقين (مفتوحة) — ولوبي فرغ يمسحه هو ومدخله من يصادفه في البحث
     await update(ref(db), { [`rooms/${code}/public`]: true, [openPath(kind, cfg.rows, code)]: openEntry(myUid) });
+    // 3.6أ (قرار 9): وقت المدخل يتجدّد مع عمر اللوبي ما دمت فيه (المدخل لا يكتبه غير صاحبه — القواعد)
+    if (this.roomCode === code && !this._gameStarted) this._multiOpen = { kind, rows: cfg.rows, code, uid: myUid };
+    if (this._lobbyHostData && this.roomCode === code) this._lobbyHostData.public = true;
     return { role: "creator", code };
   }
 
@@ -1296,10 +1549,6 @@ export class OnlineManager {
     const me = this._lastPlayers && this._myUid ? this._lastPlayers[this._myUid] : null;
     return !!(me && me.active !== false && Number.isInteger(me.num));
   }
-  _armMyStamp(code = this.roomCode) {
-    if (!code || !this._myUid) return;
-    try { onDisconnect(ref(db, `rooms/${code}/players/${this._myUid}/disconnectedAt`)).set(serverTimestamp()).catch(() => {}); } catch {}
-  }
 
   // تعليم نفسي/لاعب آخر خارج المباراة (نفاد بنك الوقت — نمط bank)
   // يرجع قائمة اللاعبين كما اعتمدها الخادم بعد خروجي (أو null)
@@ -1347,17 +1596,21 @@ export class OnlineManager {
   serverNow() { return Date.now() + (this._serverOffset || 0); }
 
   // تهيئة الساعة عند بدء المباراة (المضيف/المنشئ فقط)
+  // 3.6أ: ومعها بدء المباراة بساعة الخادم (أول 9 ثوانٍ حضور) ورصيد غياب كل لاعب (قرار 2)
   async initClock(banks, firstPlayer) {
     if (!this.roomCode) return;
+    const budget = {};
+    for (const n of Object.keys(banks || {})) budget[n] = BUDGET_MS;
     await update(ref(db, `rooms/${this.roomCode}/clock`), {
-      banks, currentPlayer: firstPlayer, turnStartAt: serverTimestamp(),
+      banks, currentPlayer: firstPlayer, turnStartAt: serverTimestamp(), startedAt: serverTimestamp(), budget,
     });
   }
 
   // تحديث الساعة عند حركة: نخصم المستهلك من بنك اللاعب الحالي ونبدأ دور التالي
   async pushClock(prevPlayer, prevBankLeft, nextPlayer) {
     if (!this.roomCode) return;
-    const upd = { currentPlayer: nextPlayer, turnStartAt: serverTimestamp() };
+    const upd = { currentPlayer: nextPlayer, turnStartAt: serverTimestamp(),
+      pausedAt: typeof (this._awayMap || {})[nextPlayer] === "number" ? serverTimestamp() : null };   // 3.6أ
     if (typeof prevBankLeft === 'number') upd[`banks/${prevPlayer}`] = Math.max(0, Math.round(prevBankLeft));
     await update(ref(db, `rooms/${this.roomCode}/clock`), upd);
   }
@@ -1391,6 +1644,319 @@ export class OnlineManager {
     this._cbClock = cb;
     // تسليم آخر حالة ساعة وصلت قبل التسجيل (تفادي فقدان الحالة الأولى)
     if (this._lastClock) cb(this._lastClock);
+  }
+
+  // ══ 3.6أ: الحضور في المباراة — النبض، والغياب ومهلته، والساعة الموقوفة، ورصيد الغياب، والنتيجة الواحدة ══
+  // كل لاعب في مباراة جارية ينبض كل 3 ثوانٍ في live/<الكود>/<مقعده> (خارج الغرفة: لا يوقظ مستمعي الغرفة كل نبضة)،
+  // وأمر انقطاعه يمحو نبضه. صفحة حاضرة ومتصلة ترى نبض غيرها غاب 9 ثوانٍ (أو مُحي ودام محوه ثانيتين) فتكتب away له —
+  // ومعها إيقاف ساعته إن كان الدور له (بنكه حتى آخر نبض له). يعود: يُمحى away ويُخصم من رصيده ما غاب فعلاً، وتُستأنف
+  // ساعته. وإن تجاوز المهلة الفعلية: النتيجة (الثنائي) أو خروجه (الجماعي). القواعد تتحقق من كل ذلك بساعة الخادم.
+  // لا حكم بلا اتصال (المراجعة H1): صفحة غير متصلة، أو عادت للتوّ، لا تكتب غياب أحد.
+  startMatchLive(code = this.roomCode, seat = this.playerNum) {
+    if (!code || !seat || this.isSpectator) return;
+    if (this._liveCode === code && this._liveSeat === seat) return;
+    this.stopMatchLive({ remove: false });
+    this._liveCode = code; this._liveSeat = seat;
+    this._live = {}; this._lastBeatT = {}; this._missingSince = {}; this._awayMap = {}; this._matchResult = null; this._resultPending = 0; this._resultGen = (this._resultGen || 0) + 1;
+    this._firstSeen = {}; this._inflight = {}; this._beatOkAt = 0; this._beatDenied = 0; this._clockInitAt = 0;
+    const r = ref(db, `live/${code}/${seat}`);
+    try { onDisconnect(r).remove().catch(() => {}); } catch {}
+    this._beat();
+    this._beatTimer = setInterval(() => this._beat(), BEAT_MS);
+    const u1 = onValue(ref(db, `live/${code}`), snap => {
+      const v = snap.exists() ? (snap.val() || {}) : {};
+      const now = Date.now();
+      for (const k of new Set([...Object.keys(this._live), ...Object.keys(v)])) {
+        const b = v[k];
+        if (b && typeof b.t === "number") { this._lastBeatT[k] = b.t; delete this._missingSince[k]; }
+        else if (this._live[k] && this._missingSince[k] == null) this._missingSince[k] = now;
+      }
+      this._live = v;
+      // نبضي مُحي وأنا متصل: أمر انقطاع متأخر من اتصال قديم نفّذه الخادم بعد عودتي — نعيده فوراً (قبل أن يُحسب غياباً)
+      // (مرة في الثانية على الأكثر، وتتوقف بعد 5 رفضات متتالية — المراجعة #15: نبض يُرفض وأنا متصل كان يعيد نفسه بلا نهاية)
+      if (!v[seat] && this._online === true && this._liveCode === code && Date.now() - (this._rebeatAt || 0) >= 1000 && (this._beatDenied || 0) < 5) {
+        this._rebeatAt = Date.now(); this._beat();
+      }
+    }, () => {});
+    const u2 = onValue(ref(db, `rooms/${code}/away`), snap => {
+      this._awayMap = snap.exists() ? (snap.val() || {}) : {};
+      try { this._cbAway && this._cbAway(this.awayInfo()); } catch {}
+    }, () => {});
+    const u3 = onValue(ref(db, `rooms/${code}/result`), snap => {
+      if (!snap.exists() || this._liveCode !== code) return;
+      const res = snap.val();
+      // نتيجتي أنا وكتابتها لم تُحسم: Firebase يعرضها هنا قبل أن يقبلها الخادم — وقد يرفضها (عاد الغائب ينبض، أو سبقتها
+      // نتيجة غيري). لا نعمل بها حتى تُقبل (_acceptResult من مسار نجاح الكتابة)؛ رُفضت: يصلنا هنا ما عند الخادم فعلاً
+      // (إعادة المراجعة R1: كانت تُعرض "فزت" ويتوقف النبض، والخادم ما زال "جارية" — فيفوز الآخر بغيابي)
+      if (res && res.by === this._liveSeat && (this._resultPending || 0) > 0) return;
+      this._acceptResult(code, res);
+    }, () => {});
+    this._liveUnsubs.push(u1, u2, u3);
+    this._absTimer = setInterval(() => { try { this._absenceTick(); } catch {} }, 1000);
+  }
+  // remove: محو نبضي (انتهت المباراة أو غادرت) — لا نمحوه حين ننتقل لمباراة أخرى فقط
+  stopMatchLive({ remove: rm = true } = {}) {
+    if (this._beatTimer) { clearInterval(this._beatTimer); this._beatTimer = null; }
+    if (this._absTimer) { clearInterval(this._absTimer); this._absTimer = null; }
+    this._liveUnsubs.forEach(u => { try { u(); } catch {} });
+    this._liveUnsubs = [];
+    const code = this._liveCode, seat = this._liveSeat;
+    this._liveCode = null; this._liveSeat = null;
+    this._awayMap = {}; this._live = {};   // المراجعة #17: لا بقايا مباراة انتهت في awayInfo
+    if (code && seat) {
+      const r = ref(db, `live/${code}/${seat}`);
+      try { onDisconnect(r).cancel().catch(() => {}); } catch {}
+      if (rm) { try { remove(r).catch(() => {}); } catch {} }
+    }
+  }
+  _beat() {
+    const code = this._liveCode, seat = this._liveSeat;
+    if (!code || !seat) return;
+    // مقعدي غائب من القائمة (أُزيل للتوّ ويُستعاد): القواعد لا تقبل نبضاً لغير الجالس — ننتظر عودته
+    if (this._isMulti && this._lastPlayers && this._myUid && !this._lastPlayers[this._myUid]) return;
+    try {
+      set(ref(db, `live/${code}/${seat}`), { t: serverTimestamp(), s: SESSION })
+        .then(() => { if (this._liveCode === code) { this._beatOkAt = Date.now(); this._beatDenied = 0; } },
+              (e) => { if (isDenied(e)) this._beatDenied = (this._beatDenied || 0) + 1; });
+    } catch {}
+  }
+  lobbyReconnecting() { return !!this._lobbyLost && this._lobbyLost === this.roomCode; }
+  onAwayChange(cb) { this._cbAway = cb; if (cb) { try { cb(this.awayInfo()); } catch {} } }
+  onMatchResult(cb) { this._cbResult = cb; if (cb && this._matchResult) { const r = this._matchResult; setTimeout(() => { if (this._cbResult === cb) cb(r); }, 0); } }
+  matchResult() { return this._matchResult; }
+  // الغائبون الآن ومواعيدهم: { <مقعد>: { at, grace, endsAt, declareAt } } — بساعة الخادم
+  awayInfo() {
+    const out = {}, clk = this._lastClock || {};
+    for (const [k, at] of Object.entries(this._awayMap || {})) {
+      if (typeof at !== "number") continue;
+      out[k] = { at, ...graceTimes(this._isMulti, at, clk.budget ? clk.budget[k] : undefined) };
+    }
+    return out;
+  }
+  // مقاعد غيري في المباراة: الثنائي الخصم، والجماعي النشطون (من خرج لا يُحكم بغيابه)
+  _otherSeats() {
+    const me = this._liveSeat;
+    if (!this._isMulti) return [me === 1 ? 2 : 1];
+    return Object.values(this._lastPlayers || {})
+      .filter(p => p && typeof p.num === "number" && p.active !== false && p.num !== me).map(p => p.num);
+  }
+  _seatAbsentNow(s) {
+    const clk = this._lastClock || {};
+    return seatAbsent({ beat: this._live[s] || null, missingSince: this._missingSince[s] ?? null,
+      startedAt: clk.startedAt, srvNow: this.serverNow(), localNow: Date.now() });
+  }
+  // من يكتب عن المقعد s: أصغر مقعد حاضر غيره (الثنائي: أنا) — وغيره بعد مهلة إن لم تُكتب (المكلَّف بلا شبكة)
+  _mineToWrite(s, key, lateMs) {
+    const me = this._liveSeat, away = this._awayMap || {};
+    const present = this._otherSeats().filter(x => x !== s && typeof away[x] !== "number" && !this._seatAbsentNow(x));
+    const lowest = Math.min(me, ...present);
+    const k = key + ":" + s;
+    if (this._firstSeen[k] == null) this._firstSeen[k] = Date.now();
+    return lowest === me || Date.now() - this._firstSeen[k] >= lateMs;
+  }
+  _clearSeen(key, s) { delete this._firstSeen[key + ":" + s]; }
+  // كتابة مرة واحدة لكل شرط حتى يُحسم (أو تفشل فتُعاد بعد 5 ثوانٍ)
+  _once(key, fn) {
+    const f = this._inflight[key];
+    if (f && Date.now() - f < 5000) return;
+    this._inflight[key] = Date.now();
+    try { Promise.resolve(fn()).catch(() => {}); } catch {}
+  }
+  _absenceTick() {
+    const code = this._liveCode, me = this._liveSeat;
+    if (!code || !me || this.isSpectator || this._leaving) return;
+    if (this._matchResult) return;      // (النبض يبدأ مع لوحة المباراة — المنضمّ الثنائي لا يرفع _gameStarted)
+    if (this._online !== true) return;
+    if (this._isMulti && this._iAmOutLocally()) return;
+    const away = this._awayMap || {}, sNow = this.serverNow();
+    // عدتُ: علامة غيابي تُمحى ويُخصم من رصيدي ما غبت، وتُستأنف ساعتي (نبضي مؤكَّد من الخادم للتوّ) — فوراً
+    if (typeof away[me] === "number" && Date.now() - this._beatOkAt < 2 * BEAT_MS) this._once("ret:" + me, () => this._writeReturn(me));
+    // لا حكم على غيري قبل أن تمضي 9 ثوانٍ على عودتي (المراجعة #14: كان 3 — انقطعا معاً فعاد أحدهما أسرع، فكتب غياب الآخر
+    // وهو ما زال يعيد الاتصال، وخصم من رصيده)
+    if (Date.now() - this._onlineSince < ABSENT_MS) return;
+    for (const s of this._otherSeats()) {
+      const absent = this._seatAbsentNow(s);
+      if (typeof away[s] === "number") {
+        this._clearSeen("away", s);
+        const b = this._live[s];
+        if (!absent && b && typeof b.t === "number" && sNow - b.t <= ABSENT_MS) {
+          // عاد ولم تمحُ صفحته علامته بعد (أو لا تستطيع): يمحوها أي حاضر بعد 4 ثوانٍ
+          this._clearSeen("grace", s);
+          if (this._mineToWrite(s, "back", 4000) && Date.now() - this._firstSeen["back:" + s] >= 4000) this._once("ret:" + s, () => this._writeReturn(s));
+          continue;
+        }
+        this._clearSeen("back", s);
+        // المراجعة #1: نبض بعد علامته ثم غاب ثانية — القواعد لا تقبل نتيجة لهذه العلامة: نمحوها (بخصمها) وتُكتب علامة جديدة
+        if (b && typeof b.t === "number" && b.t > away[s]) {
+          if (this._mineToWrite(s, "stale", 3000)) this._once("ret:" + s, () => this._writeReturn(s));
+          continue;
+        }
+        this._clearSeen("stale", s);
+        const { endsAt } = graceTimes(this._isMulti, away[s], (this._lastClock || {}).budget?.[s]);
+        if (sNow >= endsAt + 300 && this._mineToWrite(s, "grace", 3000)) this._once("exp:" + s, () => this._expireAbsent(s));
+        continue;
+      }
+      this._clearSeen("back", s); this._clearSeen("grace", s); this._clearSeen("stale", s);
+      if (absent) { if (this._mineToWrite(s, "away", 4000)) this._once("away:" + s, () => this._writeAway(s)); }
+      else this._clearSeen("away", s);
+    }
+    if (this._isMulti) this._fixStuckTurn();
+  }
+  // المراجعة #13 (الجماعي): الدور عند الخادم على مقعد خرج (كتب أحدهم خروجه وسقط قبل نقل الدور) — الساعة عالقة عليه
+  // موقوفة ولا يُحاسَب التالي. أصغر حاضر (وغيره بعد 3 ثوانٍ) ينقله لمن بعده
+  _fixStuckTurn() {
+    const clk = this._lastClock || {}, cp = Number(clk.currentPlayer);
+    if (!Number.isInteger(cp)) return;
+    const seats = Object.values(this._lastPlayers || {}).filter(p => p && typeof p.num === "number");
+    const cur = seats.find(p => p.num === cp);
+    if (!cur || cur.active !== false) { this._clearSeen("stuck", cp); return; }
+    const act = seats.filter(p => p.active !== false).map(p => p.num).sort((a, b) => a - b);
+    const next = act.find(n => n > cp) ?? act[0];
+    if (next == null || next === cp) return;
+    const k = "stuck:" + cp;
+    if (this._firstSeen[k] == null) { this._firstSeen[k] = Date.now(); return; }
+    if (Date.now() - this._firstSeen[k] < 3000) return;
+    if (this._mineToWrite(cp, "stuckw", 3000)) this._once(k, () => this.pushTurn({ key: "__skip__", nextTurn: next, clock: true }));
+  }
+  // المراجعة #9: ساعة المباراة يكتبها أصغر مقعد حين تظهر لوحته — لم تظهر (أُغلقت صفحته بين الانضمام والإطلاق): بلا بدء لا غياب
+  // يُحكم ولا نفاد، فتتجمّد. كل لاعب يكتبها بعد مهلة (بترتيب مقعده) إن لم تُكتب — بالقيم نفسها؛ القواعد تقبل أول تهيئة وحدها
+  ensureClock(banks, firstPlayer, afterMs) {
+    const code = this.roomCode;
+    if (!code || this.isSpectator) return;
+    setTimeout(() => {
+      if (this.roomCode !== code || this._matchResult) return;
+      const clk = this._lastClock;
+      if (clk && typeof clk.startedAt === "number") return;
+      // ساعة بلا بدء لكن لها دور، أو حركات لُعبت (ضاعت تهيئته وحدها): نكتب البدء ورصيد الغياب فقط — لا نعيد الدور والبنوك
+      // لأولها (إعادة المراجعة N7)
+      if ((clk && clk.currentPlayer != null) || (this._moveN || 0) > 0) {
+        const budget = {};
+        for (const n of Object.keys(banks || {})) budget[n] = BUDGET_MS;
+        update(ref(db, `rooms/${code}/clock`), { startedAt: serverTimestamp(), budget }).catch(() => {});
+        return;
+      }
+      this.initClock(banks, firstPlayer).catch(() => {});
+    }, afterMs);
+  }
+  _writeAway(s) {
+    const code = this._liveCode; if (!code) return null;
+    const clk = this._lastClock || {};
+    const upd = { [`away/${s}`]: serverTimestamp() };
+    if (Number(clk.currentPlayer) === Number(s) && typeof clk.pausedAt !== "number" && typeof clk.turnStartAt === "number") {
+      upd["clock/pausedAt"] = serverTimestamp();
+      const b = clk.banks ? clk.banks[s] : undefined;
+      if (typeof b === "number") upd[`clock/banks/${s}`] = bankAtPause(b, clk.turnStartAt, this._lastBeatT[s]);
+    }
+    return update(ref(db, `rooms/${code}`), upd);
+  }
+  _writeReturn(s) {
+    const code = this._liveCode; if (!code) return null;
+    const at = (this._awayMap || {})[s];
+    if (typeof at !== "number") return null;
+    const clk = this._lastClock || {};
+    const pausedOnAway = typeof clk.pausedAt === "number" && clk.pausedAt === at && Number(clk.currentPlayer) === Number(s);
+    const upd = { [`away/${s}`]: null, [`clock/budget/${s}`]: budgetAfterReturn(clk.budget ? clk.budget[s] : undefined, at, this.serverNow(), pausedOnAway) };
+    if (typeof clk.pausedAt === "number" && Number(clk.currentPlayer) === Number(s)) {
+      upd["clock/pausedAt"] = null; upd["clock/turnStartAt"] = serverTimestamp();
+    }
+    return update(ref(db, `rooms/${code}`), upd);
+  }
+  // تجاوز المهلة الفعلية: الثنائي = نتيجة بالغياب لي. (الجماعي: خروجه — 3.6أ المرحلة هـ)
+  _expireAbsent(s) {
+    if (this._isMulti) return this._expireAbsentMulti ? this._expireAbsentMulti(s) : null;
+    return this.writeMatchResult({ reason: "absence", loser: s, winner: this._liveSeat });
+  }
+  // نفاد بنك p (رآه عدّاد هذه الصفحة): النتيجة "نفد الوقت" — القواعد تشترط النفاد بساعة الخادم والساعة غير موقوفة وصاحبه
+  // حاضر لحظة النفاد (المراجعة 2، رقم 1). الفائز يكتبها فوراً، والنافد بعد 3 ثوانٍ إن لم تُكتب (الفائز بلا شبكة). رُفضت
+  // (ساعة الجهاز سبقت الخادم بلحظة، أو غاب صاحبها قبلها فتوقفت ساعته): نعيد المحاولة ما دام الشرط قائماً عندنا
+  async claimTimeout(p) {
+    const code = this.roomCode, me = this.playerNum;
+    if (!code || !me || this.isSpectator || this._isMulti) return false;
+    const key = "timeout:" + p;
+    if (this._inflight[key] && Date.now() - this._inflight[key] < 20000) return false;
+    this._inflight[key] = Date.now();
+    try {
+      if (Number(p) === Number(me)) await new Promise(r => setTimeout(r, 3000));
+      for (let i = 0; i < 12; i++) {
+        if (this.roomCode !== code || this._matchResult) return false;
+        const clk = this._lastClock || {};
+        if (typeof clk.pausedAt === "number" || Number(clk.currentPlayer) !== Number(p)) return false;
+        // شرطا القواعد كما نراهما: نفد بساعة الخادم، ونبضُ صاحبه بعد النفاد وصلنا (وإلا فلا نرسل كتابة سترفضها — ننتظر)
+        const bank = clk.banks ? Number(clk.banks[p]) : NaN, exp = Number(clk.turnStartAt) + bank * 1000;
+        const beat = this._live && this._live[p] ? this._live[p].t : null;
+        if (Number.isFinite(exp) && this.serverNow() >= exp && typeof beat === "number" && beat >= exp
+            && await this.writeMatchResult({ reason: "timeout", loser: Number(p), winner: Number(p) === 1 ? 2 : 1 })) return true;
+        await new Promise(r => setTimeout(r, 1500));
+      }
+      return false;
+    } finally { delete this._inflight[key]; }
+  }
+  // 3.6أ — الجماعي: الغائب بعد مهلته يخرج ("انقطع")، والقواعد تشترط مضيّ نصف المهلة الفعلية منذ away (فهي "أعلن الآن"
+  // و"انتهت المهلة" معاً — الآلي ينتظر المهلة كاملة). وإن كان الدور له: ينتقل لمن بعده وتُستأنف الساعة (سجل الحركات)
+  async _expireAbsentMulti(s, declare = false) {
+    const code = this.roomCode, num = Number(s);
+    if (!code || !this._isMulti) return false;
+    const wasTurn = Number((this._lastClock || {}).currentPlayer) === num;
+    const r = await this._markOutAttempt((uid, p) => p.num === num, "dropped", { disconnectedAt: null });
+    if (r && r.ok && wasTurn && this.roomCode === code) {
+      const act = Object.values(r.players || {}).filter(p => p && p.active !== false && typeof p.num === "number").map(p => p.num).sort((a, b) => a - b);
+      const next = act.find(n => n > num) ?? act[0];
+      if (next != null) await this.pushTurn({ key: "__skip__", nextTurn: next, clock: true });
+    }
+    return !!(r && r.ok);
+  }
+  // "أعلن النتيجة الآن" (بعد نصف المهلة — قرار 3)
+  declareAbsent(s) {
+    if (this._isMulti) return this._expireAbsentMulti ? this._expireAbsentMulti(s, true) : Promise.resolve(false);
+    return this.writeMatchResult({ reason: "declare", loser: s, winner: this.playerNum });
+  }
+  // كتابات النتيجة: النتيجة وstatus وتجديد عمر الغرفة معاً (فتبقى الغرفة ونتيجتها ساعة لمن يعود — 1.18)
+  _resultWrites(res) {
+    const code = this.roomCode;
+    const prev = this._ageTok && this._ageTok.code === code ? this._ageTok.tok : null;
+    const tok = newAgeTok();
+    const r = { reason: res.reason, by: this.playerNum, at: serverTimestamp() };
+    if (res.loser != null) r.loser = res.loser;
+    if (res.winner != null) r.winner = res.winner;
+    if (res.scores) r.scores = res.scores;
+    this._pendingAgeTok = { code, tok };
+    return { [`rooms/${code}/result`]: r, [`rooms/${code}/status`]: "finished", ...ageWrites(code, tok), ...agePairNull(prev) };
+  }
+  // لقطة غرفة تحمل نتيجتي أنا وكتابتها لم تُحسم (Firebase يعرضها محلياً قبل ردّ الخادم): لا نعمل بها من مستمع الغرفة
+  // أيضاً — تصل الصفحة من مسار القبول وحده (إعادة المراجعة R1b: كان مستمع الغرفة يسلّمها "فزت" والخادم رفضها)
+  _myResultUnconfirmed(room) {
+    const r = room && room.result;
+    return !!(r && r.by === this.playerNum && (this._resultPending || 0) > 0);
+  }
+  // عدّاد نتائجي المعلّقة لهذه المباراة وحدها (R4: كتابة من مباراة سابقة تُحسم لاحقاً لا تُنقصه)
+  _pendResult() { this._resultPending = (this._resultPending || 0) + 1; const g = this._resultGen || 0; return () => { if ((this._resultGen || 0) === g) this._resultPending--; }; }
+  // نتيجة المباراة كما قبلها الخادم: للصفحة مرة واحدة، ثم لا نبض ولا أحكام غياب بعدها (نبضي يُمحى)
+  _acceptResult(code, res) {
+    if (!res || this._liveCode !== code) return;
+    const m = this._matchResult;
+    if (m && m.reason === res.reason && m.by === res.by && m.at === res.at) return;
+    this._matchResult = res;
+    try { this._cbResult && this._cbResult(res); } catch {}
+    setTimeout(() => { if (this._liveCode === code) this.stopMatchLive(); }, 0);
+  }
+  // كتابتي للنتيجة قُبلت: نقرأها كما حفظها الخادم (وقتها بساعته) ونعمل بها
+  async _afterMyResult(code) {
+    try { const s = await get(ref(db, `rooms/${code}/result`)); if (s.exists()) this._acceptResult(code, s.val()); } catch {}
+  }
+  // النتيجة مرة واحدة (القواعد تتحقق من سببها). extra: مسارات تُكتب معها (leftBy مثلاً). يرجع true إن اعتُمدت
+  async writeMatchResult(res, extra = {}) {
+    const code = this.roomCode;
+    if (!code || this.isSpectator || !this.playerNum || this._matchResult) return false;
+    const w = this._resultWrites(res);
+    for (const [k, v] of Object.entries(extra)) w[`rooms/${code}/${k}`] = v;
+    const done = this._pendResult();
+    try {
+      await update(ref(db), w);
+      if (this._pendingAgeTok && this._pendingAgeTok.code === code) this._ageTok = this._pendingAgeTok;
+      done();
+      await this._afterMyResult(code);
+      return true;
+    } catch (e) { done(); return false; }
   }
 
   // ختم زمني مشترك لبدء عدّاد الانتظار (يوحّد العدّ عند الجميع)
@@ -1450,12 +2016,9 @@ export class OnlineManager {
     if (!this.roomCode || !this._myUid || this._iAmOutLocally() || this._leaving) return;
     const code = this.roomCode;
     try {
-      await update(ref(db, `rooms/${code}/players/${this._myUid}`), { disconnectedAt: null });
-      // خرجتُ خلال انتظار الكتابة (وصلت قائمة الخادم بعد العودة)، أو غادرت الغرفة: لا نعيد التسليح
-      // — وإلا يكتب إغلاق الصفحة لاحقاً ختم انقطاع على مقعد خارج (مراجعة v35.7)؛ ولا على مقعد غير ظاهر
-      if (this.roomCode !== code || this._iAmOutLocally() || this._leaving || !this._mySeatLive()) return;
-      // مهم: onDisconnect يُستهلك بعد انطلاقه — نعيد تسجيله ليعمل في الانقطاعات التالية
-      onDisconnect(ref(db, `rooms/${code}/players/${this._myUid}/disconnectedAt`)).set(serverTimestamp());
+      // 3.6أ: لا أختام انقطاع بعد اليوم — نمحو فقط ختماً قديماً إن بقي (لا نعيد تسليحه)
+      const me = this._lastPlayers ? this._lastPlayers[this._myUid] : null;
+      if (me && typeof me.disconnectedAt === "number") await update(ref(db, `rooms/${code}/players/${this._myUid}`), { disconnectedAt: null });
     } catch {}
   }
 
@@ -1550,7 +2113,12 @@ export class OnlineManager {
 
   // مستمع سجل الحركات الجماعي — onChildAdded يسلّم كل الحركات (حتى القديمة) بالترتيب
   _listenForMultiMoves(code) {
+    this._moveN = 0;
+    const seen = new Set();   // المراجعة #19: رقمٌ طُبّق لا يُطبَّق ثانية (حركة مُحيت وأُعيدت بمحتوى آخر)
     const unsub = onChildAdded(ref(db, `rooms/${code}/moves`), (snap) => {
+      if (seen.has(snap.key)) return;
+      seen.add(snap.key);
+      if (/^\d{4}$/.test(snap.key)) this._moveN = Math.max(this._moveN, Number(snap.key) + 1);
       const data = snap.val();
       if (!data || !data.by || !data.key) return;
       if (data.by === this.playerNum) return; // حركاتنا لا تُعاد علينا
@@ -1564,22 +2132,9 @@ export class OnlineManager {
   onMultiStart(cb)   { this._cbMultiStart = cb; }
   onPlayerLeft(cb)   { this._cbPlayerLeft = cb; }
 
-  _listenForMoves(code) {
-    const unsub = onValue(ref(db, `rooms/${code}/move`), (snap) => {
-      if (!snap.exists()) return;
-      const data = snap.val();
-      if (!data.by || !data.key) return;
-      if (data.by === this.playerNum) return;
-      const moveId = `${data.key}_${data.seq}`;
-      if (moveId === this._lastApplied) return;
-      this._lastApplied = moveId;
-      // لو المستقبِل غير جاهز بعد (لسا يحمّل اللعبة): نخزّن الحركة معلّقة
-      if (!this._cbMove) { this._pendingMove = data; this._lastApplied = null; return; }
-      // للتعدد: نمرّر (مفتاح الخط، الدور التالي، صاحب الحركة)
-      this._cbMove(data.key, data.nextTurn, data.by, data.bank);
-    });
-    this._unsubs.push(unsub);
-  }
+  // 3.6أ (3.5): الثنائي يستمع لسجل المباراة كالجماعي — يصله كل ما لُعب بالترتيب، ولو عاد بعد غياب
+  // (كان يستمع لآخر حركة وحدها، فحركتان وهو غائب = تضيع الأولى)
+  _listenForMoves(code) { this._listenForMultiMoves(code); }
 
   // ══ الاستماع لمغادرة الخصم (للاعب 2) ════════════════════════
   // v35.6: على الغرفة كلها (كان على status وحده) — فتصل مع "انتهت" علامةُ من خرج
@@ -1592,9 +2147,10 @@ export class OnlineManager {
     if (code !== this.roomCode) return;
     if (!(this.playerNum === 2 || this._gameStarted) || (this._lastRoom && this._lastRoom.status === "finished")) return;
     const lr0 = this._lastRoom || {};
-    const midGame = !!(lr0.move && typeof lr0.move.key === "string" && lr0.move.key);
+    const midGame = this._moveN > 0 || !!(lr0.move && typeof lr0.move.key === "string" && lr0.move.key);
     this._lastRoom = { ...lr0, status: "finished", vanished: midGame ? "midgame" : true };
     this._stopAgeRenewal();
+    this.stopMatchLive({ remove: false });   // 3.6أ: لا نبض لغرفة مُسحت (القواعد ترفضه — لا مقعد)
     // أمر "انتهت + انقطع" المسلّح على الغرفة لم يعد يخصّنا (مراجعة v35.8 الثالثة): إغلاق الصفحة قبل أن تُظهر
     // الواجهة الرسالة كان يكتبه فوق غرفة المنتظر المُعادة ("منتهية" وهو ينتظر) — أو يُنشئ غرفة بقايا إن مُسحت
     try { onDisconnect(ref(db, `rooms/${code}`)).cancel().catch(() => {}); } catch {}
@@ -1632,7 +2188,7 @@ export class OnlineManager {
       }
       this._lastRoom = room;
       if (firstCall) { firstCall = false; return; }
-      if (room.status === "finished" && inMatch()) {
+      if (room.status === "finished" && inMatch() && !this._myResultUnconfirmed(room)) {
         this._cbLeft && this._cbLeft(room);
       }
     });
@@ -1644,8 +2200,6 @@ export class OnlineManager {
   // بعد نهاية المباراة عندي: مغادرة صامتة — وإلا يكتب الفائز leftBy فوق غرفة انتهت فيقرأها
   // من انقطع ثم عاد كأن خصمه انسحب (v35.6). الافتراضي true للمستدعين القدامى.
   leaveRoom(opts = {}) {
-    try { clearTimeout(this._hostTimer); } catch {}   // 3.3ج-6: مؤقّت مدة الانتظار (الفحص برقم الغرفة يكفي، وهذا أنظف)
-    this._hostTimer = null;
     // انسحاب جارٍ ينتظر حسم خروجي: نقرة خروج ثانية (المسار الهادئ) كانت تلغي أوامر الانقطاع كلها —
     // ومعها ختمي الذي يضمن خروجي لو أُغلقت الصفحة قبل الحسم (مقعد عالق). الآن تنتظر المغادرة نفسها.
     // (مراجعة v35.7 الثالثة)
@@ -1755,14 +2309,20 @@ export class OnlineManager {
       } else {
         // الثنائي: ننهي المباراة فقط إذا كنّا لاعبين فيها فعلاً
         // (leaveRoom تُستدعى أيضاً كتنظيف قبل البحث — يجب ألّا تُنهي غرفة غيرنا)
+        // 3.6أ: الانسحاب نتيجةٌ يكتبها المنسحب نفسه (القواعد: الخاسر هو كاتبها)، ومعها leftBy للمشاهد والصفحات القديمة
         if (this.playerNum && announce) {
-          await update(ref(db, `rooms/${this.roomCode}`), {
-            status: "finished", leftBy: this.playerNum,
-          });
+          const ok = await this.writeMatchResult({ reason: "resign", loser: this.playerNum, winner: this.playerNum === 1 ? 2 : 1 },
+                                                 { leftBy: this.playerNum });
+          if (!ok && !this._matchResult) {
+            try { await update(ref(db, `rooms/${this.roomCode}`), { status: "finished", leftBy: this.playerNum }); } catch {}
+          }
         }
       }
     }
     this._stopAgeRenewal();
+    this.stopMatchLive();
+    this._ageAt = 0;
+    this._multiOpen = null;
     this.roomCode  = null;
     this.playerNum = null;
     this._isMulti  = false;
@@ -1791,6 +2351,7 @@ export class OnlineManager {
     this._cbMove = null;
     this._leaving = false;
     this._rearmPending = false;
+    this._turnPending = 0; this._turnChain = null; this._turnGen = (this._turnGen || 0) + 1;   // 3.6أ: حركات مباراة غادرناها (معلّقة بلا شبكة) لا تؤخّر حركات التالية
     // withdraw: { ok, players } حُسم الانسحاب (ok = اعتُمد؛ وإلا كنّا خارجين قبله)، أو null (لم يُحسم بعد)
     return { withdraw: withdraw && !withdraw.error ? withdraw : null };
   }
@@ -1803,10 +2364,8 @@ export class OnlineManager {
   _withdrawTask(code, uid) {
     const stampRef = ref(db, `rooms/${code}/players/${uid}/disconnectedAt`);
     return (async () => {
-      const r = await this._markOutReliably(u => u === uid, "left", { disconnectedAt: null }, {
-        code, tries: 8,
-        onRetry: () => { onDisconnect(stampRef).set(serverTimestamp()).catch(() => {}); },
-      });
+      // 3.6أ: إغلاق الصفحة قبل حسمه = نبضي يُمحى، فيُخرجني الحاضرون بعد مهلة الغياب (كان ختم الانقطاع)
+      const r = await this._markOutReliably(u => u === uid, "left", { disconnectedAt: null }, { code, tries: 8 });
       // (بلا انتظار الرد: انقطاع أثناء انتظاره يُسقطه فتبقى المهمة معلّقة — مراجعة v35.7 الخامسة)
       if (!r.error) { try { onDisconnect(stampRef).cancel().catch(() => {}); } catch {} }
       return r;
@@ -1871,15 +2430,16 @@ export class OnlineManager {
     const connRef = ref(db, ".info/connected");
     const unsub   = onValue(connRef, snap => {
       const connected = snap.val();
+      if (connected === true && this._online !== true) this._onlineSince = Date.now();
       this._online = connected;   // v35.6: من كان غير متصل لحظة النهاية لا يعلن فوزاً
-      // مباراة جماعية جارية وأنا فيها: أوامر الانقطاع تخصّ الاتصال الذي سُجّلت عليه (يستهلكها الخادم
-      // عند سقوطه، وقد يضيع تسجيلها لو سقط قبل تأكيدها) — نعيد تسليح ختمي على كل اتصال جديد.
-      // (لا على مقعد خارج أو غير ظاهر، ولا أثناء انسحابي — مراجعة v35.7 الثالثة)
-      if (connected === true && this._isMulti && this._gameStarted && this.roomCode && this._myUid
-          && !this.isSpectator && !this._leaving && !this._iAmOutLocally()) {
-        if (this._mySeatLive()) this._armMyStamp();
-        else this._rearmPending = true;      // النسخة المحلية لا تُظهر مقعدي بعد: أول لقطة من الخادم تقرّر
+      // 1.9: انقطعتُ في اللوبي ومقعدي أُزيل — نستعيده الآن
+      if (connected === true && this._lobbyLost && this._lobbyLost === this.roomCode && !this._gameStarted) this._rejoinLobby(this.roomCode);
+      // 3.6أ: أمر محو نبضي يخصّ الاتصال الذي سُجّل عليه — نعيده على كل اتصال جديد، وننبض فوراً
+      if (connected === true && this._liveCode && this._liveSeat) {
+        try { onDisconnect(ref(db, `live/${this._liveCode}/${this._liveSeat}`)).remove().catch(() => {}); } catch {}
+        this._beat();
       }
+      // (3.6أ: لا ختم انقطاع يُعاد تسليحه — أمر محو النبض يُعاد أعلاه)
       this._cbConnection && this._cbConnection(connected);
     });
     this._unsubs.push(unsub);
