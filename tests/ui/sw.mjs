@@ -88,7 +88,16 @@ export async function swFetchHandler(source = readFileSync(SW_FILE, 'utf8')) {
     const page = await sw.dispatch(ORIGIN + '/jazma/index.html'), root = await sw.dispatch(ORIGIN + '/jazma/', 'GET', 'navigate'), css = await sw.dispatch(ORIGIN + '/jazma/css/style.css');
     r.ok(page.value?.kind === 'net' && root.value?.kind === 'net' && css.value?.kind === 'net', 'الصفحة والتنسيق والشبكة سليمة → من الشبكة (لا المحفوظ القديم)');
     r.ok(sw.fetchedReq.length === 3 && sw.fetchedReq.every(q => q.cache === 'no-cache'), 'ويُسأل الخادم إن تغيّرت (cache: no-cache — لا نسخة ذاكرة المتصفح)');
-    r.ok((await sw.dispatch(ORIGIN + '/jazma/css/nature-theme.css?v=69')).value?.kind === 'net', 'ملف css برقم إصدار ثابت (لا يغيّره bump.sh) → من الشبكة أيضاً (مراجعة 3.3د الثانية)');
+    r.ok((await sw.dispatch(ORIGIN + '/jazma/css/nature-theme.css?v=69')).value?.kind === 'net', 'ملف css برقم إصدار → من الشبكة أيضاً (مراجعة 3.3د الثانية)');
+    // 3.6أ (فحص 2026-12-12): التنسيق برقم الإصدار في index.html — بلا شبكة يُقدَّم المحفوظ بلا رقم (ignoreSearch)
+    const offCss = loadSW(source, { net: 'fail', cache: { [ORIGIN + '/jazma/css/style.css']: { kind: 'cached-css' } } });
+    r.ok((await offCss.dispatch(ORIGIN + '/jazma/css/style.css?v=1797000000')).value?.kind === 'cached-css', 'انقطاع: style.css?v=… من نسخته المحفوظة بلا رقم');
+    // وكل ملف تنسيق في الصفحة برقم الإصدار نفسه لـmain.js — رابط ثابت بقي قديماً من GitHub نحو 10 دقائق بعد النشر (JS جديد وتنسيق
+    // قديم: شريط "بانتظار عودته" انبنى بلا تنسيق في آخر الصفحة خارج الشاشة)
+    const html = readFileSync(PROJECT + '/index.html', 'utf8');
+    const mainV = (html.match(/main\.js\?v=(\d+)/) || [])[1];
+    const cssLinks = [...html.matchAll(/<link[^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map(m => m[1]);
+    r.ok(mainV && cssLinks.length >= 3 && cssLinks.every(h => h.endsWith('.css?v=' + mainV)), `ملفات التنسيق في index.html برقم إصدار main.js (${mainV}): ${cssLinks.join(' ، ')}`);
     const off = loadSW(source, { net: 'fail', cache: { [ORIGIN + '/jazma/index.html']: { kind: 'cached-index' }, [ORIGIN + '/jazma/']: { kind: 'cached-root' } } });
     r.ok((await off.dispatch(ORIGIN + '/jazma/?from=pwa', 'GET', 'navigate')).value?.kind === 'cached-root'
       && (await off.dispatch(ORIGIN + '/jazma/x.html', 'GET', 'navigate')).value?.kind === 'cached-index',

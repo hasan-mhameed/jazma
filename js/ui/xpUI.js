@@ -1,9 +1,9 @@
 // 📄 ui/xpUI.js
 // شريط XP في user-bar + popup ترقية المستوى
 
-import { getXP, getLevelFromXP, LEVELS } from "../xp.js?v=1796573081";
-import { getCurrentUser } from "../auth.js?v=1796573081";
-import { esc } from "./safeText.js?v=1796573081";
+import { getXP, getLevelFromXP, LEVELS } from "../xp.js?v=1797095195";
+import { getCurrentUser } from "../auth.js?v=1797095195";
+import { esc } from "./safeText.js?v=1797095195";
 
 // ── تحديث شريط XP ─────────────────────────────────────────────────
 export async function refreshXPBar() {

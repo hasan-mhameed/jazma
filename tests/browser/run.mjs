@@ -371,8 +371,8 @@ async function spy(page) {
   }, SPIED);
 }
 const spied = (page) => page.evaluate(() => window.__spy || {});
-async function duoPages(browser, label) {
-  const A = await makeContext(browser, { uid: 'userA' });
+async function duoPages(browser, label, { deviceA = null } = {}) {
+  const A = await makeContext(browser, { uid: 'userA', device: deviceA });
   const B = await makeContext(browser, { uid: 'userB', shared: A.rtdb });
   const pa = await A.context.newPage(), pb = await B.context.newPage();
   await guestLogin(pa, A.log);
@@ -478,6 +478,38 @@ scenario('online-duo-timeout', async () => {
     const ended = async (p) => p.evaluate(() => { const w = document.getElementById('winner-screen'); return !!w && !w.classList.contains('hidden'); });
     r.ok(await ended(pa) && await ended(pb), 'الصفحتان أظهرتا النهاية');
   } finally { await W.close(); }
+});
+
+// ── 3.6أ (فحصك 2026-12-12: الشريط لم يظهر عند الحاضر، وظهرت النتيجة بالغياب): الخصم يغلق صفحته — شريط "بانتظار عودته"
+// ظاهر فعلاً على الشاشة (موجود، مرئي، فوق اللوحة، بنصّه وعدّاده) — المحاكي يقرأ نصّه فقط ولا يرى الشاشة ──
+scenario('online-duo-away-banner', async () => {
+  // المنتظر المضيف (أحمد، شاشة حاسوب) والمنضمّ (باسل، شاشة جوال) — كلٌّ يرى الشريط حين يغلق الآخر صفحته
+  for (const watcher of ['المضيف', 'المنضمّ']) {
+    const r = suite(`3.6أ متصفح: الخصم يغلق صفحته — شريط "⏳ … بانتظار عودته" ظاهر على شاشة ${watcher} بعدّاده`);
+    const W = await duoPages(browser, '', { deviceA: { viewport: { width: 1366, height: 768 } } });
+    const { pa, pb, room } = W;
+    const host = watcher === 'المضيف', see = host ? pa : pb, gone = host ? pb : pa, goneSeat = host ? 2 : 1, goneName = host ? 'باسل' : 'أحمد';
+    try {
+      for (let i = 0; i < 60 && !(room().clock && Date.now() - room().clock.startedAt > 10000); i++) await sleep(250);
+      await gone.close();
+      let away = null;
+      for (let i = 0; i < 80 && away == null; i++) { await sleep(250); away = room().away && room().away[goneSeat]; }
+      r.ok(typeof away === 'number', `غياب ${goneName} كُتب في الغرفة (${away})`);
+      await sleep(1500);
+      const st = await see.evaluate(() => {
+        const el = document.getElementById('away-banner');
+        if (!el) return { exists: false };
+        const cs = getComputedStyle(el), b = el.getBoundingClientRect();
+        const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        return { exists: true, text: el.textContent, display: cs.display, vis: cs.visibility, op: cs.opacity, pos: cs.position, h: b.height, y: b.y,
+          inView: b.y >= 0 && b.bottom <= innerHeight, onTop: !!top && (top === el || el.contains(top)), topEl: top && (top.id || top.className || top.tagName) };
+      });
+      if (host) await see.screenshot({ path: '/tmp/claude-0/-home-claude/bc9b0d3a-c72e-5e92-a60e-04665bbf71c7/scratchpad/away_banner.png' }).catch(() => {});
+      r.ok(st.exists && new RegExp(`${goneName} انقطع — بانتظار عودته \\d:\\d\\d`).test(st.text || ''), `الشريط بنصّه: ${JSON.stringify(st)}`);
+      r.ok(st.exists && st.pos === 'fixed' && st.display !== 'none' && st.vis !== 'hidden' && Number(st.op) > 0.5 && st.h > 10 && st.inView && st.onTop,
+        `الشريط ظاهر أعلى الشاشة فوق كل شيء: ${JSON.stringify(st)}`);
+    } finally { await W.close(); }
+  }
 });
 
 scenario('online-duo-multi-timeout', async () => {

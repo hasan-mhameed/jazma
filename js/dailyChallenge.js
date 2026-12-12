@@ -1,8 +1,8 @@
 // 📄 dailyChallenge.js
 import { getDatabase, ref, get, set, serverTimestamp, onValue }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { currentUser } from "./auth.js?v=1796573081";
-import { mulberry32, hashStr } from "./core/rng.js?v=1796573081";
+import { currentUser } from "./auth.js?v=1797095195";
+import { mulberry32, hashStr } from "./core/rng.js?v=1797095195";
 
 const db = getDatabase();
 

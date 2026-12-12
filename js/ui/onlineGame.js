@@ -1,18 +1,18 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1796573081";
-import { setMyPresence, presenceNote } from "../presence.js?v=1796573081";
-import { updateScoreboard } from "./scoreboard.js?v=1796573081";
-import { config } from "../config/config.js?v=1796573081";
-import { onlineManager } from "../firebase.js?v=1796573081";
-import { applyOnlineMove, skipInactiveTurn, waitForRender } from "./boardRenderer.js?v=1796573081";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1796573081";
-import { state } from "../core/state.js?v=1796573081";
-import { getCurrentUser } from "../auth.js?v=1796573081";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1796573081";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1796573081";
-import { renderTurnText } from "./turnManager.js?v=1796573081";
-import { esc } from "./safeText.js?v=1796573081";
+import { audioManager } from "../audio/audioManager.js?v=1797095195";
+import { setMyPresence, presenceNote } from "../presence.js?v=1797095195";
+import { updateScoreboard } from "./scoreboard.js?v=1797095195";
+import { config } from "../config/config.js?v=1797095195";
+import { onlineManager } from "../firebase.js?v=1797095195";
+import { applyOnlineMove, skipInactiveTurn, waitForRender } from "./boardRenderer.js?v=1797095195";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797095195";
+import { state } from "../core/state.js?v=1797095195";
+import { getCurrentUser } from "../auth.js?v=1797095195";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797095195";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797095195";
+import { renderTurnText } from "./turnManager.js?v=1797095195";
+import { esc } from "./safeText.js?v=1797095195";
 
 export function initOnlineGame({ onGameStart, gameSetupApi }) {
   const stepName        = document.getElementById("online-step-name");

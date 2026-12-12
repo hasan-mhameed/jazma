@@ -1,5 +1,5 @@
 // 📄 service-worker.js — v14.2
-const CACHE_NAME = "jazma-v1796573081";
+const CACHE_NAME = "jazma-v1797095195";
 
 // نكاش الـ static assets فقط — JS بيتحمل من الشبكة دايماً عشان الـ ?v= يشتغل
 const STATIC_ASSETS = [
@@ -55,7 +55,7 @@ self.addEventListener("fetch", (e) => {
         .then(res => (res.redirected ? Response.redirect(res.url, 302) : res))   // التنقّل لا يقبل استجابة محوَّلة
         .catch(() => fetch(req))   // الطلب الأصلي (تحويلات المتصفح نفسه — لو انتقل الموقع يوماً لنطاق آخر)
         // انقطاع: المحفوظ — والصفحة بأي ?… تُقدَّم من نسختها المحفوظة
-        .catch(() => caches.match(req, isPage ? { ignoreSearch: true } : undefined)
+        .catch(() => caches.match(req, { ignoreSearch: true })   // (والتنسيق برقم الإصدار ?v= منذ 3.6أ — المحفوظ بلا رقم)
           .then(res => res || (isPage ? caches.match("/jazma/index.html") : undefined)))
         .then(res => res || Response.error(), () => Response.error())
     );

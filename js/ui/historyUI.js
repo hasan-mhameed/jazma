@@ -1,9 +1,9 @@
 // 📄 ui/historyUI.js
 // عرض تاريخ المباريات مع فلتر وpagination
 
-import { fetchHistory } from "../history.js?v=1796573081";
-import { getCurrentUser } from "../auth.js?v=1796573081";
-import { esc } from "./safeText.js?v=1796573081";
+import { fetchHistory } from "../history.js?v=1797095195";
+import { getCurrentUser } from "../auth.js?v=1797095195";
+import { esc } from "./safeText.js?v=1797095195";
 
 let _filter   = 'all';   // 'all' | 'ai' | 'local' | 'online' | 'multi'
 let _lastKey  = null;
