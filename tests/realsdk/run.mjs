@@ -1628,9 +1628,9 @@ async function ownResultUnconfirmed() {
       X.onOpponentLeft((room) => seen.push('left:' + room.status + '/' + (room.result && room.result.reason)));
       X._absTimer && clearInterval(X._absTimer);
       S.setAt(`live/${code}/${vSeat}`, { t: Date.now(), s: 'b' });          // عاد: نبضه عند الخادم ولم يصل الكاتب بعد
-      const ok = await X.writeMatchResult({ reason: 'declare', loser: vSeat, winner: me });
+      const ok = await X.writeMatchResult({ reason: 'absence', loser: vSeat, winner: me });   // (3.6ب: بلا "أعلن الآن" — نتيجة الغياب)
       await wait(1500);
-      r.ok(ok === false && S.getAt(`rooms/${code}/result`) == null && S.getAt(`rooms/${code}/status`) === 'playing', `(أ) ${writer}: الإعلان رُفض والمباراة جارية (${ok})`);
+      r.ok(ok === false && S.getAt(`rooms/${code}/result`) == null && S.getAt(`rooms/${code}/status`) === 'playing', `(أ) ${writer}: نتيجة الغياب رُفضت (عاد ينبض) والمباراة جارية (${ok})`);
       r.ok(seen.length === 0 && X._matchResult == null && X._liveCode === code && typeof S.getAt(`live/${code}/${me}`)?.t === 'number',
         `(أ) ${writer}: لا "فزت" ولا "خرج الخصم" عنده ونبضه مستمر (${JSON.stringify({ seen, mr: X._matchResult && X._matchResult.reason, live: X._liveCode === code })})`);
     } finally { for (const d of Object.values(devs)) { try { d.__off(); } catch {} } S.close(); }
@@ -1647,20 +1647,92 @@ async function ownResultUnconfirmed() {
       M.A.startMatchLive(); M.B.startMatchLive(); await wait(500);
       const now = Date.now();
       S.setAt(`rooms/${code}/clock/startedAt`, now - 60000); S.broadcast(`rooms/${code}/clock/startedAt`);
-      S.setAt(`rooms/${code}/away/1`, now - 17000); S.setAt(`rooms/${code}/clock/pausedAt`, now - 17000); S.setAt(`live/${code}/1`, null);
+      // (3.6ب — قرار 3: بلا "أعلن الآن"؛ نتيجة الغياب بعد المهلة كاملة — علامته قبل 31 ثانية)
+      S.setAt(`rooms/${code}/away/1`, now - 31000); S.setAt(`rooms/${code}/clock/pausedAt`, now - 31000); S.setAt(`live/${code}/1`, null);
       S.broadcast(`rooms/${code}/away/1`); S.broadcast(`rooms/${code}/clock/pausedAt`); S.broadcast(`live/${code}/1`);
       await wait(400);
       M.A.onMatchResult((res) => { M.A.onMatchResult(null); M.A.onAwayChange(null); });   // كـhandleDuoResult ← stopDuoLive
       let finalDenied = null; M.A.onFinalDenied((res) => { finalDenied = res.reason; });
       let natural = 0, settled = null;
-      M.B.declareAbsent(1);
+      M.B.writeMatchResult({ reason: 'absence', loser: 1, winner: 2 });
       if (gap) await wait(gap);
       const push = M.A.pushTurn({ key: '__final__', nextTurn: 1, final: { scores: { 1: 5, 2: 4 } } });
       await M.A.settleFinal(push, () => { natural++; }).then(v => { settled = v; });
       const res = S.getAt(`rooms/${code}/result`) || {};
-      if (res.reason === 'declare') r.ok(settled === 'result' && natural === 0 && finalDenied === 'declare', `(ب) ${gap}ms: الإعلان سبق وأحمد يرى خسارته (${JSON.stringify({ settled, natural, finalDenied })})`);
+      if (res.reason === 'absence') r.ok(settled === 'result' && natural === 0 && finalDenied === 'absence', `(ب) ${gap}ms: نتيجة الغياب سبقت وأحمد يرى خسارته (${JSON.stringify({ settled, natural, finalDenied })})`);
       else r.ok(res.reason === 'natural' && settled === 'natural' && natural === 1, `(ب) ${gap}ms: الحركة سبقت فالنهاية طبيعية (${JSON.stringify({ server: res.reason, settled, natural })})`);
     } finally { for (const d of Object.values(devs)) { try { d.__off(); } catch {} } S.close(); }
+  }
+}
+
+// ── 3.6ب (3.9): صفحة ثانية بالحساب نفسه تأخذ الجلسة وسط مباراة — بالحزمة الحقيقية فوق القواعد: القديمة تلغي أمر محو النبض
+// قبل أن تقطع اتصالها (فلا يمحو الخادم نبض المقعد الذي تكمله الجديدة)، وكتابتها بمعرّفها القديم تُرفض، والجديدة تعود للمباراة
+// وتنبض وتلعب؛ وصفحة متوقفة في لوبي تغادره (لا مقعد شبح) ──
+async function sessionTakeoverReal() {
+  const r = suite('3.6ب (3.9): صفحة ثانية بالحساب نفسه تأخذ الجلسة — القديمة تلغي أمر محو النبض ثم تقطع اتصالها، وكتابتها القديمة تُرفض، والجديدة تعود وتلعب؛ ولوبي القديمة يُغادَر');
+  const S = new FakeRTDB(); const port = await S.listen();
+  const devs = {};
+  try {
+    devs.A = await import(pathToFileURL(gen('A', port)).href);
+    devs.B = await import(pathToFileURL(gen('B', port)).href);
+    devs.A2 = await import(pathToFileURL(gen('A2', port, { uid: 'uA' })).href);
+    const A = devs.A.onlineManager, B = devs.B.onlineManager, A2 = devs.A2.onlineManager;
+    const until = async (pred, ms = 3000) => { for (let i = 0; i < ms; i += 5) { if (pred()) return true; await wait(5); } return false; };
+    const code = await A.createRoom(CFG, 'أحمد'); await wait(150);
+    await B.joinRoom(code, 'باسل'); await wait(300);
+    const pre = S.denied.length;
+    await A.initClock({ 1: 180, 2: 180 }, 1); await wait(200);
+    A._gameStarted = true;   // (الواجهة: بدأت المباراة عند المنشئ)
+    A.startMatchLive(); B.startMatchLive(); await wait(600);
+    const sA = devs.A.pageSession();
+    r.ok(S.getAt('users/uA/session/id') === sA && S.getAt(`live/${code}/1`)?.s === sA, 'الصفحة الأولى أخذت الجلسة عند الإنشاء ونبضها بمعرّفها');
+    await A.pushTurn({ key: 'h_0_0', nextTurn: 2, bankLeft: 170, clock: true }); await wait(200);
+    r.ok(S.getAt(`rooms/${code}/moves/0000`)?.s === sA, 'حركتها بمعرّفها قُبلت');
+    let lost = null; A.onSessionLost((why) => { lost = why; });
+    // الثانية تأخذ الجلسة (بعد "نعم، انقلها هنا")
+    r.ok(await A2.takeSession() === true, 'الثانية أخذت الجلسة');
+    const went = await until(() => A.isDormant() && lost === 'lost', 3000);
+    await wait(500);
+    const openA = [...S.conns].filter(c => c.uid === 'uA' && !c.closed).length;
+    r.ok(went && openA === 1, `القديمة توقفت (${lost}) وقطعت اتصالها (اتصالات الحساب المفتوحة: ${openA} — الجديدة وحدها)`);
+    r.ok(S.getAt(`live/${code}/1`)?.s === sA, 'الخادم لم يمحُ نبض المقعد عند قطع اتصال القديمة (أمر المحو أُلغي قبله)');
+    const info = await A2.rejoinMatch(code);
+    r.ok(info.seat === 1 && info.moves.length === 1 && info.moves[0].key === 'h_0_0', `الجديدة عادت لمقعدها والسجل معها (${JSON.stringify({ seat: info.seat, n: info.moves.length })})`);
+    A2.startMatchLive(); await wait(600);
+    const s2 = devs.A2.pageSession();
+    r.ok(S.getAt(`live/${code}/1`)?.s === s2, 'الجديدة تنبض بمعرّفها');
+    const applied = []; B.onMove((k) => applied.push(k));
+    await B.pushTurn({ key: 'v_0_0', nextTurn: 1, bankLeft: 175, clock: true }); await wait(200);
+    await A2.pushTurn({ key: 'h_1_1', nextTurn: 2, bankLeft: 165, clock: true }); await wait(300);
+    r.ok(S.getAt(`rooms/${code}/moves/0002`)?.s === s2 && applied.includes('h_1_1'), 'حركة الجديدة قُبلت ووصلت الخصم');
+    // صفحة قديمة "متجمّدة" لم تلحظ: تعود للاتصال وتكتب بمعرّفها القديم — مرفوض
+    devs.A.__on(); await wait(300);
+    const d0 = S.denied.length;
+    let denied = false;
+    try { await dbUpdate(dbRef(devs.A.__db), { [`rooms/${code}/moves/0003`]: { key: 'h_2_2', by: 1, seq: 1, s: sA } }); } catch { denied = true; }
+    try { await dbUpdate(dbRef(devs.A.__db), { [`live/${code}/1`]: { t: { '.sv': 'timestamp' }, s: sA } }); } catch { denied = denied && true; }
+    await wait(200);
+    r.ok(denied && !S.getAt(`rooms/${code}/moves/0003`) && S.getAt(`live/${code}/1`)?.s === s2 && S.denied.length - d0 >= 2, 'كتابة القديمة بمعرّفها (حركة ونبض) رُفضت');
+    devs.A.__off();
+    const unexpected = S.denied.slice(pre, d0).filter(d => !(d.uid === 'uA' && String(d.p).includes(`live/${code}/1`)));
+    r.ok(unexpected.length === 0, 'لا رفض غير متوقّع' + (unexpected[0] ? `: ${JSON.stringify(unexpected[0])}` : ''));
+  } finally { for (const d of Object.values(devs)) { try { d.__off(); } catch {} } S.close(); }
+  // (ب) لوبي جماعي: صفحة أخرى أخذت الحساب — القديمة تغادر مقعدها (لا مقعد شبح ينتظره الباقون)
+  {
+    const S2 = new FakeRTDB(); const port2 = await S2.listen();
+    const d2 = {};
+    try {
+      d2.A = await import(pathToFileURL(gen('A', port2)).href);
+      d2.B = await import(pathToFileURL(gen('B', port2)).href);
+      d2.B2 = await import(pathToFileURL(gen('B2', port2, { uid: 'uB' })).href);
+      const A = d2.A.onlineManager, B = d2.B.onlineManager, B2 = d2.B2.onlineManager;
+      const { code } = await A.createMultiRoom({ rows: 4, cols: 4 }, 'أحمد', 3);
+      await B.joinMultiRoom(code, 'باسل'); await wait(300);
+      r.ok(!!S2.getAt(`rooms/${code}/players/uB`), '(ب) باسل في اللوبي');
+      await B2.takeSession();
+      let gone = false; for (let i = 0; i < 600 && !gone; i++) { await wait(5); gone = !S2.getAt(`rooms/${code}/players/uB`); }
+      r.ok(gone && B.isDormant() && S2.getAt(`rooms/${code}/players/uA`), '(ب) صفحة باسل القديمة غادرت مقعدها واللوبي باقٍ لأحمد');
+    } finally { for (const d of Object.values(d2)) { try { d.__off(); } catch {} } S2.close(); }
   }
 }
 
@@ -1671,7 +1743,7 @@ const all = [offlineExitThenReconnect, blipDuringWithdraw, onlineExit, creatorSt
   duoCancelThenClose, duoJoinAckLost, duoCodeJoinAckLost, duoCreateBlip, duoAbortRetried, duoCancelDuringReopen,
   duoHostBlipRestores, duoRestoreKeepsGuestOut, duoEvictedGuestOp, duoOrphanNodeRestores, duoCancelStrayFinished,
   inviteConditionalRemovals, registrationProfile, friendsRealRules, presenceHealsReal, mixedVersions, twoTabAccept,
-  chatRealRules, chatLastReadReal, roomCodeCollisionReal, lobbyRacesReal, friendsCodeFirstReal, friendsClockSkewReal, gameplayWritesReal, presenceWritesReal, beatDeniedNoLoop, ownResultUnconfirmed, numbersRealC4, profileSyncRaceReal, dailyLostAckReal, friendLostAckReal, roomIndexReal, roomCleanSkewReal];
+  chatRealRules, chatLastReadReal, roomCodeCollisionReal, lobbyRacesReal, friendsCodeFirstReal, friendsClockSkewReal, gameplayWritesReal, presenceWritesReal, beatDeniedNoLoop, ownResultUnconfirmed, sessionTakeoverReal, numbersRealC4, profileSyncRaceReal, dailyLostAckReal, friendLostAckReal, roomIndexReal, roomCleanSkewReal];
 // ONLY=اسم1,اسم2 npm test — تشغيل فحوص بعينها (للتطوير وفحص الطفرات)
 const pick = process.env.ONLY ? all.filter(f => process.env.ONLY.split(',').includes(f.name)) : all;
 console.log('\n🔬 firebase.js بحزمة Firebase الحقيقية');

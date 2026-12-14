@@ -9,7 +9,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT = process.env.JAZAM_DIR || path.resolve(HERE, '../..');
 const SRC = process.env.JAZAM_FIREBASE_JS || path.join(PROJECT, 'js/firebase.js');
 
-export function gen(dev, port) {
+// uid: هوية الحساب (3.6ب: صفحتان بالحساب نفسه — جهازان بمعرّف واحد)؛ بلا تحديد "u<الجهاز>" كما كان
+export function gen(dev, port, { uid = null } = {}) {
+  const UID = uid || `u${dev}`;
   let s = fs.readFileSync(SRC, 'utf8');
   const rep = (re, to) => { if (!re.test(s)) throw new Error('gen.mjs: لم أجد ' + re); s = s.replace(re, to); };
   rep(/from "https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-app\.js"/, 'from "firebase/app"');
@@ -23,13 +25,13 @@ export function gen(dev, port) {
     `import { connectDatabaseEmulator, goOffline as __gOff, goOnline as __gOn } from "firebase/database";\n` +
     `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam" }, "${dev}_${port}");`);
   rep(/const db\s+= getDatabase\(app\);/,
-    `const db = getDatabase(app); connectDatabaseEmulator(db, "localhost", ${port}, { mockUserToken: { sub: "u${dev}" } });\n` +
-    `export const __off = () => __gOff(db); export const __on = () => __gOn(db);`);
+    `const db = getDatabase(app); connectDatabaseEmulator(db, "localhost", ${port}, { mockUserToken: { sub: "${UID}" } });\n` +
+    `export const __db = db; export const __off = () => __gOff(db); export const __on = () => __gOn(db);`);
   const dir = path.join(HERE, '.gen');
   fs.mkdirSync(dir, { recursive: true });
   const out = path.join(dir, `fb_${dev}_${port}.mjs`);
   fs.writeFileSync(out, s);
-  fs.writeFileSync(path.join(dir, `auth_${dev}.mjs`), `export function getCurrentUser() { return { uid: "u${dev}", displayName: "${dev}" }; }\n`);
+  fs.writeFileSync(path.join(dir, `auth_${dev}.mjs`), `export function getCurrentUser() { return { uid: "${UID}", displayName: "${dev}" }; }\n`);
   return out;
 }
 

@@ -155,16 +155,16 @@ export async function staleEntries(verbose = false) {
     createdAt: clock.now - 4000, move: { key: '', by: 0, seq: 0 } });
   w.server.setAt('openRooms/d/4/333333', { t: clock.now - 4000, u: 'uid_س' });
   // ومدخل تحت الحجم 4 لغرفة تنتظر بحجم 5 (لا يطابق — من بيانات أقدم من القواعد)
-  w.server.setAt('rooms/343434', { pv: 36, cfg: { rows: 5, cols: 5 }, status: 'waiting', public: true, p1name: 'ش', p1uid: 'uid_ش', p2name: '', p2uid: '',
+  w.server.setAt('rooms/343434', { pv: 37, cfg: { rows: 5, cols: 5 }, status: 'waiting', public: true, p1name: 'ش', p1uid: 'uid_ش', p2name: '', p2uid: '',
     createdAt: clock.now - 3000, move: { key: '', by: 0, seq: 0 } });
   w.server.setAt('openRooms/d/4/343434', { t: clock.now - 3000, u: 'uid_ش' });
   // وغرفة "تنتظر" عامة بعلامة نهاية (leftBy) — قاعدة الانضمام ترفضها (مراجعة R1)
-  w.server.setAt('rooms/353535', { pv: 36, cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'ط', p1uid: 'uid_ط', p2name: '', p2uid: '', leftBy: 1,
+  w.server.setAt('rooms/353535', { pv: 37, cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'ط', p1uid: 'uid_ط', p2name: '', p2uid: '', leftBy: 1,
     createdAt: clock.now - 2500, move: { key: '', by: 0, seq: 0 } });
   w.server.setAt('openRooms/d/4/353535', { t: clock.now - 2500, u: 'uid_ط' });
-  // (pv: 36 — غرف من نسخة الصفحة نفسها: غرفة نسخة أخرى يتخطّاها البحث قبل أي محاولة — oldVersionRoom في presence36)
+  // (pv: 37 — 3.6ب: غرف من نسخة الصفحة نفسها: غرفة نسخة أخرى يتخطّاها البحث قبل أي محاولة — oldVersionRoom في presence36)
   // وغرفة محا صاحبها خانة الخصم (p2uid): تبدو للصفحة "تنتظر" وترفض القواعد الانضمام إليها مرتين — مدخلها يُمحى (مراجعة R2)
-  w.server.setAt('rooms/363636', { pv: 36, cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'ظ', p1uid: 'uid_ظ', p2name: '',
+  w.server.setAt('rooms/363636', { pv: 37, cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'ظ', p1uid: 'uid_ظ', p2name: '',
     createdAt: clock.now - 2400, move: { key: '', by: 0, seq: 0 } });
   w.server.setAt('openRooms/d/4/363636', { t: clock.now - 2400, u: 'uid_ظ' });
   await B.startSearch(2); await w.run(2500);

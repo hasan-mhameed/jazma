@@ -235,6 +235,8 @@ export function createFirebase({ win, users = {}, cold = false, rules = null } =
     endAt: (v) => ({ type: 'endAt', v }),
     startAt: (v, k) => ({ type: 'startAt', v, ...(k != null ? { k } : {}) }),
     serverTimestamp: () => ({ '.sv': 'timestamp' }),
+    // 3.6ب (3.9): صفحة متوقفة تقطع اتصالها — أوامر انقطاعها الباقية تُنفَّذ (كالخادم)، ولا يصلها شيء بعدها
+    goOffline: () => { fb.wentOffline = (fb.wentOffline || 0) + 1; fb.dropConnection(); fb.connected = false; },
     onValue(r, cb, errCb) {
       const L = { ref: r, path: r._path, cb, dead: false, ready: false, lastSer: undefined };
       fb.listeners.add(L);

@@ -7,6 +7,10 @@ import { PROJECT } from './harness.mjs';
 import { checkWrite, canRead } from '../shared/rulesEngine.mjs';
 
 const load = p => JSON.parse(fs.readFileSync(p, 'utf8'));
+// 3.6ب: نسخة البروتوكول 37، وجلسة كل لاعب (users/<uid>/session) — النبض والحركة يحملان معرّفها
+const PV = 37;
+const SID = { A: 'sessA0001', B: 'sessB0001', C: 'sessC0001', V: 'sessV0001' };
+const sessOf = (uid, t = 1) => ({ id: SID[uid], t });
 export const RULES_FILE = path.join(PROJECT, 'database.rules.json');
 
 function checker(title) {
@@ -21,9 +25,9 @@ export function rulesMatrix() {
   try { NEW = load(RULES_FILE); } catch (e) { r.ok(false, 'database.rules.json غير موجود أو ليس JSON سليماً: ' + e.message); return r; }
   OLD = load(new URL('../shared/rules_prod_2026-10-19.json', import.meta.url));
   const base = { users: {
-    A: { name: 'أ', friends: { B: { uid: 'B', name: 'ب' } } },
-    B: { name: 'ب', friends: { A: { uid: 'A', name: 'أ' } } },
-    V: { name: 'ضحية' },
+    A: { name: 'أ', friends: { B: { uid: 'B', name: 'ب' } }, session: sessOf('A') },
+    B: { name: 'ب', friends: { A: { uid: 'A', name: 'أ' } }, session: sessOf('B') },
+    V: { name: 'ضحية', session: sessOf('V') },
   } };
   const W = (rules, uid, writes, root = base) => checkWrite(rules, writes, { uid, root }).ok;
   // 3.3ج-2: الطلب ودليله بوقت الخادم (SV = serverTimestamp كما يكتبه الكود)، والدليل يصلح 30 يوماً
@@ -103,10 +107,10 @@ export function rulesMatrix() {
   // ── 3.3ب-2: الغرف — لا يكتب فيها إلا لاعبوها؛ والمشاهد في خانته؛ والغريب: ينشئ، أو ينضم مضيفاً نفسه، أو ينظّف ──
   const T0 = 1_800_000_000_000;
   // 3.6أ (H3): كل غرفة جديدة بنسخة البروتوكول pv 36، والمنضمّ يكتب نسخته بنفسه
-  const duoWaiting = { cfg: { rows: 4, cols: 4 }, status: 'waiting', p1name: 'أ', p1uid: 'A', p2name: '', p2uid: '', createdAt: T0, move: { key: '', by: 0, seq: 0 }, pv: 36 };
+  const duoWaiting = { cfg: { rows: 4, cols: 4 }, status: 'waiting', p1name: 'أ', p1uid: 'A', p2name: '', p2uid: '', createdAt: T0, move: { key: '', by: 0, seq: 0 }, pv: PV };
   const duoPlaying = { ...duoWaiting, status: 'playing', p2name: 'ب', p2uid: 'B', public: false };
   const lobby = { cfg: { rows: 4, cols: 4 }, status: 'lobby', multi: true, maxPlayers: 3, hostUid: 'A', players: { A: { name: 'أ', num: 1, active: true } },
-    playerCount: 1, turn: 1, move: { key: '', by: 0, seq: 0 }, createdAt: T0, pv: 36 };
+    playerCount: 1, turn: 1, move: { key: '', by: 0, seq: 0 }, createdAt: T0, pv: PV };
   // 3.3ج-6: لكل غرفة عمرها (حديث) — القواعد لا تسمح بالانضمام لغرفة بلا عمر أو عمرها فوق ساعة
   const withRooms = (rooms) => { const b = JSON.parse(JSON.stringify(base)); b.rooms = JSON.parse(JSON.stringify(rooms));
     b.roomAge = Object.fromEntries(Object.keys(rooms).map(c => [c, { t: T0, k: 'f' + c }])); return b; };
@@ -128,7 +132,7 @@ export function rulesMatrix() {
   const withOrphan = withRooms({ '555555': { status: 'finished', dropped2: true } });
   r.ok(RW('A', [['rooms/555555', duoWaiting]], withOrphan) && RW('V', [['rooms/555555', null]], withOrphan), 'عقدة بقايا: لا تُعاد الغرفة فوقها أو لا تُنظَّف');
   // الانضمام الثنائي: أضيف نفسي خصماً لغرفة تنتظر (كما تكتبه المعاملة: الغرفة كاملة)، لا غير
-  const join = (uid) => ({ ...duoWaiting, p2name: 'ب', p2uid: uid, p2pv: 36, status: 'playing', public: false });
+  const join = (uid) => ({ ...duoWaiting, p2name: 'ب', p2uid: uid, p2pv: PV, status: 'playing', public: false });
   r.ok(RW('B', [['rooms/111111', join('B')]], rooms0), 'انضمام ثنائي لغرفة تنتظر مرفوض');
   r.ok(!RW('V', [['rooms/222222', join('V')]], rooms0), 'انضمام لمباراة جارية (لها خصم) قُبل');
   r.ok(!RW('B', [['rooms/111111', join('C')]], rooms0), 'أضفتُ غيري خصماً قُبل');
@@ -137,7 +141,7 @@ export function rulesMatrix() {
   r.ok(!RW('V', [['rooms/111111', null]], rooms0) && !RW('V', [['rooms/111111/status', 'finished']], rooms0) && !RW('V', [['rooms/222222/move', { key: 'x', by: 1, seq: 9 }]], rooms0),
     'غريب يحذف غرفة تنتظر أو ينهيها أو يحرّك في مباراة جارية');
   // الانضمام الجماعي: أضيف نفسي للوبي بمقعد ضمن الحد (كما تكتبه المعاملة)، دون تغيير مضيفه أو حدّه
-  const ljoin = (uid, num = 2, extra = {}) => ({ ...lobby, players: { ...lobby.players, [uid]: { name: 'ب', num, active: true, pv: 36 } }, playerCount: 2, ...extra });
+  const ljoin = (uid, num = 2, extra = {}) => ({ ...lobby, players: { ...lobby.players, [uid]: { name: 'ب', num, active: true, pv: PV } }, playerCount: 2, ...extra });
   r.ok(RW('B', [['rooms/333333', ljoin('B')]], rooms0), 'انضمام للوبي جماعي مرفوض');
   r.ok(!RW('B', [['rooms/333333', ljoin('C')]], rooms0), 'أضفتُ غيري للوبي قُبل');
   r.ok(!RW('B', [['rooms/333333', ljoin('B', 2, { hostUid: 'B' })]], rooms0) && !RW('B', [['rooms/333333', ljoin('B', 2, { maxPlayers: 4 })]], rooms0)
@@ -161,11 +165,17 @@ export function rulesMatrix() {
     r.ok(!RW('A', [['rooms/999999', oldRoom]], rooms0) && !RW('A', [['rooms/999998', oldLobby]], rooms0), '3.6أ: إنشاء غرفة بلا نسخة البروتوكول (صفحة قديمة) قُبل');
     r.ok(!RW('B', [['rooms/111111', { ...join('B'), pv: undefined }]], withRooms({ '111111': oldRoom })) && !RW('B', [['rooms/333333', { ...ljoin('B') }]], withRooms({ '333333': oldLobby })),
       '3.6أ: انضمام لغرفة صفحة قديمة قُبل');
-    r.ok(!RW('A', [['rooms/222222/pv', 37]], rooms0), '3.6أ: نسخة الغرفة تغيّرت بعد إنشائها'); }
+    r.ok(!RW('A', [['rooms/222222/pv', PV + 1]], rooms0), '3.6أ: نسخة الغرفة تغيّرت بعد إنشائها');
+    // 3.6ب: صفحة 3.6أ (pv 36 — لا تكتب الجلسة ولا الأدوات في السجل) لا تنشئ ولا تنضم
+    r.ok(!RW('A', [['rooms/999999', { ...duoWaiting, pv: 36 }]], rooms0) && !RW('A', [['rooms/999998', { ...lobby, pv: 36 }]], rooms0)
+      && !RW('B', [['rooms/111111', { ...join('B'), p2pv: 36 }]], rooms0)
+      && !RW('B', [['rooms/333333', { ...ljoin('B', 2), pv: 36 }]], withRooms({ '333333': { ...lobby, pv: 36 } }))
+      && !RW('B', [['rooms/333333', (() => { const x = ljoin('B'); x.players.B.pv = 36; return x; })()]], rooms0),
+      '3.6ب: صفحة 3.6أ (نسخة 36) أنشأت أو انضمت (أو انضمّ أحد لغرفتها)'); }
   // الجماعي: مقعد المضيف يبقى باسمه ورقمه؛ ولا يغيّر المنضمّ مقعد غيره ولا يضيف مقعداً لغيره
   const lobby2 = { ...lobby, players: { ...lobby.players, C: { name: 'ج', num: 2, active: true } }, playerCount: 2 };
   const rooms2 = withRooms({ '333333': lobby2 });
-  const ljoin2 = (players, extra = {}) => ({ ...lobby2, players: { ...lobby2.players, B: { name: 'ب', num: 3, active: true, pv: 36 }, ...players }, playerCount: 3, ...extra });
+  const ljoin2 = (players, extra = {}) => ({ ...lobby2, players: { ...lobby2.players, B: { name: 'ب', num: 3, active: true, pv: PV }, ...players }, playerCount: 3, ...extra });
   r.ok(RW('B', [['rooms/333333', ljoin2({})]], rooms2), 'انضمام للوبي فيه لاعبان مرفوض');
   r.ok(!RW('B', [['rooms/333333', ljoin2({ A: { name: 'مزوّر', num: 1, active: true } })]], rooms2) && !RW('B', [['rooms/333333', ljoin2({ A: { name: 'أ', num: 3, active: true } })]], rooms2),
     'المنضمّ غيّر اسم المضيف أو رقم مقعده');
@@ -175,12 +185,16 @@ export function rulesMatrix() {
     && !RW('B', [['rooms/333333', ljoin2({ C: { name: 'مزوّر', num: 2, active: true } })]], rooms2), 'المنضمّ غيّر مقعد لاعب آخر (أخرجه/علّقه/سمّاه)');
   r.ok(!RW('B', [['rooms/333333', ljoin2({ V: { name: 'وهمي', num: 4, active: true } }, { maxPlayers: 3 })]], rooms2), 'المنضمّ أضاف مقعداً لغيره');
   const hostGone = withRooms({ '333333': { ...lobby2, players: { C: { name: 'ج', num: 2, active: true } }, playerCount: 1, hostNum: 2 } });
-  r.ok(RW('B', [['rooms/333333', { ...lobby2, players: { C: { name: 'ج', num: 2, active: true }, B: { name: 'ب', num: 1, active: true, pv: 36 } }, playerCount: 2, hostNum: 2 }]], hostGone),
+  r.ok(RW('B', [['rooms/333333', { ...lobby2, players: { C: { name: 'ج', num: 2, active: true }, B: { name: 'ب', num: 1, active: true, pv: PV } }, playerCount: 2, hostNum: 2 }]], hostGone),
     'لوبي غادره مضيفه (المعرّف القديم باقٍ): الانضمام رُفض');
   // أعضاء الغرفة يكتبون مقاعد غيرهم كما يكتبها الكود: بدء المباراة يزيل "منتظر"، وإخراج من نفد وقته أو انقطع
   const playingMulti = withRooms({ '333333': { ...lobby2, status: 'playing', players: { A: { name: 'أ', num: 1, active: true }, C: { name: 'ج', num: 2, active: true, waiting: true } } } });
   // 3.6أ: إخراج غيري "انقطع" بعد نصف مهلة غيابه (away) فقط، و"نفد وقته" بشرط النفاد — لا بلا سبب
-  const playingMultiAway = JSON.parse(JSON.stringify(playingMulti)); playingMultiAway.rooms['333333'].away = { 2: T0 + 60_000 - 11_000 };
+  const playingMultiAway = JSON.parse(JSON.stringify(playingMulti)); playingMultiAway.rooms['333333'].away = { 2: T0 + 60_000 - 31_000 };
+  // 3.6ب (قرار 1): المهلة كاملة 30 ثانية في الجماعي أيضاً — قبلها (كانت تكفي 10، نصف 20) لا يُخرَج
+  const playingMultiAway20 = JSON.parse(JSON.stringify(playingMulti)); playingMultiAway20.rooms['333333'].away = { 2: T0 + 60_000 - 20_000 };
+  r.ok(!RW('A', [['rooms/333333/players/C', { name: 'ج', num: 2, active: false, outReason: 'dropped', outAt: T0 + 60_000 }]], playingMultiAway20),
+    'إخراج غائب جماعي ("انقطع") بعد 20 ثانية قُبل — المهلة 30 للجميع (3.6ب)');
   r.ok(RW('A', [['rooms/333333/players/C', { name: 'ج', num: 2, active: true }]], playingMulti)
     && RW('A', [['rooms/333333/players/C', { name: 'ج', num: 2, active: false, outReason: 'dropped', outAt: T0 + 60_000 }]], playingMultiAway)
     && RW('C', [['rooms/333333/players/C/disconnectedAt', T0]], playingMulti), 'عضو لا يكتب مقعد غيره كما يكتبه الكود (بدء/إخراج بعد غيابه) أو مقعده');
@@ -194,10 +208,10 @@ export function rulesMatrix() {
   r.ok(m('move', { key: 'h_0_0', by: 1, seq: 5, bank: 170.5, nextTurn: 2 }) && !m('move', { key: 'x'.repeat(65), by: 1, seq: 5 }) && !m('move', { key: 'h', by: 1, seq: 5, extra: 1 })
     && !m('move', { key: 'h', by: 9, seq: 5 }), 'الحركة: كما يكتبها الكود رُفضت، أو مفتاح طويل/حقل غريب/لاعب خارج الحد قُبل');
   // 3.6أ: سجل الحركات برقمها — كل رقم مرة واحدة، وصاحب الحركة مقعدُ كاتبها
-  r.ok(m('moves/0001', { key: '__skip__', by: 1, seq: 6, nextTurn: 2 }) && !m('moves/0001', { key: 'h', by: 1, seq: 6, junk: 'x' }), 'سجل الحركات: الصحيح رُفض أو حقل غريب قُبل');
-  r.ok(!m('moves/0001', { key: 'h', by: 2, seq: 6, nextTurn: 1 }), '3.6أ: حركة باسم مقعد غير كاتبها قُبلت');
+  r.ok(m('moves/0001', { key: '__skip__', by: 1, seq: 6, nextTurn: 2, s: SID.A }) && !m('moves/0001', { key: 'h', by: 1, seq: 6, s: SID.A, junk: 'x' }), 'سجل الحركات: الصحيح رُفض أو حقل غريب قُبل');
+  r.ok(!m('moves/0001', { key: 'h', by: 2, seq: 6, nextTurn: 1, s: SID.A }), '3.6أ: حركة باسم مقعد غير كاتبها قُبلت');
   { const had = JSON.parse(JSON.stringify(rooms0)); had.rooms['222222'].moves = { '0000': { key: 'h', by: 1, seq: 1 } };
-    r.ok(!m('moves/0000', { key: 'v', by: 1, seq: 2 }, had) && m('moves/0001', { key: 'v', by: 1, seq: 2 }, had), '3.6أ: حركة كُتبت فوق رقم مأخوذ (أو التالي رُفض)'); }
+    r.ok(!m('moves/0000', { key: 'v', by: 1, seq: 2, s: SID.A }, had) && m('moves/0001', { key: 'v', by: 1, seq: 2, s: SID.A }, had), '3.6أ: حركة كُتبت فوق رقم مأخوذ (أو التالي رُفض)'); }
   r.ok(m('clock', { banks: { 1: 180, 2: 180 }, currentPlayer: 1, turnStartAt: T0 + 60_000, startedAt: T0 + 60_000, budget: { 1: 90000, 2: 90000 } })
     && !m('clock', { banks: { 1: 180 }, currentPlayer: 1, turnStartAt: T0 + 60_000, x: 1 })
     && !m('clock/banks/1', -5) && !m('clock/banks/1', 'كثير'), 'الساعة: الصحيحة رُفضت أو حقل غريب/بنك سالب أو نص قُبل');
@@ -225,11 +239,11 @@ export function rulesMatrix() {
   r.ok(RW('C', [['rooms/333333/players/C/waiting', null]], withRooms({ '333333': { ...lobby2, players: { ...lobby2.players, C: { name: 'ج', num: 2, active: true, waiting: true } } } })),
     'صاحب المقعد لم يحذف حقلاً من مقعده (منتظر)');
   // حدود مفاتيح سجل الحركات والبنوك والقرارات (مفاتيح push ‏20 حرفاً، والأرقام 0..4)
-  r.ok(!m('moves/' + 'x'.repeat(33), { key: 'h', by: 1, seq: 1 }) && !m('clock/banks/12', 5) && !m('approval/decisions/10', 'pending') && m('approval/decisions/0', 'pending'),
+  r.ok(!m('moves/' + 'x'.repeat(33), { key: 'h', by: 1, seq: 1, s: SID.A }) && m('moves/' + 'x'.repeat(32), { key: 'h', by: 1, seq: 1, s: SID.A }) && !m('clock/banks/12', 5) && !m('approval/decisions/10', 'pending') && m('approval/decisions/0', 'pending'),
     'مفتاح طويل في سجل الحركات/البنوك/القرارات قُبل، أو القرار 0 رُفض');
   // لوبي بلا مضيف مسجّل (مشوّه): لا انضمام — كما يفعل الخادم (child(null) خطأ تقييم يرفض)
   const noHostUid = { ...lobby2 }; delete noHostUid.hostUid;
-  r.ok(!RW('B', [['rooms/333333', { ...noHostUid, players: { ...lobby2.players, B: { name: 'ب', num: 3, active: true, pv: 36 } }, playerCount: 3 }]], withRooms({ '333333': noHostUid })),
+  r.ok(!RW('B', [['rooms/333333', { ...noHostUid, players: { ...lobby2.players, B: { name: 'ب', num: 3, active: true, pv: PV } }, playerCount: 3 }]], withRooms({ '333333': noHostUid })),
     'انضمام للوبي بلا مضيف مسجّل قُبل');
   r.ok(m('turn', 2) && !m('turn', 9) && m('leftBy', 2) && m('dropped2', true) && !m('dropped2', 'نعم') && m('abortedBy', 1) && !m('public', 'نعم') && !m('hostNum', 7) && !m('playerCount', 99),
     'حقول الحالة: القيم الصحيحة رُفضت أو قيمة خارج نوعها/حدّها قُبلت');
@@ -237,7 +251,7 @@ export function rulesMatrix() {
   const lobby3 = withRooms({ '333333': { ...lobby, players: { A: { name: 'أ', num: 1 }, B: { name: 'ب', num: 2 }, C: { name: 'ج', num: 3 } }, status: 'playing' } });
   r.ok(RW('B', [['rooms/222222/move', { key: 'h1', by: 2, seq: 3 }], ['rooms/222222/clock/currentPlayer', 1]], rooms0) && RW('A', [['rooms/222222', { ...duoPlaying, status: 'finished', leftBy: 1 }]], rooms0),
     'لاعب الثنائي لا يحرّك أو لا ينهي مباراته');
-  const lobby3away = JSON.parse(JSON.stringify(lobby3)); lobby3away.rooms['333333'].away = { 3: T0 + 60_000 - 10_000 };
+  const lobby3away = JSON.parse(JSON.stringify(lobby3)); lobby3away.rooms['333333'].away = { 3: T0 + 60_000 - 31_000 };
   r.ok(RW('B', [['rooms/333333/players/C', { name: 'ج', num: 3, active: false, outReason: 'dropped' }]], lobby3away) && RW('C', [['rooms/333333/players/C', null], ['rooms/333333/playerCount', 2], ['rooms/333333/hostNum', 1]], lobby3),
     'لاعب جماعي لا يُخرج غيره بعد مهلته أو لا يغادر بكتابة واحدة');
   // (3.6أ — إعادة المراجعة R3: غرفة مباراة جارية لا يحذفها لاعبها؛ المعاملة بذاكرة باردة تُعاد دافئة بعد الرفض — _roomTxnReliably)
@@ -593,7 +607,7 @@ export function rulesMatrix() {
     'الأدوات المتعلَّمة و"قرأتُ حتى": المكتوب الحقيقي رُفض، أو قيمة غير "نعم" أو مفتاح فوق الحدّ قُبل');
   // الغرف: رقم الغرفة ومعرّف المقعد والمشاهد بحدّها، والإعدادات بحقليها
   const U128 = 'u'.repeat(128), U129 = 'u'.repeat(129);
-  const lj = (u) => ({ ...lobby, players: { ...lobby.players, [u]: { name: 'ب', num: 2, active: true, pv: 36 } }, playerCount: 2 });
+  const lj = (u) => ({ ...lobby, players: { ...lobby.players, [u]: { name: 'ب', num: 2, active: true, pv: PV } }, playerCount: 2 });
   r.ok(RW('A', [['rooms/' + '1'.repeat(16), duoWaiting]], rooms0) && !RW('A', [['rooms/' + '1'.repeat(17), duoWaiting]], rooms0)
     && !RW('A', [['rooms/999999', { ...duoWaiting, cfg: { rows: 4 } }]], rooms0) && !RW('A', [['rooms/999999', { ...duoWaiting, cfg: 'x'.repeat(5000) }]], rooms0)
     && RW(U128, [['rooms/333333', lj(U128)]], rooms0) && !RW(U129, [['rooms/333333', lj(U129)]], rooms0)
@@ -686,7 +700,7 @@ export function rulesMatrix() {
     r.ok(X('V', [['rooms/484848', null], ['roomAge/484848', null]]) && X('V', [['rooms/484848', null], ['roomAge/484848', null], ['ageList/old484848', null], ['ageCode/old484848', null]]),
       '5ب: غرفة عمرها أقدم من ساعة لا تُمحى لأن وقت إنشائها دُفع للأمام');
     // (مراجعة L3) المنضمّ للوبي عام لا يخفيه (لا يغيّر "عامة")
-    const withV = (pub) => ({ ...pubLobby, ...(pub === undefined ? {} : { public: pub }), players: { ...pubLobby.players, V: { name: 'ض', num: 2, active: true, pv: 36 } }, playerCount: 2 });
+    const withV = (pub) => ({ ...pubLobby, ...(pub === undefined ? {} : { public: pub }), players: { ...pubLobby.players, V: { name: 'ض', num: 2, active: true, pv: PV } }, playerCount: 2 });
     r.ok(X('V', [['rooms/333333', withV()]]) && !X('V', [['rooms/333333', withV(false)]]),
       '5ب: الانضمام للوبي عام رُفض، أو قُبل مع إخفائه (public:false)');
     // الأعمار: يكتبها لاعب في الغرفة بوقت الخادم؛ وتُمحى فقط مع غرفتها أو بعدها
@@ -782,8 +796,8 @@ export function rulesMatrix() {
   // ── 3.3ج-6 (مراجعة L3): لا انضمام لغرفة عمرها فوق ساعة أو بلا عمر — رقمها يصير يُقرأ بعد الساعة، فلا يدخلها من عرفه ──
   {
     const NOWX = T0 + 60_000, HOUR = 3_600_000;
-    const joinDuo = { ...duoWaiting, status: 'playing', p2uid: 'V', p2name: 'ض', p2pv: 36 };
-    const joinLobby = { ...lobby, players: { ...lobby.players, V: { name: 'ض', num: 2, active: true, pv: 36 } }, playerCount: 2 };
+    const joinDuo = { ...duoWaiting, status: 'playing', p2uid: 'V', p2name: 'ض', p2pv: PV };
+    const joinLobby = { ...lobby, players: { ...lobby.players, V: { name: 'ض', num: 2, active: true, pv: PV } }, playerCount: 2 };
     const at = (t) => { const b = withRooms({ '111111': duoWaiting, '333333': lobby });
       if (t === null) b.roomAge = {}; else b.roomAge = { '111111': { t, k: 'a' }, '333333': { t, k: 'b' } }; return b; };
     const J = (root, code, room) => checkWrite(NEW, [['rooms/' + code, room]], { uid: 'V', root, now: NOWX }).ok;
@@ -874,14 +888,15 @@ const sweepBase = () => {
           multi: { history: { [T - 5000]: { rank: 1, players: 3, score: 5 } } }, currentStreak: 1 },
         achievements: { first_win: { unlockedAt: T - 1000 } },
         matchHistory: { m1: { mode: 'ai', result: 'win', myScore: 5, oppScore: 4, vs: 'الكمبيوتر', grid: '4x4', duration: 60, ts: T - 1000 } },
-        presence: { state: 'online', lastSeen: T - 1000, by: 'abc:online' } },
+        presence: { state: 'online', lastSeen: T - 1000, by: 'abc:online' },
+        session: { id: 'sessA0001', t: T - 1000 }, match: { c: 'R1', s: 1, m: false, h: String(T - 5000), k: 'o', o: 'B', t: T - 1000 } },
       B: { uid: 'B', name: 'ب', friends: { A: { uid: 'A', name: 'أ', photo: '', since: T - 1e6 } }, sentRequests: { A: T - 1e9 } },
       C: { uid: 'C', name: 'ج', sentRequests: { A: T - 1000 } },
     },
     profiles: { A: { name: 'أ', photo: '', xp: 100 }, B: { name: 'ب', photo: '', xp: 0 } },
     chats: { A_B: { m1: { fromUid: 'A', fromName: 'أ', text: 'هلا', ts: T - 1000, status: 'sent' } } },
     rooms: {
-      R1: { status: 'playing', cfg: { rows: 4, cols: 4 }, p1uid: 'A', p1name: 'أ', p2uid: 'B', p2name: 'ب', createdAt: T - 1e5, public: false,
+      R1: { status: 'playing', cfg: { rows: 4, cols: 4 }, p1uid: 'A', p1name: 'أ', p2uid: 'B', p2name: 'ب', createdAt: T - 1e5, public: false, pv: PV, p2pv: PV,
         turn: 1, move: { key: 'h_0_0', by: 1, seq: 1 }, moves: { m1: { key: 'h_0_0', by: 1, seq: 1 } }, elementMap: { '0,0': 'gem' },
         clock: { banks: { 1: 100, 2: 100 }, currentPlayer: 1, turnStartAt: T - 1000 }, signals: { restart: 1, ts: T - 1000 },
         bankUpdate: { player: 1, bank: 90, seq: 1, by: 1 }, spectators: { C: { name: 'ج', at: T - 1000 } } },
@@ -952,7 +967,8 @@ export function rulesShapeSweep() {
   const legit = [
     ['A', 'users/A/presence', { state: 'playing', lastSeen: T, by: 'abc:playing' }], ['A', 'users/A/learnedPowers/time_extend', true],
     ['A', 'users/A/name', 'اسم جديد'], ['A', 'users/A/lastSeen', T], ['A', 'users/A/lastRead/A_B', T],
-    ['A', 'rooms/R1/moves/m2', { key: 'v_1_1', by: 1, seq: 2, bank: 90, nextTurn: 2 }], ['B', 'rooms/R1/clock', { banks: { 1: 90, 2: 100 }, currentPlayer: 2, turnStartAt: T }],
+    ['A', 'rooms/R1/moves/m2', { key: 'v_1_1', by: 1, seq: 2, bank: 90, nextTurn: 2, s: 'sessA0001' }], ['A', 'rooms/R1/moves/m3', { key: '__pw__', by: 1, seq: 3, s: 'sessA0001', pw: 'water' }],
+    ['A', 'users/A/session', { id: 'sessA0002', t: T }], ['A', 'users/A/match', { c: 'R1', s: 1, m: false, h: String(T), k: 'o', o: 'B', t: T }], ['B', 'rooms/R1/clock', { banks: { 1: 90, 2: 100 }, currentPlayer: 2, turnStartAt: T }],
     ['A', 'rooms/R1/elementMap', { '0,0': 'water', '1,2': 'gem' }], ['B', 'rooms/R1/signals', { restart: 2, ts: T }],
     ['C', 'rooms/R1/spectators/C', { name: 'ج', at: T }], ['B', 'rooms/M1/players/B/disconnectedAt', T],
     ['A', 'rooms/M1/approval/decisions/1', 'rejected'], ['B', 'chats/A_B/m1/status', 'read'],
@@ -978,13 +994,11 @@ const risky36 = {};
 for (const k of ['1', '2', '3', '4']) {
   const aw = `${RR36}.child('away').child('${k}')`, bud = `${RR36}.child('clock').child('budget').child('${k}')`, el = `(now - ${aw}.val())`;
   const why = '3.6أ: away.isNumber() (وbudget.isNumber()) قبلها في الشرط نفسه';
-  for (const half of [false, true]) {
-    const x = half ? ' * 2' : '';
-    risky36[`/rooms/$code/result/.validate|${el}${x} >= 30000`] = why;
-    risky36[`/rooms/$code/result/.validate|${el}${x} >= 20000`] = why;
-    risky36[`/rooms/$code/result/.validate|${el}${x} >= ${bud}.val()`] = why;
+  // 3.6ب: المهلة كاملة (30 للجميع، أو الرصيد إن قلّ) — لا نصفها ولا 20 للجماعي
+  for (const x of [' >= 30000', ` >= ${bud}.val()`]) {
+    risky36[`/rooms/$code/result/.validate|${el}${x}`] = why;
+    risky36[`/rooms/$code/players/$uid/.validate|${el}${x}`] = why;
   }
-  for (const x of [' * 2 >= 20000', ` * 2 >= ${bud}.val()`]) risky36[`/rooms/$code/players/$uid/.validate|${el}${x}`] = why;
   // المراجعة #1: لا غياب لمن نبض بعد علامته — t.isNumber() يسارها (|| قصيرة) وaway.isNumber() قبلها في الشرط نفسه
   const after = `root.child('live').child($code).child('${k}').child('t').val() < ${aw}.val()`;
   risky36[`/rooms/$code/result/.validate|${after}`] = '3.6أ (المراجعة #1): live t.isNumber() يسارها وaway.isNumber() قبلها';
@@ -1068,18 +1082,19 @@ export function rules36() {
   const NOW = 1_900_000_000_000;
   const T = (uid, writes, root, now = NOW) => checkWrite(NEW, writes, { uid, root, now }).ok;
   const mk = ({ clock = {}, live = undefined, away = undefined, status = 'playing', extra = {} } = {}) => {
-    const room = { cfg: { rows: 4, cols: 4 }, status, p1name: 'أ', p1uid: 'A', p2name: 'ب', p2uid: 'B', createdAt: NOW - 60_000, public: false,
+    const room = { cfg: { rows: 4, cols: 4 }, status, p1name: 'أ', p1uid: 'A', p2name: 'ب', p2uid: 'B', createdAt: NOW - 60_000, public: false, pv: PV, p2pv: PV,
       move: { key: '', by: 0, seq: 0 },
       clock: { banks: { 1: 180, 2: 180 }, currentPlayer: 1, turnStartAt: NOW - 5000, startedAt: NOW - 30_000, budget: { 1: 90000, 2: 90000 }, ...clock }, ...extra };
     if (away) room.away = away;
-    return { rooms: { R1: room }, live: { R1: live === undefined ? { 1: { t: NOW - 1000, s: 'a' }, 2: { t: NOW - 1000, s: 'b' } } : live } };
+    return { users: { A: { session: sessOf('A') }, B: { session: sessOf('B') }, V: { session: sessOf('V') } },
+      rooms: { R1: room }, live: { R1: live === undefined ? { 1: { t: NOW - 1000, s: SID.A }, 2: { t: NOW - 1000, s: SID.B } } : live } };
   };
   const fin = (res) => [['rooms/R1/result', { at: NOW, ...res }], ['rooms/R1/status', 'finished']];
   // ── النبض ──
   const base = mk();
-  r.ok(T('A', [['live/R1/1', { t: NOW, s: 'sess' }]], base) && T('B', [['live/R1/2', { t: NOW, s: 'sess' }]], base), 'نبض صاحب المقعد مرفوض');
+  r.ok(T('A', [['live/R1/1', { t: NOW, s: SID.A }]], base) && T('B', [['live/R1/2', { t: NOW, s: SID.B }]], base), 'نبض صاحب المقعد مرفوض');
   r.ok(!T('A', [['live/R1/2', { t: NOW, s: 'x' }]], base) && !T('V', [['live/R1/1', { t: NOW, s: 'x' }]], base), 'نبض باسم مقعد غيري (أو من غريب) قُبل');
-  r.ok(!T('A', [['live/R1/1', { t: NOW - 60_000, s: 'x' }]], base) && !T('A', [['live/R1/1', { t: NOW, s: 'x', junk: 1 }]], base)
+  r.ok(!T('A', [['live/R1/1', { t: NOW - 60_000, s: SID.A }]], base) && !T('A', [['live/R1/1', { t: NOW, s: SID.A, junk: 1 }]], base)
     && !T('A', [['live/R1/1', { t: NOW, s: 'x'.repeat(33) }]], base), 'نبض بوقت ليس وقت الخادم أو بحقل غريب أو معرّف طويل قُبل');
   r.ok(T('A', [['live/R1/1', null]], base) && !T('V', [['live/R1', null]], base) && !T('V', [['live/R1/2', null]], base), 'محو نبضي رُفض، أو غريب محا نبض غرفة قائمة');
   const finished = mk({ status: 'finished' });
@@ -1118,7 +1133,7 @@ export function rules36() {
     'تهيئة الساعة برصيد 90 ثانية رُفضت (أو برصيد آخر قُبلت)');
   r.ok(!T('A', [['rooms/R1/clock/startedAt', NOW]], base), 'بدء المباراة يُعاد كتابته');
   // ── النتيجة ──
-  r.ok(T('B', fin({ reason: 'resign', by: 2, loser: 2, winner: 1 }), base) && !T('A', fin({ reason: 'resign', by: 1, loser: 2 }), base), 'انسحاب صاحبه رُفض، أو انسحاب باسم غيره قُبل');
+  r.ok(T('B', fin({ reason: 'resign', by: 2, loser: 2, winner: 1, s: SID.B }), base) && !T('A', fin({ reason: 'resign', by: 1, loser: 2, s: SID.A }), base), 'انسحاب صاحبه رُفض، أو انسحاب باسم غيره قُبل');
   r.ok(!T('B', [['rooms/R1/result', { reason: 'resign', by: 2, loser: 2, at: NOW }]], base), 'نتيجة بلا "منتهية" معها قُبلت');
   r.ok(!T('A', fin({ reason: 'natural', by: 2 }), base) && !T('A', [['rooms/R1/result', { reason: 'natural', by: 1, at: NOW - 1 }], ['rooms/R1/status', 'finished']], base), 'نتيجة باسم مقعد غير كاتبها، أو بوقت غير وقت الخادم، قُبلت');
   // (الغائب بلا نبض بعد علامته: نبضه ممحو أو أقدم منها)
@@ -1128,9 +1143,12 @@ export function rules36() {
   r.ok(T('A', fin({ reason: 'absence', by: 1, loser: 2 }), mk({ away: { 2: NOW - 11_000 }, clock: { budget: { 1: 90000, 2: 10_000 } }, live: { 1: { t: NOW - 1000, s: 'a' } } })), 'المهلة الفعلية (رصيد أقل من المهلة) لم تُحترم');
   r.ok(!T('B', fin({ reason: 'absence', by: 2, loser: 2 }), mk({ away: { 2: NOW - 31_000 } })) && !T('A', fin({ reason: 'absence', by: 1, loser: 2 }), base),
     'غياب يعلنه الغائب نفسه، أو بلا علامة غياب، قُبل');
-  r.ok(T('A', fin({ reason: 'declare', by: 1, loser: 2 }), mk({ away: { 2: NOW - 16_000 }, live: { 1: { t: NOW - 1000, s: 'a' } } })) && !T('A', fin({ reason: 'declare', by: 1, loser: 2 }), mk({ away: { 2: NOW - 14_000 }, live: { 1: { t: NOW - 1000, s: 'a' } } }))
-    && T('A', fin({ reason: 'declare', by: 1, loser: 2 }), mk({ away: { 2: NOW - 6000 }, clock: { budget: { 1: 90000, 2: 10_000 } }, live: { 1: { t: NOW - 1000, s: 'a' } } })),
-    '"أعلن النتيجة الآن": بعد نصف المهلة الفعلية رُفض، أو قبله قُبل');
+  // 3.6ب (قرار 3، 2026-12-12): لا "أعلن النتيجة الآن" — سبب "declare" مرفوض في كل حال، والغياب لا يُقبل قبل المهلة الفعلية كاملة
+  r.ok(!T('A', fin({ reason: 'declare', by: 1, loser: 2 }), mk({ away: { 2: NOW - 16_000 }, live: { 1: { t: NOW - 1000, s: 'a' } } }))
+    && !T('A', fin({ reason: 'declare', by: 1, loser: 2 }), mk({ away: { 2: NOW - 40_000 }, live: { 1: { t: NOW - 1000, s: 'a' } } }))
+    && !T('A', fin({ reason: 'absence', by: 1, loser: 2 }), mk({ away: { 2: NOW - 16_000 }, live: { 1: { t: NOW - 1000, s: 'a' } } }))
+    && !T('A', fin({ reason: 'absence', by: 1, loser: 2 }), mk({ away: { 2: NOW - 6000 }, clock: { budget: { 1: 90000, 2: 10_000 } }, live: { 1: { t: NOW - 1000, s: 'a' } } })),
+    'نتيجة "أعلن الآن" (declare) قُبلت، أو غياب قبل مهلته الفعلية كاملة (3.6ب: بلا زر)');
   const exp = (o) => mk({ clock: { currentPlayer: 2, turnStartAt: NOW - 7000, banks: { 1: 180, 2: 6 }, ...o.clock }, live: o.live || { 1: { t: NOW - 500, s: 'a' }, 2: { t: NOW - 500, s: 'b' } } });
   r.ok(T('A', fin({ reason: 'timeout', by: 1, loser: 2 }), exp({})) && T('B', fin({ reason: 'timeout', by: 2, loser: 2 }), exp({})), 'نفاد وقت حقيقي (صاحبه حاضر) رُفض');
   r.ok(!T('A', fin({ reason: 'timeout', by: 1, loser: 2 }), exp({ live: { 1: { t: NOW, s: 'a' }, 2: { t: NOW - 2000, s: 'b' } } })), 'نفاد وقت وصاحبه غاب قبله (آخر نبض قبل النفاد) قُبل');
@@ -1146,8 +1164,8 @@ export function rules36() {
   r.ok(!T('A', [['rooms/R1/status', 'finished']], base) && T('A', [['rooms/R1/status', 'finished'], ['rooms/R1/abortedBy', 1]], base)
     && T('A', [['rooms/R1/status', 'finished']], noClock), 'إنهاء ثنائية بدأت بلا نتيجة قُبل (أو إلغاء قبل البدء رُفض)');
   // ── startedWith (M7): مرة واحدة، وكل مدخل لجالس فعلي بمقعده؛ ومن أُزيل مقعده لحظة البدء يستعيده برقمه وحده ──
-  const lob = { rooms: { M1: { cfg: { rows: 4, cols: 4 }, status: 'lobby', multi: true, maxPlayers: 3, hostUid: 'A', pv: 36, createdAt: NOW - 60_000, turn: 1,
-    move: { key: '', by: 0, seq: 0 }, playerCount: 2, players: { A: { name: 'أ', num: 1, active: true }, B: { name: 'ب', num: 2, active: true, pv: 36 } } } } };
+  const lob = { rooms: { M1: { cfg: { rows: 4, cols: 4 }, status: 'lobby', multi: true, maxPlayers: 3, hostUid: 'A', pv: PV, createdAt: NOW - 60_000, turn: 1,
+    move: { key: '', by: 0, seq: 0 }, playerCount: 2, players: { A: { name: 'أ', num: 1, active: true }, B: { name: 'ب', num: 2, active: true, pv: PV } } } } };
   const start = (sw) => [['rooms/M1/status', 'playing'], ['rooms/M1/startedWith', sw]];
   r.ok(T('A', start({ A: 1, B: 2 }), lob), 'بدء مع startedWith للجالسين رُفض');
   r.ok(!T('A', start({ A: 1, B: 2, X: 3 }), lob) && !T('A', start({ A: 1, B: 3 }), lob), 'startedWith بغريب أو برقم غير مقعده قُبل');
@@ -1157,8 +1175,8 @@ export function rules36() {
   r.ok(T('B', [['rooms/M1/players/B', { name: 'ب', num: 2, active: true }]], lost) && !T('B', [['rooms/M1/players/B', { name: 'ب', num: 3, active: true }]], lost)
     && !T('X', [['rooms/M1/players/X', { name: 'س', num: 3, active: true }]], lost), 'استعادة المقعد برقمه رُفضت، أو برقم آخر (أو لغريب) قُبلت');
   // ── سجل الحركات: لا حركة بعد النهاية — إلا الأخيرة مع نتيجتها ──
-  r.ok(T('A', [['rooms/R1/moves/0003', { key: 'h', by: 1, seq: 1 }], ...fin({ reason: 'natural', by: 1, scores: { 1: 5, 2: 4 } })], base)
-    && !T('A', [['rooms/R1/moves/0003', { key: 'h', by: 1, seq: 1 }]], done), 'الحركة الأخيرة مع نتيجتها رُفضت، أو حركة بعد النهاية قُبلت');
+  r.ok(T('A', [['rooms/R1/moves/0003', { key: 'h', by: 1, seq: 1, s: SID.A }], ...fin({ reason: 'natural', by: 1, scores: { 1: 5, 2: 4 } })], base)
+    && !T('A', [['rooms/R1/moves/0003', { key: 'h', by: 1, seq: 1, s: SID.A }]], done), 'الحركة الأخيرة مع نتيجتها رُفضت، أو حركة بعد النهاية قُبلت');
   return r;
 }
 
@@ -1169,13 +1187,14 @@ export function rules36Review() {
   try { NEW = load(RULES_FILE); } catch (e) { r.ok(false, 'database.rules.json: ' + e.message); return r; }
   const NOW = 1_900_000_000_000;
   const T = (uid, writes, root, now = NOW) => checkWrite(NEW, writes, { uid, root, now }).ok;
-  const L1 = { 1: { t: NOW - 500, s: 'a' } }, L12 = { 1: { t: NOW - 500, s: 'a' }, 2: { t: NOW - 500, s: 'b' } };
+  const L1 = { 1: { t: NOW - 500, s: SID.A } }, L12 = { 1: { t: NOW - 500, s: SID.A }, 2: { t: NOW - 500, s: SID.B } };
+  const U = { A: { session: sessOf('A') }, B: { session: sessOf('B') }, C: { session: sessOf('C') } };
   const mk = ({ clock = {}, live = L12, away, status = 'playing', extra = {} } = {}) => {
-    const room = { cfg: { rows: 4, cols: 4 }, status, p1name: 'أ', p1uid: 'A', p2name: 'ب', p2uid: 'B', createdAt: NOW - 60_000, public: false, pv: 36, p2pv: 36,
+    const room = { cfg: { rows: 4, cols: 4 }, status, p1name: 'أ', p1uid: 'A', p2name: 'ب', p2uid: 'B', createdAt: NOW - 60_000, public: false, pv: PV, p2pv: PV,
       move: { key: '', by: 0, seq: 0 }, turn: 1,
       clock: { banks: { 1: 180, 2: 180 }, currentPlayer: 1, turnStartAt: NOW - 5000, startedAt: NOW - 30_000, budget: { 1: 90000, 2: 90000 }, ...clock }, ...extra };
     if (away) room.away = away;
-    return { rooms: { R1: room }, live: { R1: live } };
+    return { users: U, rooms: { R1: room }, live: { R1: live } };
   };
   const fin = (res) => [['rooms/R1/result', { at: NOW, ...res }], ['rooms/R1/status', 'finished']];
   const base = mk();
@@ -1215,7 +1234,7 @@ export function rules36Review() {
   r.ok(!T('B', [['rooms/R1/away/2', null], ['rooms/R1/clock/budget/2', 90000 - 17_500]], mk({ clock: { currentPlayer: 2, pausedAt: NOW - 8000 }, away: { 2: NOW - 20_000 } })),
     'عودة صاحب الدور الموقوف بلا استئناف ساعته (تبقى موقوفة) قُبلت');
   const aw2 = mk({ away: { 2: NOW - 5000 }, live: L1 });
-  const mv = (o) => [['rooms/R1/moves/0004', { key: 'h1', by: 1, seq: 4 }], ['rooms/R1/turn', 2], ['rooms/R1/clock/currentPlayer', 2], ['rooms/R1/clock/turnStartAt', NOW], ['rooms/R1/clock/banks/1', 170], ...o];
+  const mv = (o) => [['rooms/R1/moves/0004', { key: 'h1', by: 1, seq: 4, s: SID.A }], ['rooms/R1/turn', 2], ['rooms/R1/clock/currentPlayer', 2], ['rooms/R1/clock/turnStartAt', NOW], ['rooms/R1/clock/banks/1', 170], ...o];
   r.ok(T('A', mv([['rooms/R1/clock/pausedAt', NOW]]), aw2) && !T('A', mv([]), aw2), 'نقل الدور لغائب: بإيقاف ساعته رُفض، أو بلا إيقاف قُبل');
   r.ok(!T('A', [['rooms/R1/away/2', NOW]], mk({ clock: { currentPlayer: 2 }, live: L1 })), 'غياب صاحب الدور بلا إيقاف ساعته قُبل');
   // #8 العودة من غياب أوقف ساعته (pausedAt = away): تدفع ثواني الاكتشاف (9) فوق الغياب؛ الدور الذي وصله وهو غائب لا يدفعها
@@ -1226,20 +1245,97 @@ export function rules36Review() {
   const later = mk({ clock: { currentPlayer: 2, pausedAt: NOW - 8000 }, away: { 2: NOW - 20_000 } });
   r.ok(T('B', ret(90000 - 17_500), later) && !T('B', ret(90000 - 26_500), later), 'دورٌ وصله وهو غائب: خصم الغياب وحده رُفض، أو زيدت ثواني الاكتشاف');
   // #4 الجماعي: رقم المقعد ثابت، والخارج لا يعود، ولا يكتب حركة، وسجل البدء باقٍ
-  const M = (players = {}) => ({ rooms: { M1: { cfg: { rows: 4, cols: 4 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'A', pv: 36, createdAt: NOW - 60_000, turn: 1,
+  const M = (players = {}) => ({ users: U, rooms: { M1: { cfg: { rows: 4, cols: 4 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'A', pv: PV, createdAt: NOW - 60_000, turn: 1,
     move: { key: '', by: 0, seq: 0 }, playerCount: 3, startedWith: { A: 1, B: 2, C: 3 },
-    players: { A: { name: 'a', num: 1, active: true }, B: { name: 'b', num: 2, active: true, pv: 36 }, C: { name: 'c', num: 3, active: true, pv: 36 }, ...players },
+    players: { A: { name: 'a', num: 1, active: true }, B: { name: 'b', num: 2, active: true, pv: PV }, C: { name: 'c', num: 3, active: true, pv: PV }, ...players },
     clock: { banks: { 1: 180, 2: 180, 3: 180 }, currentPlayer: 1, turnStartAt: NOW - 5000, startedAt: NOW - 30_000, budget: { 1: 90000, 2: 90000, 3: 90000 } } } },
     live: { M1: { 1: { t: NOW - 1000, s: 'a' }, 2: { t: NOW - 1000, s: 'b' }, 3: { t: NOW - 1000, s: 'c' } } } });
   r.ok(!T('C', [['rooms/M1/players/C/num', 1]], M()), 'تغيير رقم مقعدي في مباراة جارية قُبل');
   const outC = M({ C: { name: 'c', num: 3, active: false, outReason: 'dropped', outAt: NOW - 5000 } });
   r.ok(!T('C', [['rooms/M1/players/C/active', true], ['rooms/M1/players/C/outReason', null]], outC)
-    && !T('C', [['rooms/M1/moves/0009', { key: 'h2', by: 3, seq: 9 }]], outC), 'الخارج يعود نشطاً أو يكتب حركة');
-  r.ok(T('A', [['rooms/M1/moves/0009', { key: 'h2', by: 1, seq: 9 }]], outC), 'حركة النشط رُفضت');
+    && !T('C', [['rooms/M1/moves/0009', { key: 'h2', by: 3, seq: 9, s: SID.C }]], outC), 'الخارج يعود نشطاً أو يكتب حركة');
+  r.ok(T('A', [['rooms/M1/moves/0009', { key: 'h2', by: 1, seq: 9, s: SID.A }]], outC), 'حركة النشط رُفضت');
   r.ok(!T('C', [['rooms/M1/startedWith', null]], M()), 'محو سجل البدء قُبل');
   const mb = M(); mb.rooms.M1.away = { 2: NOW - 21_000 }; mb.live.M1['2'] = { t: NOW - 300, s: 'b' };
   r.ok(!T('A', [['rooms/M1/players/B/active', false], ['rooms/M1/players/B/outReason', 'dropped'], ['rooms/M1/players/B/outAt', NOW]], mb), 'إخراج لاعب ("انقطع") نبض بعد علامة غيابه قُبل');
   return r;
 }
 
-export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics, rules36, rules36Review];
+// ── 3.6ب: الجلسة الواحدة (3.9) ومؤشر المباراة (قرار 5 و1.18) والأدوات في السجل، ونسخة البروتوكول 37 ──
+export function rules36b() {
+  const r = checker('3.6ب: الجلسة لصاحبها بوقت الخادم، والنبض والحركة بمعرّفها وحده (الصفحة التي فقدتها لا تكتب)، ومؤشر المباراة والخسارة المؤقتة بحقولهما، والأداة في السجل، وغرف 3.6أ الجارية تكمل');
+  let NEW;
+  try { NEW = load(RULES_FILE); } catch (e) { r.ok(false, 'database.rules.json: ' + e.message); return r; }
+  const NOW = 1_900_000_000_000;
+  const T = (uid, writes, root, now = NOW) => checkWrite(NEW, writes, { uid, root, now }).ok;
+  const mk = ({ pv = PV, sessA = SID.A } = {}) => ({
+    users: { A: { session: sessA == null ? undefined : { id: sessA, t: NOW - 5000 } }, B: { session: sessOf('B') } },
+    rooms: { R1: { cfg: { rows: 4, cols: 4 }, status: 'playing', p1name: 'أ', p1uid: 'A', p2name: 'ب', p2uid: 'B', createdAt: NOW - 60_000, public: false, pv, p2pv: pv,
+      move: { key: '', by: 0, seq: 0 }, turn: 1,
+      clock: { banks: { 1: 180, 2: 180 }, currentPlayer: 1, turnStartAt: NOW - 5000, startedAt: NOW - 30_000, budget: { 1: 90000, 2: 90000 } } } },
+    live: { R1: { 1: { t: NOW - 1000, s: SID.A }, 2: { t: NOW - 1000, s: SID.B } } },
+  });
+  const base = mk();
+  // ── الجلسة: users/<أنا>/session = { id (8..32)، t: وقت الخادم } ──
+  r.ok(T('A', [['users/A/session', { id: 'newpage001', t: NOW }]], base), 'أخذ الجلسة (معرّف الصفحة بوقت الخادم) رُفض');
+  r.ok(!T('B', [['users/A/session', { id: 'newpage001', t: NOW }]], base) && !T(null, [['users/A/session', { id: 'newpage001', t: NOW }]], base),
+    'غيري (أو زائر) أخذ جلستي');
+  r.ok(!T('A', [['users/A/session', { id: 'short', t: NOW }]], base) && !T('A', [['users/A/session', { id: 'x'.repeat(33), t: NOW }]], base)
+    && !T('A', [['users/A/session', { id: 'newpage001', t: NOW - 1000 }]], base) && !T('A', [['users/A/session', { id: 'newpage001' }]], base)
+    && !T('A', [['users/A/session', { id: 'newpage001', t: NOW, x: 1 }]], base) && !T('A', [['users/A/session', { id: 12345678, t: NOW }]], base),
+    'جلسة بمعرّف قصير/طويل/ليس نصاً، أو بوقت ليس وقت الخادم، أو ناقصة، أو بحقل غريب — قُبلت');
+  // ── الحركة: بمعرّف الجلسة الحالية وحده ──
+  r.ok(T('A', [['rooms/R1/moves/0000', { key: 'h', by: 1, seq: 1, s: SID.A }]], base), 'حركة بمعرّف جلستي رُفضت');
+  r.ok(!T('A', [['rooms/R1/moves/0000', { key: 'h', by: 1, seq: 1 }]], base) && !T('A', [['rooms/R1/moves/0000', { key: 'h', by: 1, seq: 1, s: 'oldpage01' }]], base)
+    && !T('A', [['rooms/R1/moves/0000', { key: 'h', by: 1, seq: 1, s: SID.B }]], base),
+    'حركة بلا معرّف الجلسة، أو من صفحة فقدتها (معرّف قديم)، أو بمعرّف غيري — قُبلت');
+  r.ok(!T('A', [['rooms/R1/moves/0000', { key: 'h', by: 1, seq: 1 }]], mk({ sessA: null })) && !T('A', [['rooms/R1/moves/0000', { key: 'h', by: 1, seq: 1, s: SID.A }]], mk({ sessA: null })),
+    'حركة بلا جلسة مكتوبة قُبلت (null === null)');
+  r.ok(!T('A', [['rooms/R1/moves/0000', { key: 'h', by: 1, seq: 1, s: 'x'.repeat(33) }]], mk({ sessA: 'x'.repeat(33) })), 'معرّف جلسة في الحركة أطول من 32 قُبل');
+  // ── النبض: بمعرّف الجلسة الحالية وحده ──
+  r.ok(T('A', [['live/R1/1', { t: NOW, s: SID.A }]], base) && !T('A', [['live/R1/1', { t: NOW, s: 'oldpage01' }]], base)
+    && !T('A', [['live/R1/1', { t: NOW, s: SID.A }]], mk({ sessA: 'newpage01' })),
+    'النبض: بمعرّف جلستي رُفض، أو من صفحة فقدت الجلسة قُبل');
+  r.ok(T('A', [['live/R1/1', null]], mk({ sessA: 'newpage01' })), 'محو نبضي (أمر انقطاع صفحة قديمة — الصفحات تعيده) رُفض');
+  // ── غرف 3.6أ الجارية لحظة النشر (pv 36): تكمل بلا شرط الجلسة حتى تنتهي ──
+  const old = mk({ pv: 36, sessA: null });
+  r.ok(T('A', [['rooms/R1/moves/0000', { key: 'h', by: 1, seq: 1 }]], old) && T('A', [['live/R1/1', { t: NOW, s: 'anypage1' }]], old),
+    'غرفة 3.6أ جارية (pv 36): حركتها أو نبضها بلا جلسة رُفض');
+  // ── الأداة في السجل (__pw__): الاستعمال والشراء بقيمها فقط ──
+  const pw = (v, key = '__pw__') => T('A', [['rooms/R1/moves/0000', { key, by: 1, seq: 1, s: SID.A, pw: v }]], base);
+  r.ok(pw('water') && pw('time_reduce') && pw('+time_reduce'), 'سجل الأداة (سمكة / قصّ وقت / شراء) رُفض');
+  r.ok(!pw('gem') && !pw('+water_x') && !pw(5) && !pw('water', 'h_0_0'), 'أداة مجهولة، أو أداة مع خط، قُبلت');
+  // ── مؤشر المباراة والخسارة المؤقتة (كتابة واحدة) ──
+  const ptr = { c: 'R1', s: 1, m: false, h: String(NOW), k: 'o', o: 'B', t: NOW };
+  const start = [['users/A/match', ptr], ['users/A/stats/online/B/name', 'ب'], ['users/A/stats/online/B/history/' + NOW, { r: 'l' }]];
+  r.ok(T('A', start, base) && T('A', [['users/A/match', { c: 'M1', s: 3, m: true, h: String(NOW), k: 'm', t: NOW }], ['users/A/stats/multi/history/' + NOW, { rank: 3, players: 3, score: 0 }]], base)
+    && T('A', [['users/A/match', { c: 'R1', s: 2, m: false, h: String(NOW), t: NOW }]], base), 'المؤشر مع الخسارة المؤقتة (ثنائي/جماعي) أو وحده رُفض');
+  r.ok(!T('B', [['users/A/match', ptr]], base), 'غيري كتب مؤشر مباراتي');
+  const bad = (o) => !T('A', [['users/A/match', { ...ptr, ...o }]], base);
+  r.ok(bad({ t: NOW - 1 }) && bad({ s: 0 }) && bad({ s: 5 }) && bad({ c: 'x'.repeat(17) }) && bad({ c: '' }) && bad({ h: 'x'.repeat(16) }) && bad({ k: 'x' })
+    && bad({ o: 'x'.repeat(129) }) && bad({ m: 'نعم' }) && bad({ junk: 1 }) && !T('A', [['users/A/match', { c: 'R1', s: 1, t: NOW }]], base),
+    'مؤشر بوقت ليس وقت الخادم، أو مقعد خارج 1..4، أو كود/مفتاح/خصم خارج حدّه، أو نوع مجهول، أو حقل غريب، أو ناقص — قُبل');
+  r.ok(T('A', [['users/A/match', null], ['users/A/stats/online/B/history/' + NOW, { r: 'w' }]], base) && T('A', [['users/A/match', null]], base),
+    'النتيجة في مدخل الخسارة المؤقتة مع محو المؤشر (أو المحو وحده) رُفض');
+  // ── (مراجعة H1) صفحة فقدت الجلسة لا تُنهي المباراة باسمي: الانسحاب، وإخراج مقعدي في الجماعي ──
+  const fin2 = (res) => [['rooms/R1/result', { at: NOW, ...res }], ['rooms/R1/status', 'finished']];
+  r.ok(T('A', fin2({ reason: 'resign', by: 1, loser: 1, winner: 2, s: SID.A }), base) && !T('A', fin2({ reason: 'resign', by: 1, loser: 1, winner: 2, s: 'oldpage01' }), base)
+    && !T('A', fin2({ reason: 'resign', by: 1, loser: 1, winner: 2 }), base) && T('A', fin2({ reason: 'resign', by: 1, loser: 1, winner: 2 }), mk({ pv: 36, sessA: null })),
+    'الانسحاب: بجلستي رُفض، أو من صفحة فقدتها (أو بلا معرّف) قُبل، أو في غرفة 3.6أ رُفض');
+  const M = { users: { A: { session: sessOf('A') }, B: { session: sessOf('B') }, C: { session: sessOf('C') } },
+    rooms: { M1: { cfg: { rows: 4, cols: 4 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'A', pv: PV, createdAt: NOW - 60_000, turn: 1,
+      move: { key: '', by: 0, seq: 0 }, playerCount: 3, startedWith: { A: 1, B: 2, C: 3 },
+      players: { A: { name: 'a', num: 1, active: true }, B: { name: 'b', num: 2, active: true, pv: PV }, C: { name: 'c', num: 3, active: true, pv: PV } },
+      clock: { banks: { 1: 180, 2: 180, 3: 180 }, currentPlayer: 3, turnStartAt: NOW - 200_000, startedAt: NOW - 300_000, budget: { 1: 90000, 2: 90000, 3: 90000 } } } },
+    live: { M1: { 1: { t: NOW - 500, s: SID.A }, 2: { t: NOW - 500, s: SID.B }, 3: { t: NOW - 500, s: SID.C } } } };
+  const out = (reason, sx) => [['rooms/M1/players/C', { name: 'c', num: 3, active: false, pv: PV, outReason: reason, outAt: NOW, ...(sx ? { s: sx } : {}) }]];
+  r.ok(T('C', out('left', SID.C), M) && T('C', out('time', SID.C), M) && !T('C', out('left', 'oldpage01'), M) && !T('C', out('time', 'oldpage01'), M) && !T('C', out('left'), M),
+    'إخراج مقعدي: بجلستي رُفض، أو من صفحة فقدتها (أو بلا معرّف) قُبل');
+  r.ok(T('C', [['rooms/M1/players/C/name', 'c2']], M) && T('C', [['rooms/M1/players/C', null], ['rooms/M1/playerCount', 2]], (() => { const x = JSON.parse(JSON.stringify(M)); x.rooms.M1.status = 'lobby'; delete x.rooms.M1.startedWith; return x; })()),
+    'تعديل مقعدي (اسم) أو مغادرة اللوبي احتاجا الجلسة');
+  // ── نسخة البروتوكول ──
+  r.ok(!T('A', [['rooms/R1/pv', 36]], base), 'نسخة الغرفة رجعت 36');
+  return r;
+}
+
+export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics, rules36, rules36Review, rules36b];

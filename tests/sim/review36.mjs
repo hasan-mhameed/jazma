@@ -155,35 +155,37 @@ export async function returnRacesTurnPass(verbose = false) {
   return r;
 }
 
-// ── #11: الحركة الأخيرة وإعلان الغياب بلحظة — من سبق يحسم، وصاحب الحركة المرفوضة يرى النتيجة التي سبقتها لا فوزاً طبيعياً ──
+// ── #11: الحركة الأخيرة ونتيجة الغياب بلحظة — من سبق يحسم، وصاحب الحركة المرفوضة يرى النتيجة التي سبقتها لا فوزاً طبيعياً ──
+// (3.6ب — قرار 3: كانت "أعلن النتيجة الآن" بعد نصف المهلة؛ صارت نتيجة الغياب عند انتهائها — السباق نفسه)
 export async function finalRacesDeclare(verbose = false) {
-  const r = suite('المراجعة #11: الحركة الأخيرة و"أعلن النتيجة الآن" بلحظة — حُسمت بالسابقة، وصاحب الحركة المرفوضة يرى خسارته (لا فوزين)'); r.verbose = verbose;
-  for (const first of ['الإعلان', 'الحركة', 'الإعلان وحركته بطيئة', 'الإعلان والردود بطيئة']) {
+  const r = suite('المراجعة #11: الحركة الأخيرة ونتيجة الغياب (انتهت مهلته) بلحظة — حُسمت بالسابقة، وصاحب الحركة المرفوضة يرى خسارته (لا فوزين)'); r.verbose = verbose;
+  for (const first of ['الغياب', 'الحركة', 'الغياب وحركته بطيئة', 'الغياب والردود بطيئة']) {
     const w = new World(); w.quiet = true;
     const { A, B, code } = await duoMatch(w);
     // أحمد متصل لكن نبضه لا يصل (علامة غيابه تُكتب) — ثم يلعب حركته الأخيرة لحظة يعلن باسل
     A.om._beat = () => {}; A.om._beatOkAt = 0;   // (لا نبض مؤكَّد حديث: لا يمحو علامته بنفسه)
+    const realExpire = B.om._expireAbsent.bind(B.om); B.om._expireAbsent = () => null;   // نتيجة الغياب لحظة يختارها الفحص
     w.server.setAt(`live/${code}/1`, null); w.server.notify();
     await waitFor(w, () => awayAt(w, code, 1) != null, 10 * SEC);
     const at = awayAt(w, code, 1);
-    await waitFor(w, () => clock.now >= at + 16 * SEC, 20 * SEC);
+    await waitFor(w, () => clock.now >= at + 31 * SEC, 40 * SEC);
     let natural = 0;
     const final = () => { A.mods.state.gameFinished = true;
       A.safe(() => A.om.settleFinal(A.om.pushTurn({ key: '__final__', nextTurn: 1, final: { scores: { 1: 5, 2: 4 } } }), () => { natural++; })); };
-    const declare = () => B.safe(() => B.om.declareAbsent(1));
+    const declare = () => B.safe(() => realExpire(1));
     // "بلحظة": الثانية تُرسل قبل أن يصل مرسلَها خبرُ الأولى — بعد وصول الأولى الخادمَ بمللي ثانية
     // (البطيئة — إعادة المراجعة N3: كتابة أحمد تصل بعد 3.5 ثانية؛ كان حدّ 3 ثوانٍ ثابتاً فينتهي عنده طبيعياً)
     // (والردود البطيئة: كل ما يصل أحمد — الرفض ونتيجة باسل — بعد 3.5 ثانية؛ كان حدّ 3 ثوانٍ ينهيها عنده طبيعياً قبلها — C46)
     const slow = first.includes('بطيئة'), up0 = A.up, down0 = A.down;
-    if (first === 'الإعلان وحركته بطيئة') A.up = 3500;
-    if (first === 'الإعلان والردود بطيئة') A.down = 3500;
+    if (first === 'الغياب وحركته بطيئة') A.up = 3500;
+    if (first === 'الغياب والردود بطيئة') A.down = 3500;
     if (first !== 'الحركة') { declare(); await w.run(B.up + 1); final(); } else { final(); await w.run(A.up + 1); declare(); }
     await w.run(slow ? 9 * SEC : 6 * SEC);
     A.up = up0; A.down = down0;
     const res = room(w, code).result || {};
     const eA = endsOf(A, 'end');
     if (first !== 'الحركة') {
-      r.ok(res.reason === 'declare' && res.loser === 1, `${first} سبق: ${JSON.stringify(res)}`);
+      r.ok(res.reason === 'absence' && res.loser === 1, `${first} سبق: ${JSON.stringify(res)}`);
       r.ok(natural === 0 && eA.length === 1 && /انقطع اتصالك/.test(eA[0].title || ''), `أحمد يرى خسارته لا فوزاً طبيعياً ("${eA[0] && eA[0].title}"، طبيعية ${natural})`);
       r.ok(endsOf(B, 'end').length === 1 && /فزت/.test(endsOf(B, 'end')[0].title || ''), 'باسل يرى فوزه');
     } else {

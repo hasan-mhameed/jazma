@@ -1063,7 +1063,7 @@ export async function multiLastStanding(verbose = false) {
   B.withdraw(); await w.run(2000);
   r.ok(endsOf(B, 'forfeit').length === 1, 'باسل انسحب بالزر: خسارته مسجّلة');
   r.ok(endsOf(A, 'end').length === 0 && endsOf(C, 'end').length === 0, 'بقي اثنان: المباراة تكمل بلا نهاية');
-  C.drop({ offlineMs: 30000, serverDetectMs: 1500 }); await w.run(33000);   // كريم ينقطع أكثر من مهلة العودة (20ث) وصفحته مفتوحة
+  C.drop({ offlineMs: 45000, serverDetectMs: 1500 }); await w.run(48000);   // كريم ينقطع أكثر من مهلة العودة (30ث — 3.6ب) وصفحته مفتوحة
   const eA = endsOf(A, 'end'), eC = endsOf(C, 'end');
   r.ok(eA.length === 1 && /فزت بالمباراة/.test(eA[0].title || '') && /جميع خصومك/.test(eA[0].title || ''), `أحمد آخر الباقين: "${eA[0]?.title}"`);
   r.ok(eC.length === 1 && /كنت خارجها/.test(eC[0].title || ''), `كريم (خرج وصفحته مفتوحة): "${eC[0]?.title}"`);
@@ -1101,13 +1101,13 @@ export async function multiOutDropped(verbose = false) {
   const { A, B, C, code, ok } = await codeMatch3(w);
   r.ok(ok, 'بدأت المباراة للثلاثة');
   setScores([A, B, C], { 1: 2, 2: 1, 3: 3 });
-  C.drop({ offlineMs: 30000, serverDetectMs: 1500 });
-  await w.run(27000);   // الخادم لاحظ بعد 1.5ث، وعلامة الغياب بعد ثانيتين، ومهلة 20ث انقضت عند الباقين
+  C.drop({ offlineMs: 45000, serverDetectMs: 1500 });
+  await w.run(37000);   // الخادم لاحظ بعد 1.5ث، وعلامة الغياب بعد ثانيتين، ومهلة 30ث (3.6ب) انقضت عند الباقين
   const s = seat(w, code, C);
   r.ok(s.active === false && s.outReason === 'dropped' && typeof s.outAt === 'number',
     `المقعد: خارج بسبب "انقطع" مع لحظة الخروج (${JSON.stringify({ active: s.active, why: s.outReason ?? null, at: typeof s.outAt })})`);
   r.ok(/انقطع كريم ولم يعد/.test(A.toasts()) && !/كريم انسحب/.test(A.toasts()), 'الباقون يرون "انقطع كريم ولم يعد" لا "انسحب"');
-  await w.run(4000);    // عاد كريم
+  await w.run(10000);   // عاد كريم
   const e = endsOf(C, 'elim');
   r.ok(e.length === 1 && e[0].reason === 'dropped' && e[0].myRank === 3 && e[0].count === 3,
     `عند عودته: خروجه مسجّل فوراً (${JSON.stringify(e[0] ? { why: e[0].reason, rank: e[0].myRank, of: e[0].count } : null)})`);
@@ -1185,7 +1185,7 @@ export async function multiExitOrder(verbose = false) {
   const fC = endsOf(C, 'forfeit')[0], fB = endsOf(B, 'forfeit')[0];
   r.ok(fC?.myRank === 4, `كريم (خرج أولاً، متقدّم بالنقاط): المركز 4 (${fC?.myRank})`);
   r.ok(fB?.myRank === 3, `باسل (خرج ثانياً): المركز 3 — لا يتكرّر مع كريم (${fB?.myRank})`);
-  D.drop({ offlineMs: 30000, serverDetectMs: 1500 }); await w.run(33000);   // دانة لا تعود بالمهلة → أحمد آخر الباقين
+  D.drop({ offlineMs: 45000, serverDetectMs: 1500 }); await w.run(48000);   // دانة لا تعود بالمهلة → أحمد آخر الباقين
   const eA = endsOf(A, 'end')[0];
   const order = eA ? eA.ranking.map(x => `${x.player}:${x.rank}`).join(' ') : '—';
   r.ok(eA && same(eA.ranking.map(x => [x.player, x.rank]), [[1, 1], [4, 2], [2, 3], [3, 4]]), `نافذة أحمد بترتيب الخروج (${order})`);
@@ -1204,7 +1204,7 @@ export async function multiOutWatchToEnd(verbose = false) {
   const { A, B, C, ok } = await codeMatch3(w);
   r.ok(ok, 'بدأت المباراة للثلاثة');
   setScores([A, B, C], { 1: 1, 2: 0, 3: 6 });
-  C.drop({ offlineMs: 30000, serverDetectMs: 1500 }); await w.run(33000);
+  C.drop({ offlineMs: 45000, serverDetectMs: 1500 }); await w.run(48000);
   r.ok(endsOf(C, 'elim')[0]?.myRank === 3, `كريم خرج (انقطع) ومركزه 3 (${endsOf(C, 'elim')[0]?.myRank})`);
   B.withdraw(); await w.run(3000);
   const fB = endsOf(B, 'forfeit')[0];
@@ -1225,14 +1225,14 @@ export async function multiOutNaturalEndWhileAway(verbose = false) {
   const { A, B, C, code, ok } = await codeMatch3(w);
   r.ok(ok, 'بدأت المباراة للثلاثة');
   setScores([A, B, C], { 1: 2, 2: 1, 3: 6 });   // كريم متقدّم بالنقاط
-  C.drop({ offlineMs: 45000, serverDetectMs: 1500 });
-  await w.run(27000);                            // أُخرج كريم بعد المهلة ("انقطع")
+  C.drop({ offlineMs: 60000, serverDetectMs: 1500 });
+  await w.run(37000);                            // أُخرج كريم بعد المهلة ("انقطع" — 30ث، 3.6ب)
   r.ok(seat(w, code, C).outReason === 'dropped', 'كريم أُخرج أثناء غيابه');
   A.safe(() => A.om.pushMultiMove('__final__', 2, Date.now()));   // اكتملت اللوحة وكريم غائب
   await w.run(2000);
   const eB = endsOf(B, 'end')[0];
   r.ok(eB && eB.ranking.find(x => x.player === 3)?.exited === 'انقطع', 'عند باسل: كريم خارج ("انقطع")');
-  await w.run(18000);                            // عاد كريم: الحركات ثم القائمة في دفعة واحدة
+  await w.run(26000);                            // عاد كريم: الحركات ثم القائمة في دفعة واحدة
   const eC = endsOf(C, 'end')[0], xC = endsOf(C, 'elim');
   r.ok(xC.length === 1 && xC[0].reason === 'dropped' && xC[0].myRank === 3, `خروجه مسجّل قبل النهاية (${JSON.stringify(xC[0] ? { why: xC[0].reason, rank: xC[0].myRank } : null)})`);
   r.ok(eC && eC.myResult === 'loss' && eC.myRank === 3, `نافذته: خسارة بالمركز 3 لا فوز (${eC?.myResult}/${eC?.myRank})`);
@@ -1312,12 +1312,12 @@ export async function multiCreatorDrops(verbose = false) {
   r.ok(ok, 'بدأت المباراة للثلاثة');
   r.ok(A.onDisc.some(o => o.path === `live/${code}/1` && o.op === 'remove'), 'المنشئ: أمر محو نبضه مسلّح بعد البدء (3.6أ)');
   setScores([A, B, C], { 1: 3, 2: 1, 3: 1 });
-  A.drop({ offlineMs: 30000, serverDetectMs: 1500 });
-  await w.run(27000);
+  A.drop({ offlineMs: 45000, serverDetectMs: 1500 });
+  await w.run(37000);   // (3.6ب: مهلة 30ث)
   const s = seat(w, code, A);
   r.ok(s.active === false && s.outReason === 'dropped', `المقعد 1: خارج بسبب "انقطع" بعد المهلة (${JSON.stringify({ active: s.active, why: s.outReason ?? null })})`);
   r.ok(/انقطع أحمد ولم يعد/.test(B.toasts()), 'الباقون يرون "انقطع أحمد ولم يعد"');
-  await w.run(4000);   // عاد أحمد
+  await w.run(10000);  // عاد أحمد
   const e = endsOf(A, 'elim');
   r.ok(e.length === 1 && e[0].reason === 'dropped' && e[0].myRank === 3, `عند عودته: خروجه مسجّل بالمركز 3 رغم تقدّمه (${JSON.stringify(e[0] ? { why: e[0].reason, rank: e[0].myRank } : null)})`);
   r.ok(cardOf(A).length === 1, 'وبطاقة "خرجت من المباراة"');

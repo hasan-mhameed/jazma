@@ -277,6 +277,8 @@ function makeFdb(server, client) {
     onValue: (r, cb, errCb) => server.addValue(client, r.path, cb, typeof errCb === 'function' ? errCb : null),
     onChildAdded: (r, cb, errCb) => server.addChild(client, r.path, cb, typeof errCb === 'function' ? errCb : null),
     off: () => {},
+    // 3.6ب (3.9): صفحة متوقفة تقطع اتصالها — الخادم ينفّذ ما بقي من أوامر انقطاعها، ولا يصلها شيء بعدها
+    goOffline: () => { client.event('act', 'قطع الاتصال (صفحة متوقفة)'); client.wentOffline = true; client.connected = false; client.fireOnDisconnect(150); },
     // أوامر الانقطاع: القواعد تُفحص لحظة التسجيل (كـFirebase: "The server checks security to make sure the user
     // can perform the write event requested") — وتُنفَّذ لاحقاً كما سُجّلت بلا فحص جديد
     onDisconnect: (r) => {
@@ -375,12 +377,15 @@ const STUBS = {
   // المباراة منتهية ثم تُستدعى النهاية الطبيعية مباشرة) — v35.7
   // دفعة الثغرات (1.16): وكالحقيقي — الجماعية تُعلَّم "منتهية" عند نهايتها الطبيعية
   'boardRenderer.js': `import { state } from './state.js'; import { endGame } from './gameEnd.js'; import { onlineManager } from './firebase.js';
-    export function applyOnlineMove(key, cfg) {
+    export function applyOnlineMove(key, cfg, nextTurn, by, bank, silent) {
+      if (silent) (globalThis.__replayed ||= []).push({ key, by });
       if (key === '__final__' && !state.gameFinished) { state.gameFinished = true;
         if (cfg.aiMode === 'online') onlineManager.stopAgeRenewal();
         if (cfg.aiMode === 'online' && cfg.multiPlayers) onlineManager.markMultiFinished().catch(() => {});
         endGame(cfg, state.scores || {}); } }
-    export function skipInactiveTurn() {} export function waitForRender() { return Promise.resolve(); }`,
+    export function skipInactiveTurn() {} export function waitForRender() { return Promise.resolve(); }
+    export function boardReady() { return Promise.resolve(); }
+    export function replayPower(by, pw) { (globalThis.__replayed ||= []).push({ pw, by }); }`,
   'turnTimer.js': `export function setBank() {} export function applyClockState() {} export function stopTurnTimer() {}
     export function isTimerEnabled() { return false; } export function startTurnTimer() {}`,
   'state.js': `export const state = {};`,
@@ -407,7 +412,7 @@ const STUBS = {
       globalThis.__onEnd({ kind: 'elim', reason, silent: !!(opts && opts.silent), me: R.me, myRank: R.myRank, count: R.count, ranking: rk(R) });
       return { R, coins: Promise.resolve({ earned: 0, total: null }), recorded: Promise.resolve(null) }; }`,
   'firebase-app.js': `export function initializeApp() { return {}; } export function getApps() { return []; }`,
-  'firebase-database.js': `const F = globalThis.__fdb; export const { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, query, orderByChild, orderByValue, limitToFirst, startAt, endAt } = F;`,
+  'firebase-database.js': `const F = globalThis.__fdb; export const { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, query, orderByChild, orderByValue, limitToFirst, startAt, endAt, goOffline } = F;`,
 };
 const REAL = { 'firebase.js': '/js/firebase.js', 'onlineGame.js': '/js/ui/onlineGame.js', 'matchResult.js': '/js/core/matchResult.js',
   'turnManager.js': '/js/ui/turnManager.js',    // النص الظاهر فوق اللوحة (فحص v35.7)
@@ -443,8 +448,12 @@ export class World {
 }
 
 class Client {
-  constructor(world, name, { up = 30, down = 30, uid } = {}) {
+  constructor(world, name, { up = 30, down = 30, uid, tab = null, resume = false } = {}) {
     this.world = world; this.name = name; this.uid = uid || ('uid_' + name);
+    // 3.6ب: تخزين التبويب (sessionStorage) — صفحة تُحدَّث في التبويب نفسه تأخذ تخزين سابقتها (tab)، وresume: الصفحة تبدأ
+    // بالتحقق من مباراتي (checkResume كما يفعل main.js بعد الدخول) لا بأخذ الجلسة مباشرة
+    this.tab = tab || { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+    this.resumeMode = resume;
     this.up = up; this.down = down; this.connected = true; this.connL = []; this.onDisc = [];
     this.last = ''; this.matches = []; this.ends = []; this.presence = [];
   }
@@ -474,6 +483,8 @@ class Client {
       Date: clock.Date,
       performance: { now: () => clock.now - T0 },
       localStorage: { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } },
+      sessionStorage: this.tab,
+      location: { reload: () => self.event('act', 'تحديث الصفحة (زر)') },
       console: { log() {}, warn() {}, info() {}, debug() {}, error: (...a) => self.event('cerr', a.map(String).join(' ').slice(0, 200)) },
       __fdb: makeFdb(this.world.server, this),
       __user: { uid: this.uid, displayName: this.name },
@@ -506,7 +517,7 @@ class Client {
     const invRoot = getMod('inviteUI.js');
     await invRoot.link(async (spec) => getMod(keyOf(spec)));
     await invRoot.evaluate();
-    this.mods = { og: root.namespace, fb: getMod('firebase.js').namespace, config: getMod('config.js').namespace.config,
+    this.mods = { og: root.namespace, fb: getMod('firebase.js').namespace, config: getMod('config.js').namespace.config, ctx: this.ctx,
       state: getMod('state.js').namespace.state, inv: invRoot.namespace };
     this.om = this.mods.fb.onlineManager;
     this.mods.pres = getMod('presence.js').namespace;
@@ -523,7 +534,9 @@ class Client {
         : [1, 2];
       // كما يفعل main.js (نمط البنك أونلاين): أصغر مقعد يهيّئ الساعة — 3.6أ: ومعها بدء المباراة بساعة الخادم ورصيد الغياب
       const banks = {}; nums.forEach(n => { banks[n] = 180; });
-      if (!client.noClockInit && nums.length && cfg.onlinePlayerNum === Math.min(...nums)) {
+      if (cfg._resuming) {
+        // 3.6ب: العودة لمباراة جارية — الساعة قائمة عند الخادم (كما في main.js)
+      } else if (!client.noClockInit && nums.length && cfg.onlinePlayerNum === Math.min(...nums)) {
         client.safe(() => client.om.initClock(banks, Math.min(...nums)));
       } else if (!client.noClockInit && !client.noClockFallback && nums.length) {
         // كما في main.js (المراجعة #9): غيره يكتبها بعد مهلة إن لم تُكتب
@@ -536,7 +549,12 @@ class Client {
     this.onlineUI = this.mods.og.initOnlineGame({
       onGameStart,
       gameSetupApi: { startAIGame: (size, diff) => client.event('AI', `لعب ضد الكمبيوتر (${diff})`) },
+      // كما في main.js (3.6ب): صفحة أخرى أخذت الحساب — دعوة تنتظر تُلغى قبل قطع الاتصال
+      onDormant: (why) => { client.event('DORMANT', why); return client.mods.inv.resetInvites(); },
     });
+    // 3.6ب: كما يفعل main.js بعد الدخول — تأخذ الصفحة الحساب (checkResume: بعد التحقق من مباراة تركتها)
+    if (this.resumeMode) this.resumeP = this.onlineUI.checkResume();
+    else this.safe(() => this.om.takeSession());
     // دعوات الأصدقاء: نفس الخطافات التي يمرّرها main.js (الشاشات هنا خطوات الأونلاين، والرسائل تُسجَّل)
     this.inviteEnds = []; this.joinFails = [];
     const turnInd = this.el('online-turn-indicator');
@@ -707,6 +725,7 @@ class Client {
   // إغلاق التبويب: الخادم ينفّذ أوامر onDisconnect، والعميل يتوقّف كلياً
   closeTab(serverDetectMs = 150) {
     this.event('act', 'إغلاق التبويب');
+    try { this.tab.setItem('jz_left', this.mods.fb.pageSession()); } catch {}   // 3.6ب: كـpagehide في المتصفح
     this.dead = true; this.connected = false;
     this.fireOnDisconnect(serverDetectMs);
   }
@@ -767,6 +786,10 @@ class Client {
       (this.waiters || []).splice(0).forEach(go => go());
     }, offlineMs);
   }
+  // 3.6ب: السؤال الظاهر (العودة لمباراة / نقلها هنا) وجوابه، ونافذة الصفحة المتوقفة
+  choice() { return this.mods.og.choiceState(); }
+  answer(yes) { this.event('act', `جواب السؤال: ${yes ? 'نعم' : 'لا'}`); return this.mods.og.answerChoice(yes); }
+  dormantText() { return this.mods.og.sessionOverlayState(); }
   // زر الخروج أثناء المباراة — نفس ما يستدعيه main.js (تسجيل الخسارة ثم المغادرة)
   withdraw() { this.event('act', 'انسحاب بالزر'); this.safe(() => this.mods.og.leaveOnlineMatch()); }
   // نصوص الرسائل المنبثقة التي ظهرت لهذا اللاعب (من سجل الأحداث)

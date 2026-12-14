@@ -8,9 +8,9 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChang
                                      from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { getDatabase, ref, get, update, remove }
                                      from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { localStatsKey, isSafeKey }   from "./core/statsKey.js?v=1797095195";
+import { localStatsKey, isSafeKey }   from "./core/statsKey.js?v=1797113476";
 // 3.3ج-5أ: الاسم والصورة بحدّ القواعد (اسم حساب أطول من 128 كان سيُفشل إنشاء الملف كله — لا ملف = لا لعب)
-import { clipName, clipPhoto } from "./core/textLimits.js?v=1797095195";
+import { clipName, clipPhoto } from "./core/textLimits.js?v=1797113476";
 export { clipName, clipPhoto };
 
 const firebaseConfig = {
@@ -176,9 +176,10 @@ export async function getUserProfile(uid) {
 
 // ─── تحديث إحصائيات AI ───────────────────────────────────────
 // r: 'w' | 'l' | 'd'  (نضغط الحجم — كل record 1 حرف + timestamp)
-function _pushGame(basePath, r) {
-  const ts = Date.now();
-  return update(ref(db, `${basePath}/history/${ts}`), { r });
+// key: مفتاح موجود (3.6ب — الخسارة المؤقتة التي كُتبت عند البدء تُستبدل بالنتيجة في المدخل نفسه)
+const _histKey = (key) => (typeof key === "string" && /^\d{1,15}$/.test(key)) ? key : String(Date.now());
+function _pushGame(basePath, r, key = null) {
+  return update(ref(db, `${basePath}/history/${_histKey(key)}`), { r });
 }
 
 export async function updateAIStats(result) {
@@ -197,13 +198,13 @@ export async function updateLocalStats(result, vsName) {
   await _pushGame(base, r);
 }
 
-export async function updateOnlineStats(result, opponentUid, opponentName) {
+export async function updateOnlineStats(result, opponentUid, opponentName, key = null) {
   // v36.1 (1.12): معرّف الخصم من قائمة لاعبي الغرفة (يكتبه هو) — يصير مفتاحاً فقط إن كان معرّفاً سليماً
   if (!currentUser || !isSafeKey(opponentUid)) return;
   const base = `users/${currentUser.uid}/stats/online/${opponentUid}`;
   await update(ref(db, base), { name: opponentName || opponentUid });
   const r = result === 'win' ? 'w' : result === 'loss' ? 'l' : 'd';
-  await _pushGame(base, r);
+  await _pushGame(base, r, key);
 }
 
 // ─── جلب كل الإحصائيات ───────────────────────────────────────
@@ -236,9 +237,9 @@ export async function resetStats(type, key) {
 
 // ─── إحصائيات متعدد اللاعبين (3-4) ──────────────────────────
 // rank: مركزك (1=أول)، players: عدد اللاعبين، score: نقاطك
-export async function updateMultiStats(rank, players, score) {
+export async function updateMultiStats(rank, players, score, key = null) {
   if (!currentUser) return;
-  const ts = Date.now();
+  const ts = _histKey(key);
   await update(
     ref(db, `users/${currentUser.uid}/stats/multi/history/${ts}`),
     { rank, players, score }

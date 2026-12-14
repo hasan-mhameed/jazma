@@ -1,20 +1,20 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1797095195";
-import { setMyPresence, presenceNote } from "../presence.js?v=1797095195";
-import { updateScoreboard } from "./scoreboard.js?v=1797095195";
-import { config } from "../config/config.js?v=1797095195";
-import { onlineManager } from "../firebase.js?v=1797095195";
-import { applyOnlineMove, skipInactiveTurn, waitForRender } from "./boardRenderer.js?v=1797095195";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797095195";
-import { state } from "../core/state.js?v=1797095195";
-import { getCurrentUser } from "../auth.js?v=1797095195";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797095195";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797095195";
-import { renderTurnText } from "./turnManager.js?v=1797095195";
-import { esc } from "./safeText.js?v=1797095195";
+import { audioManager } from "../audio/audioManager.js?v=1797113476";
+import { setMyPresence, presenceNote } from "../presence.js?v=1797113476";
+import { updateScoreboard } from "./scoreboard.js?v=1797113476";
+import { config } from "../config/config.js?v=1797113476";
+import { onlineManager } from "../firebase.js?v=1797113476";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797113476";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797113476";
+import { state } from "../core/state.js?v=1797113476";
+import { getCurrentUser } from "../auth.js?v=1797113476";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797113476";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797113476";
+import { renderTurnText } from "./turnManager.js?v=1797113476";
+import { esc } from "./safeText.js?v=1797113476";
 
-export function initOnlineGame({ onGameStart, gameSetupApi }) {
+export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) {
   const stepName        = document.getElementById("online-step-name");
   const stepLobby       = document.getElementById("online-step-lobby");
   const stepPlaying     = document.getElementById("online-step-playing");
@@ -1239,14 +1239,174 @@ export function initOnlineGame({ onGameStart, gameSetupApi }) {
     if (_presenceTimer) { clearInterval(_presenceTimer); _presenceTimer = null; }
   }
 
-  return { showStep, activity, cancelWaiting, startPresenceSync, stopPresenceSync };
+  // ═══ 3.6ب (3.9): صفحة واحدة فعّالة للحساب ═══
+  // أخذت الجلسةَ صفحةٌ أخرى (أو رفضتُ نقل مباراتي إلى هنا): هذه الصفحة تتوقف — لا حضور ولا مؤقّتات ولا كتابة — ونافذة
+  // "حسابك مفتوح في مكان آخر" بزر "العب هنا" (تحديث الصفحة: تأخذها من جديد — وتسأل أولاً إن كانت مباراة جارية هناك)
+  onlineManager.onSessionLost((why) => {
+    stopPresenceSync();
+    try { stopDuoLive(); } catch {}
+    try { stopTurnTimer(); } catch {}
+    hideOutCard();
+    showDormantOverlay(why);
+    return onDormant ? onDormant(why) : null;
+  });
+
+  // ═══ 3.6ب (قرار 5 و6 و1.18): عند فتح الصفحة — مباراتي التي تركتها ═══
+  // تُستدعى بعد الدخول (main.js). جارية وتُلعب في مكان آخر: "انقلها هنا؟" قبل أخذ الجلسة (قرار 6 — لا تُسحب بلا سؤال).
+  // جارية بلا صفحة أخرى: "ارجع لها" أو "انسحب منها". انتهت وأنا غائب: نتيجتها الحقيقية في السجل. مُسحت: تبقى الخسارة المؤقتة
+  let _resumeChecked = false;
+  async function checkResume() {
+    if (_resumeChecked) return;
+    _resumeChecked = true;
+    let pk = { kind: "none" };
+    try { pk = await onlineManager.peekMyMatch(); } catch {}
+    if (pk.kind === "running" && pk.elsewhere) {
+      const move = await askChoice({
+        title: "🎮 عندك مباراة جارية في مكان آخر",
+        text: `ضد ${oppNames(pk)} — تُلعب الآن في صفحة أو جهاز آخر. انقلها إلى هنا؟ تكمل من هنا وتتوقف الصفحة الأخرى.`,
+        yes: "↪️ انقلها هنا", no: "لا — أكمل هناك",
+      });
+      if (!move) { onlineManager.goDormant("declined"); return; }
+    }
+    if (!(await onlineManager.takeSession())) return;
+    if (pk.kind === "running" && !pk.elsewhere && !pk.lastStanding) {
+      const back = await askChoice({
+        title: "🎮 عندك مباراة جارية",
+        text: `ضد ${oppNames(pk)} — ارجع لها قبل أن تنتهي مهلة غيابك، وإلا تُحسب خسارة.`,
+        yes: "↩️ ارجع للمباراة", no: "🏳️ انسحب منها",
+      });
+      // (مراجعة L3) الانسحاب خسارة بضغطة — نتأكد أولاً
+      const resign = !back && !(await askChoice({
+        title: "🏳️ تنسحب من المباراة؟",
+        text: `الانسحاب يُحسب خسارة ضد ${oppNames(pk)}.`,
+        yes: "↩️ لا، ارجع للمباراة", no: "🏳️ نعم، انسحب",
+      }));
+      if (resign) {
+        const now = await onlineManager.peekMyMatch().catch(() => pk);
+        if (now.kind === "running") { await onlineManager.resignRemote(now); showLeaveToast("🏳️ انسحبت من المباراة — سُجّلت خسارة"); }
+        else await settleOld(now);
+        return;
+      }
+    }
+    if (pk.kind === "running") return resumeMatch(pk);
+    return settleOld(pk);
+  }
+  // مباراة تركتها ولم تعد جارية: انتهت (نتيجتها الحقيقية في السجل)، أو مُسحت (تبقى الخسارة المؤقتة)
+  async function settleOld(pk) {
+    if (pk.kind === "ended") {
+      const r = await onlineManager.settleEndedMatch(pk);
+      if (r === "x") { showLeaveToast("⚠️ مباراتك السابقة أُلغيت قبل أن تبدأ — لم تُحسب"); return; }
+      const txt = r === "w" ? "🏆 فزت" : r === "l" ? "😔 خسرت" : r === "d" ? "🤝 تعادل" : "";
+      showLeaveToast(`🏁 انتهت مباراتك ضد ${oppNames(pk)} أثناء غيابك${txt ? " — " + txt : ""}`);
+    } else if (pk.kind === "gone") {
+      await onlineManager.clearMatchPointer();
+      // (مراجعة L3) غرفتها مُسحت قبل أن أعود (بعد ساعة): الخسارة المؤقتة باقية — نقولها
+      if (pk.ptr && (pk.ptr.k === "o" || pk.ptr.k === "m")) showLeaveToast("⚠️ مباراتك السابقة أُغلقت قبل أن تعود إليها — بقيت خسارة في سجلّك");
+    }
+  }
+  async function resumeMatch(pk) {
+    setupScreen.classList.add("hidden");
+    onlineScreen.classList.remove("hidden");
+    showStep("playing");
+    if (onlineTurnInd) { onlineTurnInd.textContent = "⏳ جاري العودة للمباراة..."; onlineTurnInd.style.color = "#888"; }
+    let info;
+    try { info = await onlineManager.rejoinMatch(pk.ptr.c, pk.ptr); }
+    catch (e) {
+      onlineScreen.classList.add("hidden");
+      setupScreen.classList.remove("hidden");
+      showStep("name");
+      const now = await onlineManager.peekMyMatch().catch(() => ({ kind: "none" }));
+      if (now.kind === "ended" || now.kind === "gone") await settleOld(now);
+      else showLeaveToast(e.message || "تعذّرت العودة للمباراة");
+      return;
+    }
+    onlineManager.startMatchLive();   // النبض فوراً: عودتي تُكتب ومهلتي تتوقف قبل أن تُبنى اللوحة
+    const room = info.room, me = info.seat;
+    const names = room.multi ? Object.fromEntries(Object.values(room.players || {}).filter(p => p && typeof p.num === "number").map(p => [p.num, p.name]))
+                             : { 1: room.p1name, 2: room.p2name };
+    onlineMyName.textContent = names[me] || "";
+    onlineOppName.textContent = room.multi ? "" : (names[me === 1 ? 2 : 1] || "");
+    launchOnlineResume(info, onlineTurnInd, onGameStart);
+  }
+
+  return { showStep, activity, cancelWaiting, startPresenceSync, stopPresenceSync, checkResume };
 }
+
+// اسم الخصم (أو الخصوم) من لقطة مباراتي
+function oppNames(pk) {
+  const room = (pk && pk.room) || {}, me = pk && pk.seat;
+  if (room.multi) {
+    const n = Object.values(room.players || {}).filter(p => p && typeof p.num === "number" && p.num !== me).map(p => p.name || "لاعب");
+    return n.join(" و") || "خصومك";
+  }
+  return (me === 1 ? room.p2name : room.p1name) || "خصمك";
+}
+
+// نافذة سؤال بخيارين (بلا إغلاق خارجي): وعد بـ true للأول و false للثاني
+let _choice = null;          // { el, resolve, text } — السؤال الظاهر
+function askChoice({ title, text, yes, no }) {
+  closeChoice(null);
+  return new Promise(resolve => {
+    const wrap = document.createElement("div");
+    wrap.id = "jz-choice";
+    wrap.className = "jz-modal";
+    const box = document.createElement("div");
+    box.className = "jz-modal-box";
+    const h = document.createElement("p"); h.className = "jz-modal-title"; h.textContent = title;
+    const p = document.createElement("p"); p.className = "jz-modal-text"; p.textContent = text;
+    const row = document.createElement("div"); row.className = "jz-modal-row";
+    const mk = (label, cls, val) => {
+      const b = document.createElement("button"); b.className = cls; b.textContent = label;
+      b.addEventListener("click", () => closeChoice(val));
+      return b;
+    };
+    row.append(mk(yes, "jz-btn-primary", true), mk(no, "jz-btn-secondary", false));
+    box.append(h, p, row); wrap.appendChild(box); document.body.appendChild(wrap);
+    _choice = { el: wrap, resolve, text: `${title} — ${text} [${yes} | ${no}]` };
+  });
+}
+// يغلق السؤال الظاهر بجوابه (null: سؤال أُلغي — صفحة توقفت)
+function closeChoice(val) {
+  const c = _choice; _choice = null;
+  if (!c) return;
+  try { c.el.remove(); } catch {}
+  if (val !== null) c.resolve(val);
+}
+
+// الصفحة المتوقفة (3.9): فوق كل شيء، وزرّها يحدّث الصفحة
+let _dormantEl = null;
+function showDormantOverlay(why) {
+  closeChoice(null);
+  if (_dormantEl) return;
+  const wrap = document.createElement("div");
+  wrap.id = "session-lost";
+  wrap.className = "jz-modal jz-modal-top";
+  const box = document.createElement("div");
+  box.className = "jz-modal-box";
+  const h = document.createElement("p"); h.className = "jz-modal-title";
+  h.textContent = why === "declined" ? "📱 مباراتك تكمل في المكان الآخر" : "📱 حسابك مفتوح في مكان آخر";
+  const p = document.createElement("p"); p.className = "jz-modal-text";
+  p.textContent = why === "declined"
+    ? "توقفت هذه الصفحة كي لا تلعب من مكانين. أكمل هناك، أو العب هنا (تُسأل عن نقل المباراة)."
+    : "فتحتَ اللعبة في صفحة أو جهاز آخر، فتوقفت هذه الصفحة. اللعب يكمل هناك.";
+  const row = document.createElement("div"); row.className = "jz-modal-row";
+  const b = document.createElement("button"); b.className = "jz-btn-primary"; b.textContent = "▶️ العب هنا";
+  b.addEventListener("click", () => location.reload());
+  row.appendChild(b);
+  box.append(h, p, row); wrap.appendChild(box); document.body.appendChild(wrap);
+  _dormantEl = wrap;
+}
+// للفحص (المحاكي والمتصفح): النافذتان كما تظهران، وجواب السؤال الظاهر
+export function sessionOverlayState() { return _dormantEl ? _dormantEl.textContent : null; }
+export function choiceState() { return _choice ? _choice.text : null; }
+export function answerChoice(val) { if (!_choice) return false; closeChoice(!!val); return true; }
 
 export function launchOnlineGame(myPlayerNum, onlineTurnInd, onGameStart) {
   config.aiMode = "online";
   config.online = true;          // ضمان: بعض المسارات لم تكن تضبطها فيسقط تأكيد الانسحاب
   config.spectator = false;
   config.onlinePlayerNum = myPlayerNum;
+  config._resuming = false; config._prov = null; config._afterRecord = null;
   onlineManager.getOpponentUid().then(uid => { config.onlineOpponentUid = uid; });
 
   if (onlineTurnInd) {
@@ -1283,52 +1443,131 @@ export function launchOnlineGame(myPlayerNum, onlineTurnInd, onGameStart) {
       showDuoCancelled(onlineManager.lastRoom());
       return;
     }
+    // 3.6ب (قرار 5 و1.18): مؤشر مباراتي وخسارتي المؤقتة — صفحة جديدة تعود منه، ومن يغلق صفحته تبقى خسارته
+    const lr = onlineManager.lastRoom() || {};
+    const oppUid = myPlayerNum === 1 ? lr.p2uid : lr.p1uid;
+    startPointer({ oppUid, oppName: (config.onlinePlayerNames || {})[myPlayerNum === 1 ? 2 : 1], count: 2 });
     onGameStart?.();
-    updateOnlineTurnIndicator(onlineTurnInd);
-    // 3.6أ: النبض والغياب ومهلة العودة، والنهاية من النتيجة الواحدة (لا من أمر انقطاع ينهيها فوراً)
-    startDuoLive();
-
-    requestAnimationFrame(() => {
-      onlineManager.onMove((lineKey, nextTurn, byPlayer, bankLeft) => {
-        // الثنائي: صاحب الحركة هو الخصم (byPlayer قد يكون undefined) — نستنتجه
-        const mover = (typeof byPlayer === 'number') ? byPlayer
-                    : (config.onlinePlayerNum === 1 ? 2 : 1);
-        applyOnlineMove(lineKey, config, nextTurn, mover, bankLeft);
-        updateOnlineTurnIndicator(onlineTurnInd);
-      });
-      // تحديث بنك فوري (شراء أداة بين الحركات)
-      onlineManager.onBankUpdate((player, bank) => setBank(player, bank));
-    });
-
-    bindSpectatorCount();   // 👁️ اللاعبون يرون عدد من يشاهدهم
-    // خروج الخصم أثناء مباراة جارية = فوز لي بنافذة النتيجة وتسجيله (v35.6)
-    // (إشارة "أنهى اللعبة" تصل قبل leftBy بنصف ثانية من زر الانسحاب — نفس المعنى)
-    // القرار من لقطة الغرفة التي حملت "انتهت" نفسها (لا قراءة شبكة لاحقة)
-    onlineManager.onOpponentLeft((room) => { if (!state.gameFinished) endDuoByOpponentExit(false, room); });
-    onlineManager.onRestart(() => { if (!state.gameFinished) endDuoByOpponentExit(true, onlineManager.lastRoom()); });
-
-    // ── مراقبة الاتصال ──────────────────────────────────────
-    let reconnectBanner = null;
-    onlineManager.onConnectionChange(connected => {
-      if (connected) {
-        reconnectBanner?.remove();
-        reconnectBanner = null;
-        if (onlineTurnInd) updateOnlineTurnIndicator(onlineTurnInd);
-      } else {
-        if (reconnectBanner) return;
-        reconnectBanner = document.createElement("div");
-        reconnectBanner.id = "reconnect-banner";
-        reconnectBanner.innerHTML = `
-          <span class="rc-spinner">⏳</span>
-          <span>انقطع الاتصال — جاري إعادة الاتصال...</span>`;
-        document.body.appendChild(reconnectBanner);
-        if (onlineTurnInd) {
-          onlineTurnInd.textContent = "⚡ جاري إعادة الاتصال...";
-          onlineTurnInd.style.color = "#fbbf24";
-        }
-      }
-    });
+    wireDuoMatch(onlineTurnInd);
   }, 800);
+}
+
+// 3.6ب: المؤشر والخسارة المؤقتة عند البدء، والتسجيل في نهايتها يكتب في مفتاحها نفسه (gameEnd.js: _prov/_afterRecord)
+function startPointer(opts) {
+  try { onlineManager.writeMatchStart(opts).catch(() => {}); } catch {}
+  bindPointer();
+}
+function bindPointer() {
+  config._stillMine = () => onlineManager.stillMine();   // 3.6ب (مراجعة H1): التسجيل يسأل قبل أن يكتب
+  const ptr = onlineManager.matchPtr();
+  const code = ptr ? ptr.c : null;
+  config._prov = ptr || null;
+  config._afterRecord = ptr ? (used) => onlineManager.finishProvisional(used, code) : null;
+}
+// مباراة لم تُحسب (اختفت غرفتها، أُلغيت قبل بدئها، أو انتهت بلا دليل على من خرج): لا خسارة مؤقتة تبقى
+// (بعد التأكد أن الصفحة ما زالت صاحبة الحساب — مراجعة 3.6ب الثانية: صفحة قديمة استيقظت لا تمحو مدخلاً كتبت فيه الفعّالة نتيجتها)
+function discardPointer() {
+  const code = onlineManager.roomCode;
+  try { onlineManager.stillMine().then(ok => (ok ? onlineManager.discardProvisional(code) : null)).catch(() => {}); } catch {}
+}
+
+// ما بعد بناء اللوحة في الثنائي: الحركات والنبض والنهايات والاتصال (مشترك بين البدء والعودة من صفحة جديدة)
+function wireDuoMatch(onlineTurnInd) {
+  updateOnlineTurnIndicator(onlineTurnInd);
+  // 3.6أ: النبض والغياب ومهلة العودة، والنهاية من النتيجة الواحدة (لا من أمر انقطاع ينهيها فوراً)
+  startDuoLive();
+
+  requestAnimationFrame(() => {
+    onlineManager.onMove((lineKey, nextTurn, byPlayer, bankLeft) => {
+      // الثنائي: صاحب الحركة هو الخصم (byPlayer قد يكون undefined) — نستنتجه
+      const mover = (typeof byPlayer === 'number') ? byPlayer
+                  : (config.onlinePlayerNum === 1 ? 2 : 1);
+      applyOnlineMove(lineKey, config, nextTurn, mover, bankLeft);
+      updateOnlineTurnIndicator(onlineTurnInd);
+    });
+    // تحديث بنك فوري (شراء أداة بين الحركات)
+    onlineManager.onBankUpdate((player, bank) => setBank(player, bank));
+  });
+
+  bindSpectatorCount();   // 👁️ اللاعبون يرون عدد من يشاهدهم
+  // خروج الخصم أثناء مباراة جارية = فوز لي بنافذة النتيجة وتسجيله (v35.6)
+  // (إشارة "أنهى اللعبة" تصل قبل leftBy بنصف ثانية من زر الانسحاب — نفس المعنى)
+  // القرار من لقطة الغرفة التي حملت "انتهت" نفسها (لا قراءة شبكة لاحقة)
+  onlineManager.onOpponentLeft((room) => { if (!state.gameFinished) endDuoByOpponentExit(false, room); });
+  onlineManager.onRestart(() => { if (!state.gameFinished) endDuoByOpponentExit(true, onlineManager.lastRoom()); });
+
+  // ── مراقبة الاتصال ──────────────────────────────────────
+  let reconnectBanner = null;
+  onlineManager.onConnectionChange(connected => {
+    if (connected) {
+      reconnectBanner?.remove();
+      reconnectBanner = null;
+      if (onlineTurnInd) updateOnlineTurnIndicator(onlineTurnInd);
+    } else {
+      if (reconnectBanner || onlineManager.isDormant()) return;
+      reconnectBanner = document.createElement("div");
+      reconnectBanner.id = "reconnect-banner";
+      reconnectBanner.innerHTML = `
+        <span class="rc-spinner">⏳</span>
+        <span>انقطع الاتصال — جاري إعادة الاتصال...</span>`;
+      document.body.appendChild(reconnectBanner);
+      if (onlineTurnInd) {
+        onlineTurnInd.textContent = "⚡ جاري إعادة الاتصال...";
+        onlineTurnInd.style.color = "#fbbf24";
+      }
+    }
+  });
+}
+
+// ══ 3.6ب (قرار 5): العودة لمباراة جارية من صفحة جديدة (بعد تحديث، أو من جهاز آخر) ══════════════
+// اللوحة تُبنى من لقطة الغرفة (الإعدادات وخريطة العناصر)، ثم يُعاد سجل الحركات بصمت — والأدوات المستعملة والمشتراة منه
+// (__pw__) فيعود المخزون كما كان — ثم الساعة كما هي عند الخادم، ثم الحركات الحيّة من حيث توقف السجل
+export function launchOnlineResume(info, onlineTurnInd, onGameStart) {
+  const room = info.room, me = info.seat;
+  resetMyExitState();
+  config.aiMode = "online"; config.online = true; config.spectator = false;
+  config.onlinePlayerNum = me;
+  config.rows = room.cfg.rows; config.cols = room.cfg.cols;
+  if (room.multi) {
+    const players = {};
+    for (const [uid, p] of Object.entries(room.players || {})) if (p && typeof p.num === "number") players[uid] = p;
+    const names = {};
+    Object.values(players).forEach(p => { names[p.num] = p.name; });
+    const nums = Object.values(players).map(p => p.num);
+    config.multiPlayers = players;           // (كل من بدأ — ومن خرج منهم يظهر "خرج" كما في المباراة نفسها)
+    config.onlinePlayerNames = names;
+    config.players = nums.length ? Math.max(...nums) : 2;
+  } else {
+    config.multiPlayers = null;
+    config.players = 2;
+    config.onlinePlayerNames = { 1: room.p1name || "اللاعب 1", 2: room.p2name || "اللاعب 2" };
+    config.onlineOpponentUid = (me === 1 ? room.p2uid : room.p1uid) || null;
+  }
+  config._sharedElementMap = room.elementMap && typeof room.elementMap === "object" ? room.elementMap : {};
+  config._resuming = true;                   // main.js: الساعة قائمة — لا تُهيَّأ من جديد
+  bindPointer();
+  if (onlineTurnInd) { onlineTurnInd.textContent = "⏳ جاري العودة للمباراة..."; onlineTurnInd.style.color = "#888"; }
+  onGameStart?.();
+  (async () => {
+    try { await boardReady(); } catch {}
+    replayMoves(info.moves || [], me);
+    config._resuming = false;
+    try { onlineManager.onClock((clk) => applyClockState(clk)); } catch {}   // الساعة كما عند الخادم (بعد بنوك السجل)
+    try { updateScoreboard(config); } catch {}
+    if (room.multi) wireMultiMatch(onlineTurnInd); else wireDuoMatch(onlineTurnInd);
+    // الجماعي: خرج خصومي وأنا غائب — النهاية الآن (القائمة لن تتغيّر لتُطلقها)
+    if (room.multi) { try { handleMultiPlayerLeft(config.multiPlayers, onlineTurnInd); } catch (e) { console.error("resume end", e); } }
+  })().catch(e => console.error("resume", e));
+}
+// إعادة السجل بصمت: الحركات كما وصلت حيّة (صاحبها والدور التالي وبنكه)، والأدوات في مخزون صاحبها
+function replayMoves(moves, me) {
+  for (const m of moves) {
+    if (!m || typeof m.key !== "string" || typeof m.by !== "number") continue;
+    if (m.key === "__pw__") { replayPower(m.by, m.pw, config); continue; }
+    if (!config.multiPlayers) state.currentPlayer = m.by;   // الثنائي: صاحب الحركة هو صاحب الدور لحظتها
+    try { applyOnlineMove(m.key, config, m.nextTurn, m.by, m.bank, true); } catch (e) { console.error("replay", e); }
+    if (state.gameFinished) break;
+  }
 }
 
 // ═══ إطلاق اللعب الجماعي (3-4 لاعبين) ═══════════════════════
@@ -1542,6 +1781,7 @@ export function launchOnlineMultiGame(myPlayerNum, onlineTurnInd, onGameStart) {
   config.online = true;
   config.aiMode = "online";
   config.onlinePlayerNum = myPlayerNum;
+  config._resuming = false; config._prov = null; config._afterRecord = null;
 
   if (onlineTurnInd) {
     onlineTurnInd.textContent = "⏳ جاري تحميل اللعبة...";
@@ -1569,40 +1809,50 @@ export function launchOnlineMultiGame(myPlayerNum, onlineTurnInd, onGameStart) {
 
   setTimeout(async () => {
     await prepare();
+    // 3.6ب (1.18): مؤشر مباراتي وخسارتي المؤقتة (المركز الأخير؛ ومع لاعبَين: خسارة ضد الآخر كالثنائي)
+    const mp = Object.entries(config.multiPlayers || {}).filter(([, p]) => p && typeof p.num === "number");
+    const other = mp.length === 2 ? mp.find(([, p]) => p.num !== myPlayerNum) : null;
+    startPointer({ oppUid: other ? (other[1].uid || other[0]) : null, oppName: other ? other[1].name : "", count: mp.length });
     onGameStart?.();
-    updateOnlineTurnIndicator(onlineTurnInd);
-
-    requestAnimationFrame(() => {
-      // تطبيق حركات أي خصم (متعدد) مع رقم الدور التالي وصاحب الحركة
-      onlineManager.onMove((lineKey, nextTurn, byPlayer, bankLeft) => {
-        applyOnlineMove(lineKey, config, nextTurn, byPlayer, bankLeft);
-        updateOnlineTurnIndicator(onlineTurnInd);
-      });
-      // تحديث بنك فوري (شراء أداة بين الحركات)
-      onlineManager.onBankUpdate((player, bank) => setBank(player, bank));
-    });
-
-    bindSpectatorCount();   // 👁️ اللاعبون يرون عدد من يشاهدهم
-    startDuoLive();         // 3.6أ: النبض والغياب ومهلة العودة (20 ثانية في الجماعي) — كالثنائي
-    // خروج لاعب أثناء اللعب — المباراة تكمّل بالباقين
-    onlineManager.onPlayerLeft((playersOrReason) => {
-      // الغرفة كلها اختفت أثناء المباراة (لا "انقطع الخصم": المقاعد تُتابَع وحدها) — دفعة الثغرات
-      if (playersOrReason === "host_left") { if (!state.gameFinished) { state.gameFinished = true; try { stopTurnTimer(); } catch {} try { onlineManager.stopAgeRenewal(); } catch {} showRoomGoneAlert(); } return; }
-      handleMultiPlayerLeft(playersOrReason, onlineTurnInd);
-    });
-    onlineManager.onRestart(() => { if (!state.gameFinished) showRestartAlert(); });
-
-    onlineManager.onConnectionChange(connected => {
-      if (onlineTurnInd && connected) updateOnlineTurnIndicator(onlineTurnInd);
-      // عدنا للاتصال ضمن مهلة السماح → نمسح ختم الانقطاع لنبقى في المباراة
-      // (من خرج من المباراة لا يعنيه ختم: لا نعيد تسليح أمر الانقطاع على مقعد خارج — v35.7)
-      // ولا بعد انتهاء المباراة عندي أو أثناء انسحابي: الكتابة على مقعدي تُلغي معاملة انسحاب تنتظر
-      // عودة الشبكة (زر الخروج بلا شبكة — مراجعة v35.7 الثانية)
-      if (connected && !isOutOfMatch() && !state.gameFinished) onlineManager.clearMyDisconnectMark();
-      // (v35.9: بعد نهايتها أو خروجي منها "متصل" — كان يعيد "في مباراة" مع كل عودة اتصال)
-      try { setMyPresence(connected ? ((state.gameFinished || isOutOfMatch()) ? "online" : "playing") : "away", "اتصال المباراة"); } catch {}
-    });
+    wireMultiMatch(onlineTurnInd);
   }, 800);
+}
+
+// ما بعد بناء اللوحة في الجماعي (مشترك بين البدء والعودة من صفحة جديدة)
+function wireMultiMatch(onlineTurnInd) {
+  updateOnlineTurnIndicator(onlineTurnInd);
+
+  requestAnimationFrame(() => {
+    // تطبيق حركات أي خصم (متعدد) مع رقم الدور التالي وصاحب الحركة
+    onlineManager.onMove((lineKey, nextTurn, byPlayer, bankLeft) => {
+      applyOnlineMove(lineKey, config, nextTurn, byPlayer, bankLeft);
+      updateOnlineTurnIndicator(onlineTurnInd);
+    });
+    // تحديث بنك فوري (شراء أداة بين الحركات)
+    onlineManager.onBankUpdate((player, bank) => setBank(player, bank));
+  });
+
+  bindSpectatorCount();   // 👁️ اللاعبون يرون عدد من يشاهدهم
+  startDuoLive();         // 3.6أ: النبض والغياب ومهلة العودة (30 ثانية — 3.6ب) — كالثنائي
+  // خروج لاعب أثناء اللعب — المباراة تكمّل بالباقين
+  onlineManager.onPlayerLeft((playersOrReason) => {
+    // الغرفة كلها اختفت أثناء المباراة (لا "انقطع الخصم": المقاعد تُتابَع وحدها) — دفعة الثغرات
+    if (playersOrReason === "host_left") { if (!state.gameFinished) { state.gameFinished = true; try { stopTurnTimer(); } catch {} try { onlineManager.stopAgeRenewal(); } catch {} discardPointer(); showRoomGoneAlert(); } return; }
+    handleMultiPlayerLeft(playersOrReason, onlineTurnInd);
+  });
+  onlineManager.onRestart(() => { if (!state.gameFinished) { discardPointer(); showRestartAlert(); } });
+
+  onlineManager.onConnectionChange(connected => {
+    if (onlineTurnInd && connected) updateOnlineTurnIndicator(onlineTurnInd);
+    // عدنا للاتصال ضمن مهلة السماح → نمسح ختم الانقطاع لنبقى في المباراة
+    // (من خرج من المباراة لا يعنيه ختم: لا نعيد تسليح أمر الانقطاع على مقعد خارج — v35.7)
+    // ولا بعد انتهاء المباراة عندي أو أثناء انسحابي: الكتابة على مقعدي تُلغي معاملة انسحاب تنتظر
+    // عودة الشبكة (زر الخروج بلا شبكة — مراجعة v35.7 الثانية)
+    if (connected && !isOutOfMatch() && !state.gameFinished) onlineManager.clearMyDisconnectMark();
+    // (v35.9: بعد نهايتها أو خروجي منها "متصل" — كان يعيد "في مباراة" مع كل عودة اتصال)
+    if (onlineManager.isDormant()) return;   // 3.6ب: صفحة متوقفة لا تكتب حضوراً
+    try { setMyPresence(connected ? ((state.gameFinished || isOutOfMatch()) ? "online" : "playing") : "away", "اتصال المباراة"); } catch {}
+  });
 }
 
 // معالجة خروج لاعب في المباراة الجماعية
@@ -1867,6 +2117,7 @@ function endDuoByOpponentExit(viaRestart, room) {
   if (iDropped) {
     // أنا من انقطع (أولاً — قبل أي علامة للخصم): المباراة انتهت بخروجي، لا فوز لي.
     // لا نسجّل خسارة: الثنائي بلا مهلة سماح بعد، فقد يكون انقطاعاً عابراً.
+    discardPointer();
     showAlert("#f87171", "😔 انقطع اتصالك — انتهت المباراة", "🏠 العودة للقائمة");
     return;
   }
@@ -1876,6 +2127,7 @@ function endDuoByOpponentExit(viaRestart, room) {
     return;
   }
   if (!oppLeft && !oppDropped) {
+    discardPointer();   // 3.6ب: نهاية بلا نتيجة ولا دليل على من خرج — لا تُحسب
     showAlert("#60a5fa", "🏁 انتهت المباراة", "🏠 العودة للقائمة");
     return;
   }
@@ -1942,24 +2194,13 @@ function renderAwayBanner() {
     el.id = "away-banner";
     const text = document.createElement("span");
     text.className = "away-text";
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "away-declare hidden";
-    btn.textContent = "🏁 أعلن النتيجة الآن";
-    btn.addEventListener("click", async () => {
-      const t = awayTarget(); if (!t) return;
-      btn.disabled = true;
-      const ok = await onlineManager.declareAbsent(t.seat);
-      if (!ok) btn.disabled = false;
-    });
-    el.appendChild(text); el.appendChild(btn);
+    el.appendChild(text);
     document.body.appendChild(el);
-    _awayEls = { text, btn };
+    _awayEls = { text };
   }
   const now = onlineManager.serverNow();
   const name = (config.onlinePlayerNames || {})[opp] || (config.multiPlayers ? "لاعب" : "خصمك");
   _awayEls.text.textContent = `⏳ ${name} انقطع — بانتظار عودته ${fmtSec(info.endsAt - now)}`;
-  _awayEls.btn.classList.toggle("hidden", now < info.declareAt);
 }
 // النتيجة كما اعتمدها الخادم: الفائز والسبب منها (لا من رؤية أي جهاز لحظتها)
 function handleDuoResult(res) {
@@ -2098,6 +2339,7 @@ function duoCancelledBeforeStart(room) {
   return !!(room && (room.abortedBy || room.vanished));
 }
 function showDuoCancelled(room) {
+  discardPointer();   // 3.6ب: لم تُحسب — لا خسارة مؤقتة تبقى
   try { onlineManager.disarmDuoDisconnect(); } catch {}
   try { onlineManager.stopAgeRenewal(); } catch {}
   showAlert("#60a5fa", room && room.abortedBy
@@ -2115,5 +2357,5 @@ function showRestartAlert()    { showAlert("#7c6af7", "🔄 الخصم أنهى 
 
 // للفحص (المحاكي): شريط "انقطع — بانتظار عودته" كما يظهر الآن
 export function awayBannerState() {
-  return _awayEls ? { text: _awayEls.text.textContent, declare: !_awayEls.btn.classList.contains("hidden"), click: () => _awayEls && _awayEls.btn.click() } : null;
+  return _awayEls ? { text: _awayEls.text.textContent, declare: !!document.querySelector("#away-banner button") } : null;   // (3.6ب: بلا زر)
 }

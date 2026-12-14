@@ -463,6 +463,106 @@ scenario('online-duo-wiring', async () => {
   } finally { await W.close(); }
 });
 
+// 3.6ب: حركة واحدة بالنقر من صاحب الدور (pages: مقعد ← صفحته) — true إن وصلت الخادم
+async function playOne(room, pages) {
+  const rm = room(), moves = rm.moves || {}, n0 = Object.keys(moves).length;
+  const drawn = new Set(Object.values(moves).map(m => m && m.key));
+  const next = LINES3.find(([a, b, c, d]) => !drawn.has(`${a},${b}-${c},${d}`));
+  if (!next || rm.status !== 'playing') return false;
+  const seat = Number(rm.clock?.currentPlayer ?? rm.turn ?? 1);
+  await sleep(350);
+  const dismiss = (p) => p.evaluate(() => document.querySelectorAll('.power-tut-overlay .ptc-btn').forEach(b => b.click())).catch(() => {});
+  for (let attempt = 0; attempt < 2; attempt++) {
+    for (const p of Object.values(pages)) await dismiss(p);
+    if (attempt) await sleep(400);
+    await clickLine(pages[seat], next);
+    for (let i = 0; i < 30; i++) { await sleep(100); if (Object.keys(room().moves || {}).length > n0) return true; }
+  }
+  return false;
+}
+const pageState = (p) => p.evaluate(async () => {
+  const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v');
+  const st = await import('/jazma/js/core/state.js?v=' + v), fb = await import('/jazma/js/firebase.js?v=' + v);
+  return { lines: st.state.lines.size, cp: st.state.currentPlayer, fin: st.state.gameFinished, sess: fb.pageSession() };
+});
+// نافذة (السؤال أو الصفحة المتوقفة): نصّها، وثابتة في الشاشة فوق كل شيء
+const modalState = (p, id) => p.evaluate((id) => {
+  const el = document.getElementById(id); if (!el) return { exists: false };
+  const cs = getComputedStyle(el), box = el.querySelector('.jz-modal-box'), b = box.getBoundingClientRect();
+  const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+  return { exists: true, text: el.textContent, pos: cs.position, z: Number(cs.zIndex), onTop: !!top && el.contains(top), inView: b.y >= 0 && b.bottom <= innerHeight && b.width > 200 };
+}, id);
+
+scenario('online-duo-reload-resume', async () => {
+  const r = suite('3.6ب متصفح: تحديث الصفحة وسط المباراة — "ارجع للمباراة" (نافذة ظاهرة فوق كل شيء) يعيد اللوحة من السجل وتكمل بالنقر حتى النهاية الطبيعية');
+  const W = await duoPages(browser);
+  const { pa, pb, room, code, rtdb } = W;
+  try {
+    for (let i = 0; i < 3; i++) await playOne(room, { 1: pa, 2: pb });
+    const n0 = Object.keys(room().moves || {}).length;
+    r.ok(n0 >= 3, `حركات قبل التحديث: ${n0}`);
+    await pa.reload();
+    await pa.waitForSelector('#jz-choice', { state: 'visible', timeout: 25000 });
+    const q = await modalState(pa, 'jz-choice');
+    r.ok(/عندك مباراة جارية/.test(q.text || '') && /ارجع للمباراة/.test(q.text || '') && /انسحب منها/.test(q.text || '') && !/انقلها هنا/.test(q.text || ''), `السؤال: "${(q.text || '').slice(0, 90)}"`);
+    r.ok(q.pos === 'fixed' && q.onTop && q.inView, `السؤال ظاهر فوق كل شيء: ${JSON.stringify({ ...q, text: undefined })}`);
+    await pa.click('#jz-choice .jz-btn-primary');
+    await pa.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    await sleep(2500);
+    const st = await pageState(pa);
+    r.ok(st.lines === n0 && !st.fin, `اللوحة من السجل: ${st.lines} خطاً (الخادم ${n0})`);
+    r.ok(rtdb.root.users.userA.session.id === st.sess && rtdb.root.live[code][1]?.s === st.sess, 'الجلسة والنبض للصفحة بعد التحديث');
+    let ok = true;
+    for (let i = 0; i < LINES3.length && room().status === 'playing' && ok; i++) ok = await playOne(room, { 1: pa, 2: pb });
+    const rm = room();
+    r.ok(rm.status === 'finished' && rm.result?.reason === 'natural' && Object.keys(rm.moves || {}).length === LINES3.length && !rm.away,
+      `أكملت حتى النهاية الطبيعية: ${JSON.stringify({ st: rm.status, res: rm.result?.reason, n: Object.keys(rm.moves || {}).length, away: rm.away || null })}`);
+    await sleep(1500);
+    const ended = async (p) => p.evaluate(() => { const w = document.getElementById('winner-screen'); return !!w && !w.classList.contains('hidden'); });
+    r.ok(await ended(pa) && await ended(pb), 'الصفحتان أظهرتا النهاية');
+    const ptr = rtdb.root.users.userA.match, hist = Object.values(rtdb.root.users.userA.stats?.online?.userB?.history || {});
+    r.ok(!ptr && hist.length === 1, `النتيجة في مدخل الخسارة المؤقتة نفسه والمؤشر مُحي (${JSON.stringify({ ptr: ptr || null, hist })})`);
+    await settleNoViolations(r, pa, W.A.log, 'أحمد');
+  } finally { await W.close(); }
+});
+
+scenario('online-duo-second-tab', async () => {
+  const r = suite('3.6ب متصفح: الحساب نفسه في نافذة ثانية والمباراة تُلعب — "انقلها هنا؟"؛ نعم: الأولى "حسابك مفتوح في مكان آخر" فوق كل شيء، والثانية تكمل بلا غياب');
+  const W = await duoPages(browser);
+  const { pa, pb, room, code, rtdb } = W;
+  let A2 = null;
+  try {
+    for (let i = 0; i < 2; i++) await playOne(room, { 1: pa, 2: pb });
+    const s1 = (await pageState(pa)).sess;
+    A2 = await makeContext(browser, { uid: 'userA', shared: rtdb });
+    const pa2 = await A2.context.newPage();
+    await guestLogin(pa2, A2.log);
+    await pa2.waitForSelector('#jz-choice', { state: 'visible', timeout: 20000 });
+    const q = await modalState(pa2, 'jz-choice');
+    r.ok(/في مكان آخر/.test(q.text || '') && /انقلها هنا/.test(q.text || ''), `السؤال: "${(q.text || '').slice(0, 90)}"`);
+    await sleep(1500);
+    r.ok(rtdb.root.users.userA.session.id === s1 && rtdb.root.live[code][1]?.s === s1, 'قبل الجواب: الجلسة والنبض للأولى');
+    let awaySeen = false;
+    const watch = setInterval(() => { if (room().away && room().away[1]) awaySeen = true; }, 200);
+    await pa2.click('#jz-choice .jz-btn-primary');
+    await pa.waitForSelector('#session-lost', { state: 'visible', timeout: 15000 });
+    const o = await modalState(pa, 'session-lost');
+    r.ok(/حسابك مفتوح في مكان آخر/.test(o.text || '') && /العب هنا/.test(o.text || '') && o.pos === 'fixed' && o.onTop && o.inView && o.z >= 100000,
+      `الأولى متوقفة: ${JSON.stringify({ ...o, text: (o.text || '').slice(0, 40) })}`);
+    await pa2.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    await sleep(2500);
+    const st = await pageState(pa2);
+    r.ok(st.lines === Object.keys(room().moves || {}).length && rtdb.root.live[code][1]?.s === st.sess && rtdb.root.users.userA.session.id === st.sess,
+      `الثانية بُنيت من السجل (${st.lines}) وتنبض بجلستها`);
+    let ok = true;
+    for (let i = 0; i < LINES3.length && room().status === 'playing' && ok; i++) ok = await playOne(room, { 1: pa2, 2: pb });
+    clearInterval(watch);
+    const rm = room();
+    r.ok(rm.status === 'finished' && rm.result?.reason === 'natural' && !awaySeen, `أكملت الثانية حتى النهاية بلا غياب: ${JSON.stringify({ st: rm.status, res: rm.result?.reason, awaySeen })}`);
+    await settleNoViolations(r, pa2, A2.log, 'أحمد (الثانية)');
+  } finally { if (A2) await A2.close(); await W.close(); }
+});
+
 scenario('online-duo-timeout', async () => {
   const r = suite('3.6أ متصفح: نفد بنك صاحب الدور — main.js يطلب "نفد الوقت" من الخادم فتُكتب النتيجة وتظهر عند الصفحتين');
   const W = await duoPages(browser);

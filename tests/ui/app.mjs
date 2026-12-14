@@ -994,9 +994,145 @@ export async function pausedClockFrozen() {
   return r;
 }
 
+// ── 3.6ب (1.18): النتيجة تُكتب في مدخل الخسارة المؤقتة نفسه (gameEnd.js + auth.js الحقيقيان فوق القواعد) ──
+export async function provisionalRecord() {
+  const r = checker('3.6ب (1.18): نهاية المباراة تكتب نتيجتها في مدخل الخسارة المؤقتة نفسه (ثنائي وجماعي) وتمحو المؤشر — وخصم آخر أو مفتاح غريب: مدخل جديد والمؤقتة تُمحى');
+  const H0 = 1_700_000_000_000;
+  const H = await bootApp({ data: {
+    'users/me': { uid: 'me', name: 'أنا', stats: { online: { opp: { name: 'خصم', history: { [H0]: { r: 'l' } } } }, multi: { history: { [H0 + 1]: { rank: 3, players: 3, score: 0 } } } } },
+  } });
+  try {
+    const GE = await H.import('js/ui/gameEnd.js');
+    const calls = [];
+    const base = { aiMode: 'online', rows: 3, cols: 3, onlinePlayerNum: 1, colors: ['#f00', '#00f', '#0f0', '#ff0'], _afterRecord: (u) => calls.push(u) };
+    // (أ) ثنائي: فزت — المدخل المؤقت نفسه صار فوزاً، ولا مدخل ثانٍ
+    GE.resetMatchTimer();
+    await GE.endGame({ ...base, players: 2, multiPlayers: null, onlineOpponentUid: 'opp', onlinePlayerNames: { 1: 'أنا', 2: 'خصم' },
+      _prov: { c: 'R1', s: 1, h: String(H0), k: 'o', o: 'opp' } }, { 1: 3, 2: 1 });
+    await H.settle(0, 20);
+    const hist = H.fb.get('users/me/stats/online/opp/history') || {};
+    r.ok(Object.keys(hist).length === 1 && hist[H0]?.r === 'w' && calls[0] === String(H0), `(أ) ثنائي: ${JSON.stringify(hist)} والمؤشر بُلّغ بـ${calls[0]}`);
+    r.ok(/🏆 1/.test(H.doc.getElementById('head-to-head').textContent) && !/💔 1/.test(H.doc.getElementById('head-to-head').textContent), '(أ) "أنت vs خصم": 1–0 (لا خسارة مؤقتة باقية)');
+    // (ب) جماعي 3: المركز في مدخل المركز الأخير المؤقت
+    GE.resetMatchTimer();
+    await GE.endGame({ ...base, players: 3, onlinePlayerNames: { 1: 'أنا', 2: 'ب', 3: 'ج' },
+      multiPlayers: { me: { num: 1, uid: 'me' }, b: { num: 2, uid: 'b' }, c: { num: 3, uid: 'c' } }, _prov: { c: 'M1', s: 1, h: String(H0 + 1), k: 'm' } }, { 1: 3, 2: 1, 3: 0 });
+    await H.settle(0, 20);
+    const mh = H.fb.get('users/me/stats/multi/history') || {};
+    r.ok(Object.keys(mh).length === 1 && mh[H0 + 1]?.rank === 1 && mh[H0 + 1]?.score === 3 && calls[1] === String(H0 + 1), `(ب) جماعي: ${JSON.stringify(mh)} والمؤشر ${calls[1]}`);
+    // (ج) المؤشر لخصم آخر (أو بلا مؤشر): مدخل جديد، والمؤشر يُبلَّغ بلا مفتاح (فتُمحى المؤقتة)
+    GE.resetMatchTimer();
+    await GE.endGame({ ...base, players: 2, multiPlayers: null, onlineOpponentUid: 'opp', onlinePlayerNames: { 1: 'أنا', 2: 'خصم' },
+      _prov: { c: 'R2', s: 1, h: String(H0 + 2), k: 'o', o: 'other' } }, { 1: 1, 2: 3 });
+    await H.settle(0, 20);
+    const hist2 = H.fb.get('users/me/stats/online/opp/history') || {};
+    r.ok(Object.keys(hist2).length === 2 && !hist2[H0 + 2] && calls[2] === null, `(ج) خصم آخر: ${JSON.stringify(hist2)}، المؤشر ${calls[2]}`);
+    // (د) مباراة ضد الكمبيوتر بمؤشر عالق في الإعدادات: لا يُستعمل ولا يُبلَّغ
+    GE.resetMatchTimer();
+    await GE.endGame({ ...base, aiMode: 'ai', players: 2, multiPlayers: null, onlinePlayerNames: null, _prov: { h: String(H0 + 3), k: 'o', o: 'opp' } }, { 1: 3, 2: 1 });
+    await H.settle(0, 20);
+    r.ok(calls.length === 3 && Object.keys(H.fb.get('users/me/stats/online/opp/history') || {}).length === 2, '(د) ضد الكمبيوتر: المؤشر لم يُستعمل');
+    // (هـ) مفتاح غير صالح في المؤشر: auth.js يكتب بمفتاح الوقت (لا مسار غريب)
+    const A = await H.import('js/auth.js');
+    await A.updateOnlineStats('win', 'opp', 'خصم', 'a/b'); await H.settle(0, 10);
+    const hist3 = H.fb.get('users/me/stats/online/opp/history') || {};
+    r.ok(Object.keys(hist3).length === 3 && Object.keys(hist3).every(k => /^\d{1,15}$/.test(k)), `(هـ) مفتاح غريب → مفتاح الوقت (${Object.keys(hist3)})`);
+    // (و) مراجعة H1: صفحة فقدت الحساب (stillMine = لا) — لا تسجيل ولا نافذة نهاية ولا تبليغ المؤشر
+    H.doc.getElementById('winner-screen').classList.add('hidden');
+    GE.resetMatchTimer();
+    const before = JSON.stringify(H.fb.get('users/me/stats') || {}), nCalls = calls.length;
+    await GE.endGame({ ...base, players: 2, multiPlayers: null, onlineOpponentUid: 'opp', onlinePlayerNames: { 1: 'أنا', 2: 'خصم' }, _stillMine: async () => false,
+      _prov: { c: 'R3', s: 1, h: String(H0), k: 'o', o: 'opp' } }, { 1: 3, 2: 1 });
+    await H.settle(0, 20);
+    r.ok(JSON.stringify(H.fb.get('users/me/stats') || {}) === before && calls.length === nCalls && H.doc.getElementById('winner-screen').classList.contains('hidden'),
+      '(و) صفحة فقدت الحساب: لا تسجيل ولا نافذة');
+    // (ز) مراجعة H1: المؤشر يُمحى إن كان لهذه المباراة فقط — صفحة أخرى بدأت مباراة جديدة وكتبت مؤشرها
+    const FB = await H.import('js/firebase.js');
+    H.fb.set('users/me/match', { c: 'NEW1', s: 1, m: false, h: '1800000000000', t: 1 });
+    FB.onlineManager._matchPtr = { c: 'OLD1', s: 1, m: false, h: String(H0 + 7), k: 'o', o: 'opp' };
+    GE.resetMatchTimer();
+    await GE.endGame({ ...base, players: 2, multiPlayers: null, onlineOpponentUid: 'opp', onlinePlayerNames: { 1: 'أنا', 2: 'خصم' },
+      _prov: FB.onlineManager.matchPtr(), _afterRecord: (u) => FB.onlineManager.finishProvisional(u, 'OLD1') }, { 1: 3, 2: 1 });
+    await H.settle(0, 20);
+    r.ok(H.fb.get('users/me/match')?.c === 'NEW1' && H.fb.get(`users/me/stats/online/opp/history/${H0 + 7}`)?.r === 'w',
+      `(ز) مؤشر مباراة أخرى باقٍ (${JSON.stringify(H.fb.get('users/me/match'))})`);
+    // (ح) الانسحاب بزر الخروج من صفحة فقدت الحساب (قبل أن تلحظ): لا تسجيل خسارة (الصفحة الفعّالة هي من تلعب)
+    GE.resetMatchTimer();
+    const before2 = JSON.stringify(H.fb.get('users/me/stats') || {}), xp0 = H.fb.get('users/me/xp');
+    await GE.recordForfeit({ ...base, players: 2, multiPlayers: null, onlineOpponentUid: 'opp', onlinePlayerNames: { 1: 'أنا', 2: 'خصم' }, _stillMine: async () => false,
+      _prov: { c: 'R4', s: 1, h: String(H0 + 9), k: 'o', o: 'opp' } }, { 1: 1, 2: 2 });
+    await H.settle(0, 20);
+    r.ok(JSON.stringify(H.fb.get('users/me/stats') || {}) === before2 && H.fb.get('users/me/xp') === xp0, '(ح) انسحاب من صفحة فقدت الحساب: لا تسجيل');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (e) { r.ok(false, 'خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
+// ── 3.6ب (قرار 5 و3.9): اللعبة كاملة — فتح الصفحة ومباراتي جارية: "ارجع للمباراة"، فتُبنى اللوحة الحقيقية من السجل (الخطوط
+// والأدوات المشتراة والمستعملة) وتنبض بجلستها فوق القواعد؛ ثم صفحة أخرى تأخذ الحساب: "حسابك مفتوح في مكان آخر" وقطع الاتصال ──
+export async function resumeAndSessionLost() {
+  const r = checker('3.6ب: اللعبة كاملة — "ارجع للمباراة" يبني اللوحة الحقيقية من السجل (الخطوط والأدوات) وينبض بجلسته فوق القواعد، وصفحة أخرى تأخذ الحساب فتتوقف هذه');
+  const T = Date.now();
+  const mv = (n, o) => [`rooms/R1/moves/${String(n).padStart(4, '0')}`, { seq: T - 9000 + n, s: 'oldpage01', ...o }];
+  const data = Object.fromEntries([
+    ['users/me', { uid: 'me', name: 'أنا', match: { c: 'R1', s: 1, m: false, h: String(T - 60_000), k: 'o', o: 'opp', t: T - 60_000 },
+      stats: { online: { opp: { name: 'خصم', history: { [T - 60_000]: { r: 'l' } } } } } }],
+    ['users/opp', { uid: 'opp', name: 'خصم' }],
+    ['rooms/R1', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'أنا', p1uid: 'me', p2name: 'خصم', p2uid: 'opp', createdAt: T - 60_000, public: false,
+      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: {},
+      clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
+    ['roomAge/R1', { t: T - 60_000, k: 'tokR1' }],
+    ['live/R1/2', { t: T - 1000, s: 'opppage01' }],
+    mv(0, { key: '0,0-0,1', by: 1, nextTurn: 2 }), mv(1, { key: '__pw__', by: 2, pw: '+time_reduce' }), mv(2, { key: '0,0-1,0', by: 2, nextTurn: 1 }),
+    mv(3, { key: '__pw__', by: 1, pw: '+time_reduce' }), mv(4, { key: '__pw__', by: 1, pw: '+time_reduce' }), mv(5, { key: '__pw__', by: 1, pw: 'time_reduce' }),
+  ]);
+  const H = await bootApp({ data });
+  try {
+    H.win.PIXI = pixiStub();
+    await H.settle(0, 30);
+    const box = H.doc.getElementById('jz-choice');
+    r.ok(!!box && /عندك مباراة جارية/.test(box.textContent) && /ضد خصم/.test(box.textContent) && /ارجع للمباراة/.test(box.textContent),
+      `السؤال ظاهر: "${box ? box.textContent.slice(0, 80) : '—'}"`);
+    const FB = await H.import('js/firebase.js');
+    const sid = FB.pageSession();
+    r.ok(H.fb.get('users/me/session/id') === sid, 'الصفحة أخذت الجلسة (لا صفحة أخرى تنبض في المباراة)');
+    box.querySelector('.jz-btn-primary').click();
+    await H.settle(20, 40);
+    const ST = await H.import('js/core/state.js'), PW = await H.import('js/core/powers.js');
+    r.ok(!H.doc.getElementById('jz-choice') && !$(H, 'board').classList.contains('hidden'), 'اللوحة ظاهرة والسؤال اختفى');
+    r.ok(ST.state.lines.has('0,0-0,1') && ST.state.lines.has('0,0-1,0') && ST.state.lines.size === 2 && ST.state.currentPlayer === 1,
+      `الخطوط من السجل (${[...ST.state.lines]}) والدور لي (${ST.state.currentPlayer})`);
+    r.ok(PW.getInventory(1).time_reduce === 1 && PW.getInventory(2).time_reduce === 1, `المخزون من السجل: أنا ${JSON.stringify(PW.getInventory(1))}، الخصم ${JSON.stringify(PW.getInventory(2))}`);
+    r.ok(H.fb.get('live/R1/1')?.s === sid, `النبض بمعرّف الجلسة فوق القواعد (${JSON.stringify(H.fb.get('live/R1/1'))})`);
+    r.ok(H.fb.get('rooms/R1/clock/budget/1') === 90000 && H.fb.get('rooms/R1/clock/startedAt') === T - 50_000, 'الساعة لم تُهيَّأ من جديد');
+    // الأداة تُستعمل بعد العودة (دوري): في السجل بمعرّف الجلسة — صفحة تالية تعود منه بمخزونها
+    const BR = await H.import('js/ui/boardRenderer.js'), CF = await H.import('js/config/config.js');
+    BR.activatePower('time_reduce', 1, CF.config);
+    await H.settle(20, 20);
+    const pwMove = H.fb.get('rooms/R1/moves/0006');
+    r.ok(pwMove?.key === '__pw__' && pwMove.pw === 'time_reduce' && pwMove.by === 1 && pwMove.s === sid && !pwMove.nextTurn && PW.getInventory(1).time_reduce == null,
+      `استعمال الأداة في السجل (${JSON.stringify(pwMove)})`);
+    r.ok(H.fb.denied.length === 0, `لا رفض من القواعد (${JSON.stringify(H.fb.denied.slice(0, 3))})`);
+    // صفحة أخرى أخذت الحساب: هذه تتوقف (نافذة فوق كل شيء) وتقطع اتصالها
+    H.fb.set('users/me/session', { id: 'otherpage01', t: Date.now() });
+    await H.settle(20, 40);
+    const lost = H.doc.getElementById('session-lost');
+    r.ok(!!lost && /حسابك مفتوح في مكان آخر/.test(lost.textContent) && /العب هنا/.test(lost.textContent) && lost.classList.contains('jz-modal-top'),
+      `النافذة: "${lost ? lost.textContent.slice(0, 60) : '—'}"`);
+    r.ok(H.fb.wentOffline === 1 && H.fb.connected === false, 'قطعت اتصالها بالقاعدة');
+    const before = H.reloads;
+    lost.querySelector('button').click(); await H.settle(0, 5);
+    r.ok(H.reloads === before + 1, '"العب هنا" يحدّث الصفحة');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (e) { r.ok(false, 'خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
 export const APP_ALL = [friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
   repeatedSameAccountEvent, namesAndPhotosInDomUIs, friendsUnderRules, localStatsKeys, presenceSelfHeal, uiNotes115, privacyProfileSplit,
-  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen];
+  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost];
 
 // ── 3.3ج-5أ: الشكل في كل مكان — ما يكتبه الكود يمرّ فوق القواعد الجديدة (ملف اللاعب بحقوله وحدودها)، وما ضُمّ للدفعة:
 // أدوات تحدي اليوم من بذرة اليوم (1.17)، وتحدٍّ خرج منه اللاعب لا يأخذ نتيجة مباراة أخرى، وطلب صداقة ضاع ردّه ──

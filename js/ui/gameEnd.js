@@ -2,19 +2,19 @@
 // النهايات: اكتمال اللوحة، نفاد بنك الوقت، انسحاب/انقطاع الخصوم (نافذة النتيجة + التسجيل)،
 // والانسحاب بالزر (تسجيل الخسارة فقط — recordForfeit)، والخروج من مباراة جماعية جارية
 // (نفاد الوقت أو الانقطاع بلا عودة — recordElimination، v35.7).
-import { audioManager } from "../audio/audioManager.js?v=1797095195";
+import { audioManager } from "../audio/audioManager.js?v=1797113476";
 import { updateAIStats, updateLocalStats, updateOnlineStats,
-         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1797095195";
-import { saveMatch } from "../history.js?v=1797095195";
-import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1797095195";
-import { showNewAchievements } from "./achievementsUI.js?v=1797095195";
-import { calcXP, addXP } from "../xp.js?v=1797095195";
-import { showXPGain } from "./xpUI.js?v=1797095195";
-import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1797095195";
-import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1797095195";
-import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS } from "../core/matchResult.js?v=1797095195";
-import { esc } from "./safeText.js?v=1797095195";
-import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1797095195";
+         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1797113476";
+import { saveMatch } from "../history.js?v=1797113476";
+import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1797113476";
+import { showNewAchievements } from "./achievementsUI.js?v=1797113476";
+import { calcXP, addXP } from "../xp.js?v=1797113476";
+import { showXPGain } from "./xpUI.js?v=1797113476";
+import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1797113476";
+import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1797113476";
+import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS } from "../core/matchResult.js?v=1797113476";
+import { esc } from "./safeText.js?v=1797113476";
+import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1797113476";
 
 export let _matchStartTime = Date.now();
 // مرة واحدة لكل مباراة: نهايتان متزامنتان (مثلاً آخر حركة + خروج خصم) لا تسجّلان مرتين
@@ -58,9 +58,21 @@ function recordMyResult(cfg, R, scores, opts = {}) {
   return _recordPromise;
 }
 
+// 3.6ب (مراجعة H1): صفحة فقدت الحساب (مباراتها نُقلت لصفحة أو جهاز آخر) لا تسجّل ولا تعرض — الصفحة الفعّالة تفعل.
+// (صفحة استيقظت بعد النقل قد تصلها النهاية قبل تغيّر الجلسة: stillMine ينتظر حتى يستقرّ اتصالها)
+// (مباراة غير أونلاين: لا انتظار إطلاقاً — رمز تحدي اليوم والعملات يُؤخذان في اللحظة نفسها كما كانا)
+const asksStillMine = (cfg) => !!(cfg && cfg.aiMode === 'online' && typeof cfg._stillMine === 'function');
+const stillMine = (cfg) => Promise.resolve(cfg._stillMine()).catch(() => true);
+
 async function doRecord(cfg, R, scores, { silent = false, startedAt, daily }) {
+  if (asksStillMine(cfg) && !(await stillMine(cfg))) return null;
   const myResult = R.myResult;   // 'win' | 'loss' | 'draw' — لمقعدي أنا
   let headToHead = null;          // { myW, myL, myD, label } أو { isMulti, rank, ... }
+  // 3.6ب (1.18): الخسارة المؤقتة التي كُتبت عند البدء — النتيجة تُكتب في مفتاحها نفسه (ضد الخصم نفسه، أو مركز الجماعي)،
+  // ثم يُمحى المؤشر (وإن كُتبت في غيره تُمحى المؤقتة: لا خسارة زائدة)
+  const prov = cfg.aiMode === 'online' && cfg._prov && typeof cfg._prov === 'object' ? cfg._prov : null;
+  const afterRecord = prov && typeof cfg._afterRecord === 'function' ? cfg._afterRecord : null;
+  let usedKey = null;
 
   // اسم خصمي في مباراة الاثنين أونلاين (ثنائي، أو غرفة جماعية بقي فيها اثنان)
   const oppNum  = R.opponent ? R.opponent.num : null;
@@ -72,7 +84,9 @@ async function doRecord(cfg, R, scores, { silent = false, startedAt, daily }) {
   try {
     if (R.category === 'multi') {
       // ── متعدد اللاعبين (3 فأكثر لعبوا فعلاً): مركزي أنا ونقاطي ──
-      await updateMultiStats(R.myRank, R.count, R.myScore);
+      const k = prov && prov.k === 'm' ? prov.h : null;
+      await updateMultiStats(R.myRank, R.count, R.myScore, k);
+      usedKey = k;
 
       // نجلب الإحصائيات الفردية لعرضها
       const stats   = await getAllStats(currentUser.uid);
@@ -101,7 +115,9 @@ async function doRecord(cfg, R, scores, { silent = false, startedAt, daily }) {
       // واحد ضد واحد: الخصم الحقيقي (من قائمة لاعبي المباراة في الغرفة الجماعية)
       // لا cfg.onlineOpponentUid وحده — قد يكون متبقّياً من مباراة ثنائية سابقة
       const opponentUid = R.opponent ? R.opponent.uid : null;
-      await updateOnlineStats(myResult, opponentUid, oppName);
+      const k = prov && prov.k === 'o' && prov.o === opponentUid && isSafeKey(opponentUid) ? prov.h : null;
+      await updateOnlineStats(myResult, opponentUid, oppName, k);
+      usedKey = k;
       if (opponentUid && !isSafeKey(opponentUid)) {
         headToHead = null;   // v36.1: معرّف لا يصلح مفتاحاً لم يُحفظ له شيء — لا مربع 0–0 مضلِّل
       } else {
@@ -119,8 +135,9 @@ async function doRecord(cfg, R, scores, { silent = false, startedAt, daily }) {
     }
   } catch (e) {
     console.warn("recordMyResult: stats", e);
-    headToHead = null;
+    headToHead = null;   // (usedKey يبقى إن كُتبت النتيجة قبل الخطأ — مفتاحها لا يُمحى)
   }
+  if (afterRecord) { try { afterRecord(usedKey); } catch {} }
 
   window._refreshStats?.();
 
@@ -244,7 +261,7 @@ export async function recordForfeit(cfg, scores) {
   const sc = { ...(scores || {}) };
   const R  = computeMatchResult(snap, sc, { exitInfo: { [me]: "انسحب" } });
   _forfeited = true;   // عملات المباراة لا تُضاف للمنسحب
-  await recordMyResult(snap, R, sc, { silent: true });
+  await recordMyResult(snap, R, sc, { silent: true });   // (صفحة فقدت الحساب: doRecord لا يسجّل)
 }
 
 // ── 🚪 خرجتُ من مباراة جماعية ما زالت جارية للباقين (v35.7) ──
@@ -269,16 +286,17 @@ export function recordElimination(cfg, scores, reason, { pending = false, silent
   // lost: عملات جواهر المباراة التي ضاعت (تُعرض بالرقم على البطاقة — شفافية كالألعاب العالمية)
   let lost = 0;
   if (reason === "dropped" || reason === "left") { lost = _coinsPromise ? 0 : (getMatchCoins() || 0); _forfeited = true; }
-  const coins = commitCoinsOnce();
+  const coins = commitCoinsOnce(snap);
   const recorded = recordMyResult(snap, R, sc, { silent });
   return { R, coins, recorded, lost };
 }
 
 // 💎 عملات المباراة: تُضاف مرة واحدة لكل مباراة (والمنسحب لا يأخذها)
-function commitCoinsOnce() {
+function commitCoinsOnce(cfg = null) {
   if (_forfeited) return Promise.resolve({ earned: 0, total: null });
   if (!_coinsPromise) {
-    _coinsPromise = commitMatchCoins().catch(() => ({ earned: 0, total: null }));
+    _coinsPromise = (asksStillMine(cfg) ? stillMine(cfg).then(ok => (ok ? commitMatchCoins() : { earned: 0, total: null })) : commitMatchCoins())
+      .catch(() => ({ earned: 0, total: null }));
   }
   return _coinsPromise;
 }
@@ -290,6 +308,8 @@ export async function endGame(cfg, scores, forced = false, loserPlayer = null, e
   const filled = Object.values(scores).reduce((a, b) => (+a||0) + (+b||0), 0);
   // النهاية الطبيعية تتطلب اكتمال اللوحة؛ الإجبارية (نفاد بنك الوقت/خروج الخصوم) تتخطّاه
   if (!forced && filled < totalSquares) return;
+  // 3.6ب (مراجعة H1): صفحة فقدت الحساب لا تعرض نهاية مباراة نُقلت منها ولا تسجّلها
+  if (asksStillMine(cfg) && !(await stillMine(cfg))) return;
 
   // v35.7 (مراجعة): النهاية الطبيعية في الجماعي أونلاين تُحسب بعد لحظة لا فوراً — عند العودة من
   // انقطاع يسلّم Firebase ما فات دفعةً واحدة: الحركات أولاً (فتكتمل اللوحة هنا) ثم قائمة اللاعبين
@@ -332,7 +352,7 @@ export async function endGame(cfg, scores, forced = false, loserPlayer = null, e
   // العملات تُثبَّت فوراً قبل أي انتظار: لو بدأت مباراة جديدة أثناء التسجيل (رحلات شبكة)
   // تُصفَّر عملات المباراة وحارسها، فتضيع عملات هذه وتلتقط تلك التثبيت (مراجعة v35.6)
   const seq   = _matchSeq;
-  const coins = commitCoinsOnce();
+  const coins = commitCoinsOnce(cfg);
   const headToHead = await recordMyResult(cfg, R, scores);
 
   // بدأت مباراة جديدة أثناء التسجيل: لا نعرض نتيجة القديمة فوقها

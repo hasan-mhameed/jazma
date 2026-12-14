@@ -45,7 +45,7 @@ export async function duoCloseTabAbsence(verbose = false) {
   r.ok(b1 && /باسل انقطع — بانتظار عودته 0:[23]\d/.test(b1.text) && !b1.declare, `الشريط عند أحمد: "${b1 && b1.text}" (زر الإعلان ${b1 && b1.declare ? 'ظاهر' : 'مخفي'})`);
   await waitFor(w, () => clock.now >= at + 16500, 20 * SEC);
   const b2 = A.mods.og.awayBannerState();
-  r.ok(b2 && b2.declare, 'بعد نصف المهلة: زر "أعلن النتيجة الآن" ظاهر');
+  r.ok(b2 && !b2.declare, 'بعد نصف المهلة: لا زر "أعلن النتيجة الآن" (3.6ب — قرار 3)');
   r.ok(!endsOf(A, 'end').length && room(w, code).status === 'playing', 'لا نهاية قبل انقضاء المهلة');
   await waitFor(w, () => endsOf(A, 'end').length > 0, 20 * SEC);
   const e = endsOf(A, 'end')[0], res = room(w, code).result || {};
@@ -144,24 +144,27 @@ export async function duoSilentDrop(verbose = false) {
 
 // ── 4) "أعلن النتيجة الآن": يُقبل بعد نصف المهلة فقط (القواعد بساعة الخادم) ──
 export async function duoDeclareNow(verbose = false) {
-  const r = suite('3.6أ: "أعلن النتيجة الآن" — قبل نصف المهلة ترفضه القواعد، وبعده نتيجة "إعلان"'); r.verbose = verbose;
+  // 3.6ب (قرار 3، 2026-12-12): لا "أعلن النتيجة الآن" — الشريط بلا زر، وإعلانٌ مكتوب مباشرة (declare) أو غيابٌ قبل المهلة
+  // كاملة ترفضهما القواعد؛ النتيجة بالغياب بعد 30 ثانية من علامته (كانت تُقبل بعد 15)
+  const r = suite('3.6ب: بلا "أعلن النتيجة الآن" — لا زر، والإعلان أو الغياب قبل المهلة كاملة ترفضهما القواعد، والنتيجة بعد 30 ثانية'); r.verbose = verbose;
   const w = new World(); w.quiet = true;
   const { A, B, code } = await duoMatch(w);
   B.closeTab();
   await waitFor(w, () => awayAt(w, code, 2) != null, 8000);
   const at = awayAt(w, code, 2);
-  await w.run(8 * SEC);
-  let early = null; A.safe(() => A.om.declareAbsent(2).then(v => { early = v; }));
-  await w.run(1500);
-  r.ok(early === false && !room(w, code).result && w.server.denied.some(d => /result/.test(String(d.path))), 'إعلان مبكر (قبل 15 ثانية): رفضته القواعد');
-  w.server.denied.length = 0;
   await waitFor(w, () => clock.now >= at + 16500, 20 * SEC);
   const st = A.mods.og.awayBannerState();
-  r.ok(st && st.declare, 'الزر ظاهر بعد نصف المهلة');
-  st && st.click();
-  await waitFor(w, () => endsOf(A, 'end').length > 0, 5000);
+  r.ok(st && !st.declare, `بعد نصف المهلة: الشريط بلا زر ("${st && st.text}")`);
+  let dec = null, early = null;
+  A.safe(() => A.om.writeMatchResult({ reason: 'declare', loser: 2, winner: 1 }).then(v => { dec = v; }));
+  await w.run(1500);
+  A.safe(() => A.om.writeMatchResult({ reason: 'absence', loser: 2, winner: 1 }).then(v => { early = v; }));
+  await w.run(1500);
+  r.ok(dec === false && early === false && !room(w, code).result && room(w, code).status === 'playing', `إعلان (${dec}) وغياب قبل 30 ثانية (${early}): رفضتهما القواعد`);
+  w.server.denied.length = 0;
+  await waitFor(w, () => endsOf(A, 'end').length > 0, 20 * SEC);
   const res = room(w, code).result || {};
-  r.ok(res.reason === 'declare' && res.loser === 2 && res.at - at >= 15000 && res.at - at < 20000, `نتيجة "إعلان" بعد ${Math.round((res.at - at) / 1000)} ثانية`);
+  r.ok(res.reason === 'absence' && res.loser === 2 && res.at - at >= 30000 && res.at - at < 35000, `النتيجة بالغياب بعد ${Math.round((res.at - at) / 1000)} ثانية`);
   r.ok(/انقطع اتصال باسل/.test(endsOf(A, 'end')[0]?.title || ''), 'الفائز يرى فوزه');
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
@@ -364,7 +367,7 @@ async function multiMatch(w) {
   return { A, B, C, code };
 }
 export async function multiAbsentTurnOwner(verbose = false) {
-  const r = suite('3.6أ (الجماعي): غاب صاحب الدور — ساعته موقوفة، ثم يخرج بعد 20 ثانية وينتقل الدور وتُستأنف الساعة؛ والإعلان بعد نصف المهلة فقط'); r.verbose = verbose;
+  const r = suite('3.6أ (الجماعي): غاب صاحب الدور — ساعته موقوفة، ثم يخرج بعد 30 ثانية (3.6ب: كالثنائي) وينتقل الدور وتُستأنف الساعة؛ ولا إخراج قبلها'); r.verbose = verbose;
   {
     const w = new World(); w.quiet = true;
     const { A, B, C, code } = await multiMatch(w);
@@ -376,10 +379,10 @@ export async function multiAbsentTurnOwner(verbose = false) {
     await w.run(500);
     r.ok(typeof w.server.getAt(`rooms/${code}/clock/pausedAt`) === 'number', 'ساعة كريم موقوفة وهو غائب');
     const st = B.mods.og.awayBannerState();
-    r.ok(st && /كريم انقطع — بانتظار عودته 0:(1\d|20)/.test(st.text), `الشريط عند باسل: "${st && st.text}"`);
-    await waitFor(w, () => w.server.getAt(`rooms/${code}/players/${C.uid}/active`) === false, 30 * SEC);
+    r.ok(st && /كريم انقطع — بانتظار عودته 0:(2\d|30)/.test(st.text) && !st.declare, `الشريط عند باسل بلا زر: "${st && st.text}"`);
+    await waitFor(w, () => w.server.getAt(`rooms/${code}/players/${C.uid}/active`) === false, 40 * SEC);
     const seatC = w.server.getAt(`rooms/${code}/players/${C.uid}`) || {};
-    r.ok(seatC.outReason === 'dropped' && seatC.outAt - at >= 20000 && seatC.outAt - at < 25000, `خرج "انقطع" بعد ${Math.round((seatC.outAt - at) / 1000)} ثانية من غيابه`);
+    r.ok(seatC.outReason === 'dropped' && seatC.outAt - at >= 30000 && seatC.outAt - at < 35000, `خرج "انقطع" بعد ${Math.round((seatC.outAt - at) / 1000)} ثانية من غيابه`);
     await w.run(2000);
     const c = w.server.getAt(`rooms/${code}/clock`) || {};
     r.ok(c.currentPlayer === 1 && c.pausedAt == null && c.turnStartAt >= seatC.outAt, `الدور انتقل لأحمد والساعة تعمل (${c.currentPlayer}، موقوفة ${c.pausedAt != null})`);
@@ -391,18 +394,15 @@ export async function multiAbsentTurnOwner(verbose = false) {
     C.closeTab();
     await waitFor(w, () => awayAt(w, code, 3) != null, 8000);
     const at = awayAt(w, code, 3);
-    await w.run(5000);
-    let early = null; B.safe(() => B.om.declareAbsent(3).then(v => { early = v; }));
+    await waitFor(w, () => clock.now >= at + 21_000, 25 * SEC);
+    // بعد 20 ثانية (كانت المهلة الجماعية، و10 كانت نصفها — "أعلن الآن"): إخراجه مكتوباً مباشرة ترفضه القواعد
+    let early = null; B.safe(() => B.om._expireAbsentMulti(3).then(v => { early = v; }));
     await w.run(1500);
-    r.ok(early === false && w.server.getAt(`rooms/${code}/players/${C.uid}/active`) !== false, 'إخراجٌ قبل نصف المهلة رفضته القواعد');
+    r.ok(early === false && w.server.getAt(`rooms/${code}/players/${C.uid}/active`) !== false, `إخراجٌ بعد 20 ثانية (قبل 30) رفضته القواعد (${early})`);
     w.server.denied.length = 0;
-    await waitFor(w, () => clock.now >= at + 11_500, 10 * SEC);
-    const st = B.mods.og.awayBannerState();
-    r.ok(st && st.declare, 'زر الإعلان ظاهر بعد نصف المهلة (10 ثوانٍ)');
-    st && st.click();
-    await waitFor(w, () => w.server.getAt(`rooms/${code}/players/${C.uid}/active`) === false, 5000);
+    await waitFor(w, () => w.server.getAt(`rooms/${code}/players/${C.uid}/active`) === false, 20 * SEC);
     const seatC = w.server.getAt(`rooms/${code}/players/${C.uid}`) || {};
-    r.ok(seatC.outReason === 'dropped' && seatC.outAt - at >= 10000 && seatC.outAt - at < 15000, `أُخرج بالإعلان بعد ${Math.round((seatC.outAt - at) / 1000)} ثانية`);
+    r.ok(seatC.outReason === 'dropped' && seatC.outAt - at >= 30000 && seatC.outAt - at < 35000, `أُخرج بعد المهلة كاملة: ${Math.round((seatC.outAt - at) / 1000)} ثانية`);
     noDeny(r, w); noErr(r, w); w.dispose();
   }
   return r;

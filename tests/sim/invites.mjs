@@ -548,8 +548,8 @@ export async function presenceFollowsMatch(verbose = false) {
     await waitFor(w, () => A.matches.length && B.matches.length && C.matches.length, 8000);
     await w.run(6000);
     r.ok([A, B, C].every(c => pres(c) === 'playing'), `(ج) أثناء المباراة: الثلاثة "في مباراة"`);
-    C.drop({ offlineMs: 30000, serverDetectMs: 1500 });
-    await w.run(33000);    // خرج بعد المهلة (3.6أ: 20ث بعد علامة غيابه)، ثم عاد اتصاله
+    C.drop({ offlineMs: 45000, serverDetectMs: 1500 });
+    await w.run(48000);    // خرج بعد المهلة (3.6ب: 30ث بعد علامة غيابه)، ثم عاد اتصاله
     r.ok(C.mods.og.isOutOfMatch() === true, '(ج) كريم خارج المباراة (يتابع)');
     r.ok(pres(C) === 'online', `(ج) كريم "متصل" بعد خروجه وعودة اتصاله (${pres(C)})`);
     r.ok(pres(A) === 'playing' && pres(B) === 'playing', '(ج) وأحمد وباسل ما زالا "في مباراة"');

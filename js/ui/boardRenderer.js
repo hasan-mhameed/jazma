@@ -1,20 +1,20 @@
 // 📄 boardRenderer.js — v18.0 (Living Board — clean architecture)
 // طبقات منظمة + ticker مركزي + نظام جاهز للعناصر الخاصة
 
-import { state }                              from "../core/state.js?v=1797095195";
-import { makeKey }                            from "../utils.js?v=1797095195";
-import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1797095195";
-import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1797095195";
-import { endGame }                            from "./gameEnd.js?v=1797095195";
-import { audioManager }                       from "../audio/audioManager.js?v=1797095195";
-import { checkSquaresAround }                 from "../core/logic.js?v=1797095195";
-import { onlineManager }                      from "../firebase.js?v=1797095195";
-import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1797095195";
-import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower } from "../core/powers.js?v=1797095195";
-import { refreshInventory } from "./powersUI.js?v=1797095195";
-import { maybeShowTutorial } from "./powerTutorial.js?v=1797095195";
-import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank } from "./turnTimer.js?v=1797095195";
-import { resetMatchCoins, addMatchCoins } from "../core/wallet.js?v=1797095195";
+import { state }                              from "../core/state.js?v=1797113476";
+import { makeKey }                            from "../utils.js?v=1797113476";
+import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1797113476";
+import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1797113476";
+import { endGame }                            from "./gameEnd.js?v=1797113476";
+import { audioManager }                       from "../audio/audioManager.js?v=1797113476";
+import { checkSquaresAround }                 from "../core/logic.js?v=1797113476";
+import { onlineManager }                      from "../firebase.js?v=1797113476";
+import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1797113476";
+import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower } from "../core/powers.js?v=1797113476";
+import { refreshInventory } from "./powersUI.js?v=1797113476";
+import { maybeShowTutorial } from "./powerTutorial.js?v=1797113476";
+import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank } from "./turnTimer.js?v=1797113476";
+import { resetMatchCoins, addMatchCoins } from "../core/wallet.js?v=1797113476";
 
 // ═══════════════════════════════════════════════════════
 //  الحالة العامة
@@ -60,7 +60,14 @@ function isCoinEarner(cfg, player) {
 // ═══════════════════════════════════════════════════════
 //  init
 // ═══════════════════════════════════════════════════════
-export async function initBoard(cfg, ai = null) {
+// 3.6ب: اللوحة جاهزة (PixiJS يُهيَّأ بلا انتظار من startBoard) — العودة لمباراة تعيد سجلها بعد هذا
+let _boardReady = Promise.resolve();
+export function boardReady() { return _boardReady; }
+export function initBoard(cfg, ai = null) {
+  _boardReady = _initBoard(cfg, ai).catch(e => { console.error("initBoard", e); });
+  return _boardReady;
+}
+async function _initBoard(cfg, ai = null) {
   _cfg = cfg;
   aiPlayer = ai;
   isAIThinking = false;
@@ -453,8 +460,8 @@ export function handleEdgeClick(obj, cfg, isOpponentMove=false, forcedPlayer=nul
     } else if (elType) {
       // عناصر أخرى (سمكة) → قدرة في المخزون
       addPower(player, elType);
-      // بطاقة تعريف أول مرة — فقط للمستخدم نفسه
-      if (isCoinEarner(cfg, player)) maybeShowTutorial(elType);
+      // بطاقة تعريف أول مرة — فقط للمستخدم نفسه (لا في إعادة سجل بصمت — 3.6ب)
+      if (isCoinEarner(cfg, player) && !silent) maybeShowTutorial(elType);
     }
 
     completed = true;
@@ -876,9 +883,11 @@ export function activatePower(elementType, player, cfg) {
     }
     consumePower(player, 'water');
     setEffect(player, 'free_line', true);
+    logPowerOnline(cfg, 'water');   // 3.6ب: في سجل المباراة — صفحة جديدة تعود منه بمخزونها
     flashMessage('🐟 لك خط إضافي!');
   } else if (elementType === 'time_reduce') {
     consumePower(player, 'time_reduce');
+    logPowerOnline(cfg, 'time_reduce');
     // نحدّد الخصم (التالي النشط)
     const opponent = nextActivePlayer(player, cfg);
     if (getTimerMode() === 'bank') {
@@ -896,6 +905,19 @@ export function activatePower(elementType, player, cfg) {
     flashMessage('⏬ قصّيت وقت خصمك!');
   }
   refreshInventory(cfg);
+}
+
+// 3.6ب: استعمال أداة أو شراؤها أونلاين يُكتب في سجل المباراة (بلا دور ولا ساعة) — لا للمشاهد
+export function logPowerOnline(cfg, pw) {
+  if (!cfg || cfg.aiMode !== 'online' || cfg.spectator) return;
+  try { onlineManager.logPower(pw).catch(() => {}); } catch {}
+}
+// إعادة سجل الأداة بصمت (العائد من صفحة جديدة): المخزون والخط الإضافي كما كانا
+export function replayPower(player, pw, cfg) {
+  if (pw === 'water') { if (consumePower(player, 'water')) setEffect(player, 'free_line', true); }
+  else if (pw === 'time_reduce') consumePower(player, 'time_reduce');
+  else if (pw === '+time_reduce') addPower(player, 'time_reduce');
+  try { refreshInventory(cfg); } catch {}
 }
 
 // رسالة عابرة وسط اللوحة
