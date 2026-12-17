@@ -404,7 +404,10 @@ const STUBS = {
     export async function recordForfeit(cfg, scores) {
       const me = cfg ? cfg.onlinePlayerNum : null;
       const R = computeMatchResult(cfg, scores || {}, { exitInfo: { [me]: 'انسحب' } });
-      globalThis.__onEnd({ kind: 'forfeit', me, myRank: R.myRank }); }
+      globalThis.__onEnd({ kind: 'forfeit', me, myRank: R.myRank });
+      // كالحقيقي (3.6ب — 1.18): الخسارة في مدخل الخسارة المؤقتة نفسه (وهو "l" أصلاً) ثم يُمحى المؤشر — بعد "ما زلتُ صاحب الحساب؟"
+      if (cfg && cfg._prov && typeof cfg._afterRecord === 'function' && (typeof cfg._stillMine !== 'function' || await cfg._stillMine()))
+        cfg._afterRecord(cfg._prov.h); }
     export function recordElimination(cfg, scores, reason, opts) {
       const pend = opts && opts.pending ? { exitInfo: { [cfg.onlinePlayerNum]: 'x' } } : {};
       const R = computeMatchResult(cfg, scores || {}, pend);
@@ -448,11 +451,14 @@ export class World {
 }
 
 class Client {
-  constructor(world, name, { up = 30, down = 30, uid, tab = null, resume = false } = {}) {
+  constructor(world, name, { up = 30, down = 30, uid, tab = null, resume = false, device = null } = {}) {
     this.world = world; this.name = name; this.uid = uid || ('uid_' + name);
     // 3.6ب: تخزين التبويب (sessionStorage) — صفحة تُحدَّث في التبويب نفسه تأخذ تخزين سابقتها (tab)، وresume: الصفحة تبدأ
     // بالتحقق من مباراتي (checkResume كما يفعل main.js بعد الدخول) لا بأخذ الجلسة مباشرة
     this.tab = tab || { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+    // تخزين الجهاز (localStorage — يبقى بعد إغلاق التطبيق): التبويب نفسه = الجهاز نفسه، أو جهاز يُمرَّر صراحة (نسخة تبويب)
+    this.device = device || this.tab.__dev || { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+    if (!this.tab.__dev) this.tab.__dev = this.device;
     this.resumeMode = resume;
     this.up = up; this.down = down; this.connected = true; this.connL = []; this.onDisc = [];
     this.last = ''; this.matches = []; this.ends = []; this.presence = [];
@@ -482,7 +488,7 @@ class Client {
       cancelAnimationFrame: id => clock.clearTimeout(id),
       Date: clock.Date,
       performance: { now: () => clock.now - T0 },
-      localStorage: { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } },
+      localStorage: this.device,
       sessionStorage: this.tab,
       location: { reload: () => self.event('act', 'تحديث الصفحة (زر)') },
       console: { log() {}, warn() {}, info() {}, debug() {}, error: (...a) => self.event('cerr', a.map(String).join(' ').slice(0, 200)) },
@@ -553,7 +559,13 @@ class Client {
       onDormant: (why) => { client.event('DORMANT', why); return client.mods.inv.resetInvites(); },
     });
     // 3.6ب: كما يفعل main.js بعد الدخول — تأخذ الصفحة الحساب (checkResume: بعد التحقق من مباراة تركتها)
-    if (this.resumeMode) this.resumeP = this.onlineUI.checkResume();
+    // (وقبلها كما في main.js — قرار 2026-12-16: غطاء "جاري الرجوع" لحظة فتح الصفحة إن كان على الجهاز تلميح مباراة، ويُرفع
+    // إن كان لحساب آخر)
+    if (this.resumeMode) {
+      this.mods.og.bootResumeCover(); this.mods.og.coverForUser(this.uid);
+      this.bootCover = this.cover();
+      this.resumeP = this.onlineUI.checkResume();
+    }
     else this.safe(() => this.om.takeSession());
     // دعوات الأصدقاء: نفس الخطافات التي يمرّرها main.js (الشاشات هنا خطوات الأونلاين، والرسائل تُسجَّل)
     this.inviteEnds = []; this.joinFails = [];
@@ -790,6 +802,7 @@ class Client {
   choice() { return this.mods.og.choiceState(); }
   answer(yes) { this.event('act', `جواب السؤال: ${yes ? 'نعم' : 'لا'}`); return this.mods.og.answerChoice(yes); }
   dormantText() { return this.mods.og.sessionOverlayState(); }
+  cover() { return this.mods.og.resumeCoverState(); }
   // زر الخروج أثناء المباراة — نفس ما يستدعيه main.js (تسجيل الخسارة ثم المغادرة)
   withdraw() { this.event('act', 'انسحاب بالزر'); this.safe(() => this.mods.og.leaveOnlineMatch()); }
   // نصوص الرسائل المنبثقة التي ظهرت لهذا اللاعب (من سجل الأحداث)

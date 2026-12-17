@@ -24,7 +24,7 @@ export const RULES = JSON.parse(fs.readFileSync(path.join(PROJECT, 'database.rul
 export const OLD_RULES = JSON.parse(fs.readFileSync(new URL('../shared/rules_prod_2026-10-19.json', import.meta.url), 'utf8'));
 // قواعد v36.8 (3.3ج-1) كما نُشرت — لفحص "الكود أولاً ثم القواعد" في 3.3ج-2 (الكود الجديد فوق القواعد السابقة)
 export const C1_RULES = JSON.parse(fs.readFileSync(new URL('../shared/rules_c1_v36.8.json', import.meta.url), 'utf8'));
-export async function bootApp({ user = ME, data = {}, cold = false, rules = RULES, autoProfiles = true, serverSkew = 0 } = {}) {
+export async function bootApp({ user = ME, data = {}, cold = false, rules = RULES, autoProfiles = true, serverSkew = 0, local = {}, beforeMain = null, settleAfter = true } = {}) {
   const H = boot({ firebase: true, polyfills: true, cold, rules });
   // ساعة الخادم تسبق ساعة الجهاز بـserverSkew — تُضبط قبل الإقلاع، كالحزمة الحقيقية التي تقيس الفرق عند الاتصال
   // قبل أي بيانات (فحصٌ يضبطها بعد الإقلاع يصل فرقها للصفحة مع أول كتابة فقط)
@@ -50,9 +50,12 @@ export async function bootApp({ user = ME, data = {}, cold = false, rules = RULE
   H.win.clearInterval = (id) => { H.timers.delete(id); return ci(id); };
   H.logs = [];
   for (const k of ['log', 'info', 'warn', 'error']) H.win.console[k] = (...a) => H.logs.push(k + ': ' + a.map(String).join(' '));
+  // تخزين الجهاز قبل الإقلاع (3.6ب: تلميح "كنتُ في مباراة")، ومراقبون يُركَّبون قبل أول رسم
+  for (const [k, v] of Object.entries(local)) H.win.localStorage.setItem(k, v);
+  if (beforeMain) await beforeMain(H);
   await H.import('js/main.js');
   H.doc.dispatchEvent(new H.win.Event('DOMContentLoaded'));      // كالمتصفح: الوحدة تُنفَّذ ثم يأتي الحدث
-  await H.settle(0, 30);
+  if (settleAfter) await H.settle(0, 30);
   return H;
 }
 const $ = (H, id) => H.doc.getElementById(id);
@@ -1069,10 +1072,11 @@ export async function provisionalRecord() {
   return r;
 }
 
-// ── 3.6ب (قرار 5 و3.9): اللعبة كاملة — فتح الصفحة ومباراتي جارية: "ارجع للمباراة"، فتُبنى اللوحة الحقيقية من السجل (الخطوط
-// والأدوات المشتراة والمستعملة) وتنبض بجلستها فوق القواعد؛ ثم صفحة أخرى تأخذ الحساب: "حسابك مفتوح في مكان آخر" وقطع الاتصال ──
+// ── 3.6ب (قرار 5 و3.9، وقرار 2026-12-16): اللعبة كاملة — فتح الصفحة ومباراتي جارية: غطاء "جاري الرجوع" ثم الرجوع بلا سؤال،
+// فتُبنى اللوحة الحقيقية من السجل (الخطوط والأدوات المشتراة والمستعملة) وتنبض بجلستها فوق القواعد؛ ثم صفحة أخرى تأخذ الحساب:
+// "حسابك مفتوح في مكان آخر" وقطع الاتصال ──
 export async function resumeAndSessionLost() {
-  const r = checker('3.6ب: اللعبة كاملة — "ارجع للمباراة" يبني اللوحة الحقيقية من السجل (الخطوط والأدوات) وينبض بجلسته فوق القواعد، وصفحة أخرى تأخذ الحساب فتتوقف هذه');
+  const r = checker('3.6ب (وقرار 2026-12-16): اللعبة كاملة — تحديث الصفحة: غطاء "جاري الرجوع" من أول لحظة (لا قائمة ولا شاشة دخول) ثم الرجوع بلا سؤال: اللوحة الحقيقية من السجل (الخطوط والأدوات) مغبّشة لحظةً ثم تكمل، تنبض بجلستها فوق القواعد؛ وصفحة أخرى تأخذ الحساب فتتوقف هذه');
   const T = Date.now();
   const mv = (n, o) => [`rooms/R1/moves/${String(n).padStart(4, '0')}`, { seq: T - 9000 + n, s: 'oldpage01', ...o }];
   const data = Object.fromEntries([
@@ -1087,20 +1091,42 @@ export async function resumeAndSessionLost() {
     mv(0, { key: '0,0-0,1', by: 1, nextTurn: 2 }), mv(1, { key: '__pw__', by: 2, pw: '+time_reduce' }), mv(2, { key: '0,0-1,0', by: 2, nextTurn: 1 }),
     mv(3, { key: '__pw__', by: 1, pw: '+time_reduce' }), mv(4, { key: '__pw__', by: 1, pw: '+time_reduce' }), mv(5, { key: '__pw__', by: 1, pw: 'time_reduce' }),
   ]);
-  const H = await bootApp({ data });
+  // ما يُرى: كل تغيّر في الشاشات والنوافذ يُسجَّل — هل ظهرت القائمة أو شاشة الدخول بلا غطاء؟ هل ظهر سؤال؟ مراحل الغطاء
+  const seen = { bare: [], asked: false, phases: [], seeLines: null };
+  const H = await bootApp({ data, settleAfter: false, local: { jz_match: JSON.stringify({ u: 'me', t: T }) }, beforeMain: async (H) => {
+    const ST0 = await H.import('js/core/state.js');
+    H.doc.documentElement.classList.add('jz-resuming');      // كما يفعل js/bootHint.js في <head> قبل أول رسم
+    const D = H.doc, vis = id => { const e = D.getElementById(id); return !!e && !e.classList.contains('hidden'); };
+    const look = () => {
+      const cv = D.getElementById('resume-cover');
+      const ph = !cv ? 'none' : cv.classList.contains('jz-cover-out') ? 'out' : cv.classList.contains('jz-cover-see') ? 'see' : 'solid';
+      if (seen.phases[seen.phases.length - 1] !== ph) seen.phases.push(ph);
+      if (ph === 'see' && seen.seeLines == null) seen.seeLines = ST0.state.lines ? ST0.state.lines.size : -1;   // اللوحة تحت الغباش: مبنية؟
+      const live = cv && ph !== 'out';
+      for (const id of ['setup-screen', 'auth-screen']) if (vis(id) && !live && vis('board') === false) seen.bare.push(id);
+      if (D.getElementById('jz-choice')) seen.asked = true;
+    };
+    new H.win.MutationObserver(look).observe(D.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    H.look = look;
+  } });
   try {
     H.win.PIXI = pixiStub();
+    H.look();
+    const cv0 = H.doc.getElementById('resume-cover');
+    r.ok(!!cv0 && /جاري الرجوع للمباراة/.test(cv0.textContent) && !cv0.classList.contains('jz-cover-see'), `الغطاء من لحظة فتح الصفحة (قبل معرفة الحساب): "${cv0 ? cv0.textContent : '—'}"`);
     await H.settle(0, 30);
-    const box = H.doc.getElementById('jz-choice');
-    r.ok(!!box && /عندك مباراة جارية/.test(box.textContent) && /ضد خصم/.test(box.textContent) && /ارجع للمباراة/.test(box.textContent),
-      `السؤال ظاهر: "${box ? box.textContent.slice(0, 80) : '—'}"`);
+    await H.settle(100, 20);
+    H.look();
     const FB = await H.import('js/firebase.js');
     const sid = FB.pageSession();
     r.ok(H.fb.get('users/me/session/id') === sid, 'الصفحة أخذت الجلسة (لا صفحة أخرى تنبض في المباراة)');
-    box.querySelector('.jz-btn-primary').click();
-    await H.settle(20, 40);
+    r.ok(!seen.asked, 'بلا سؤال "ارجع/انسحب"');
+    r.ok(!H.doc.documentElement.classList.contains('jz-resuming'), 'علامة <head> (إخفاء الدخول والقائمة قبل أول رسم) رُفعت بعد ظهور الغطاء');
+    r.ok(seen.bare.length === 0, `لا قائمة ولا شاشة دخول ظاهرة بلا غطاء (${[...new Set(seen.bare)]})`);
+    r.ok(seen.phases.join('>') === 'solid>see>out>none', `الغطاء معتم ثم مغبّش فوق اللوحة ثم يزول (${seen.phases.join('>')})`);
+    r.ok(seen.seeLines === 2, `يصير مغبّشاً شفافاً بعد بناء اللوحة من السجل لا قبله (خطوط لحظتها: ${seen.seeLines})`);
     const ST = await H.import('js/core/state.js'), PW = await H.import('js/core/powers.js');
-    r.ok(!H.doc.getElementById('jz-choice') && !$(H, 'board').classList.contains('hidden'), 'اللوحة ظاهرة والسؤال اختفى');
+    r.ok(!H.doc.getElementById('jz-choice') && !H.doc.getElementById('resume-cover') && !$(H, 'board').classList.contains('hidden'), 'اللوحة ظاهرة بلا سؤال ولا غطاء');
     r.ok(ST.state.lines.has('0,0-0,1') && ST.state.lines.has('0,0-1,0') && ST.state.lines.size === 2 && ST.state.currentPlayer === 1,
       `الخطوط من السجل (${[...ST.state.lines]}) والدور لي (${ST.state.currentPlayer})`);
     r.ok(PW.getInventory(1).time_reduce === 1 && PW.getInventory(2).time_reduce === 1, `المخزون من السجل: أنا ${JSON.stringify(PW.getInventory(1))}، الخصم ${JSON.stringify(PW.getInventory(2))}`);

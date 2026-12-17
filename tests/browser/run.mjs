@@ -493,22 +493,56 @@ const modalState = (p, id) => p.evaluate((id) => {
   return { exists: true, text: el.textContent, pos: cs.position, z: Number(cs.zIndex), onTop: !!top && el.contains(top), inView: b.y >= 0 && b.bottom <= innerHeight && b.width > 200 };
 }, id);
 
+// 3.6ب (قرار 2026-12-16): ما تراه الصفحة من أول لحظة — مراقب يُزرع قبل سكربتاتها: هل ظهرت القائمة بلا غطاء؟ هل ظهر سؤال؟
+// ومراحل غطاء الرجوع (معتم ثم مغبّش ثم يزول)
+const watchResume = (p) => p.addInitScript(() => {
+  const seen = window.__rs = { bare: [], asked: false, phases: [] };
+  const look = () => {
+    const D = document; if (!D.body) return;
+    const cv = D.getElementById('resume-cover');
+    const ph = !cv ? 'none' : cv.classList.contains('jz-cover-out') ? 'out' : cv.classList.contains('jz-cover-see') ? 'see' : 'solid';
+    if (seen.phases[seen.phases.length - 1] !== ph) seen.phases.push(ph);
+    // شاشة الدخول والقائمة: مرسومتان فعلاً (لا hidden ولا display:none ولا visibility:hidden — علامة <head> من bootHint.js) بلا غطاء
+    for (const id of ['auth-screen', 'setup-screen']) {
+      const e = D.getElementById(id);
+      if (!e || e.classList.contains('hidden')) continue;
+      const cs = getComputedStyle(e);
+      if (cs.display !== 'none' && cs.visibility !== 'hidden' && (!cv || ph === 'out')) seen.bare.push(id + '@' + (performance.now() | 0));
+    }
+    if (D.getElementById('jz-choice')) seen.asked = true;
+  };
+  new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+});
+const coverState = (p) => p.evaluate(() => {
+  const cv = document.getElementById('resume-cover'); if (!cv) return { exists: false };
+  const cs = getComputedStyle(cv), b = cv.getBoundingClientRect(), canvas = document.querySelector('canvas');
+  const cb = canvas && canvas.getBoundingClientRect();
+  const top = cb ? document.elementFromPoint(cb.x + cb.width / 2, cb.y + cb.height / 2) : null;
+  return { exists: true, text: cv.textContent, pos: cs.position, z: Number(cs.zIndex), blur: cs.backdropFilter || cs.webkitBackdropFilter || '',
+    bg: cs.backgroundColor, full: b.width >= innerWidth - 1 && b.height >= innerHeight - 1, overBoard: !!top && cv.contains(top), see: cv.classList.contains('jz-cover-see') };
+});
+
 scenario('online-duo-reload-resume', async () => {
-  const r = suite('3.6ب متصفح: تحديث الصفحة وسط المباراة — "ارجع للمباراة" (نافذة ظاهرة فوق كل شيء) يعيد اللوحة من السجل وتكمل بالنقر حتى النهاية الطبيعية');
+  const r = suite('3.6ب متصفح (قرار 2026-12-16): تحديث الصفحة وسط المباراة — لا شاشة دخول ولا قائمة من أول رسم ولا سؤال: غطاء "جاري الرجوع"، واللوحة من السجل مغبّشة تحته لحظةً ثم يزول، وتكمل بالنقر حتى النهاية الطبيعية');
   const W = await duoPages(browser);
   const { pa, pb, room, code, rtdb } = W;
   try {
     for (let i = 0; i < 3; i++) await playOne(room, { 1: pa, 2: pb });
     const n0 = Object.keys(room().moves || {}).length;
     r.ok(n0 >= 3, `حركات قبل التحديث: ${n0}`);
+    await watchResume(pa);
     await pa.reload();
-    await pa.waitForSelector('#jz-choice', { state: 'visible', timeout: 25000 });
-    const q = await modalState(pa, 'jz-choice');
-    r.ok(/عندك مباراة جارية/.test(q.text || '') && /ارجع للمباراة/.test(q.text || '') && /انسحب منها/.test(q.text || '') && !/انقلها هنا/.test(q.text || ''), `السؤال: "${(q.text || '').slice(0, 90)}"`);
-    r.ok(q.pos === 'fixed' && q.onTop && q.inView, `السؤال ظاهر فوق كل شيء: ${JSON.stringify({ ...q, text: undefined })}`);
-    await pa.click('#jz-choice .jz-btn-primary');
-    await pa.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
-    await sleep(2500);
+    // مرحلة "مغبّش": اللوحة جاهزة تحت الغطاء — نلتقطها (فوق اللوحة كلها، بتغبيش) ونصوّرها
+    let cs = { exists: false };
+    for (let i = 0; i < 400 && !(cs.exists && cs.see); i++) { cs = await coverState(pa).catch(() => ({ exists: false })); if (!(cs.exists && cs.see)) await sleep(25); }
+    r.ok(cs.exists && cs.see && /جاري الرجوع للمباراة/.test(cs.text || '') && cs.pos === 'fixed' && cs.full && cs.overBoard && /blur/.test(cs.blur),
+      `اللوحة مغبّشة تحت "جاري الرجوع": ${JSON.stringify(cs)}`);
+    await pa.screenshot({ path: '/tmp/claude-0/-home-claude/bc9b0d3a-c72e-5e92-a60e-04665bbf71c7/scratchpad/resume_blur.png' }).catch(() => {});
+    await pa.waitForSelector('#resume-cover', { state: 'detached', timeout: 8000 });
+    const rs = await pa.evaluate(() => window.__rs);
+    r.ok(!rs.asked && rs.bare.length === 0 && rs.phases.join('>') === 'none>solid>see>out>none',
+      `بلا سؤال، ولا شاشة دخول أو قائمة مرسومة بلا غطاء من أول لحظة، والغطاء معتم ثم مغبّش ثم زال: ${JSON.stringify(rs)}`);
+    await sleep(1000);
     const st = await pageState(pa);
     r.ok(st.lines === n0 && !st.fin, `اللوحة من السجل: ${st.lines} خطاً (الخادم ${n0})`);
     r.ok(rtdb.root.users.userA.session.id === st.sess && rtdb.root.live[code][1]?.s === st.sess, 'الجلسة والنبض للصفحة بعد التحديث');
@@ -527,7 +561,7 @@ scenario('online-duo-reload-resume', async () => {
 });
 
 scenario('online-duo-second-tab', async () => {
-  const r = suite('3.6ب متصفح: الحساب نفسه في نافذة ثانية والمباراة تُلعب — "انقلها هنا؟"؛ نعم: الأولى "حسابك مفتوح في مكان آخر" فوق كل شيء، والثانية تكمل بلا غياب');
+  const r = suite('3.6ب متصفح: الحساب نفسه في نافذة ثانية والمباراة تُلعب — "انقلها هنا؟" فوق غطاء؛ نعم: الأولى "حسابك مفتوح في مكان آخر" فوق كل شيء، والثانية تكمل بلا غياب');
   const W = await duoPages(browser);
   const { pa, pb, room, code, rtdb } = W;
   let A2 = null;
@@ -539,7 +573,9 @@ scenario('online-duo-second-tab', async () => {
     await guestLogin(pa2, A2.log);
     await pa2.waitForSelector('#jz-choice', { state: 'visible', timeout: 20000 });
     const q = await modalState(pa2, 'jz-choice');
-    r.ok(/في مكان آخر/.test(q.text || '') && /انقلها هنا/.test(q.text || ''), `السؤال: "${(q.text || '').slice(0, 90)}"`);
+    r.ok(/في مكان آخر/.test(q.text || '') && /انقلها هنا/.test(q.text || '') && q.onTop, `السؤال فوق كل شيء: "${(q.text || '').slice(0, 90)}"`);
+    const c2 = await coverState(pa2);
+    r.ok(c2.exists && !c2.see && /مباراتك تُلعب في مكان آخر/.test(c2.text || '') && c2.full && c2.z < q.z, `تحت السؤال غطاء معتم لا القائمة: ${JSON.stringify(c2)}`);
     await sleep(1500);
     r.ok(rtdb.root.users.userA.session.id === s1 && rtdb.root.live[code][1]?.s === s1, 'قبل الجواب: الجلسة والنبض للأولى');
     let awaySeen = false;
@@ -550,7 +586,9 @@ scenario('online-duo-second-tab', async () => {
     r.ok(/حسابك مفتوح في مكان آخر/.test(o.text || '') && /العب هنا/.test(o.text || '') && o.pos === 'fixed' && o.onTop && o.inView && o.z >= 100000,
       `الأولى متوقفة: ${JSON.stringify({ ...o, text: (o.text || '').slice(0, 40) })}`);
     await pa2.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
-    await sleep(2500);
+    await pa2.waitForSelector('#resume-cover', { state: 'detached', timeout: 8000 });
+    r.ok(!(await pa2.$('#jz-choice')), 'بعد "نعم": لا سؤال ثانٍ، والغطاء زال');
+    await sleep(1500);
     const st = await pageState(pa2);
     r.ok(st.lines === Object.keys(room().moves || {}).length && rtdb.root.live[code][1]?.s === st.sess && rtdb.root.users.userA.session.id === st.sess,
       `الثانية بُنيت من السجل (${st.lines}) وتنبض بجلستها`);

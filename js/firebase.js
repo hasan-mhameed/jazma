@@ -3,10 +3,10 @@ import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/fir
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, goOffline,
          query, orderByChild, orderByValue, limitToFirst, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1797113476";
-import { genRoomCode }      from "./core/roomCode.js?v=1797113476";
+import { getCurrentUser }   from "./auth.js?v=1797466883";
+import { genRoomCode }      from "./core/roomCode.js?v=1797466883";
 import { BEAT_MS, ABSENT_MS, seatAbsent, graceTimes, budgetAfterReturn, bankAtPause, BUDGET_MS }
-                            from "./core/presenceRules.js?v=1797113476";
+                            from "./core/presenceRules.js?v=1797466883";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -107,6 +107,24 @@ try {
   addEventListener("pagehide", () => { try { sessionStorage.setItem("jz_left", SESSION); } catch {} });
   addEventListener("pageshow", (e) => { if (e && e.persisted) { try { sessionStorage.removeItem("jz_left"); } catch {} } });   // عادت من ذاكرة الرجوع
 } catch {}
+// 3.6ب (قرار 2026-12-16): تلميح "كنتُ في مباراة" على هذا الجهاز — صفحة تُفتح تُظهر غطاء "جاري الرجوع" بدل القائمة حتى
+// تعرف. تلميح عرض فقط (لا يقرؤه الخادم ولا يقرّر شيئاً): قديم أو لحساب آخر = الغطاء يُرفع بعد التحقق. يبقى بعد إغلاق
+// التطبيق (localStorage) — فتحه من جديد كالتحديث. ساعتان كحدّ أقصى (الغرفة تُمسح بعد ساعة)
+const HINT_KEY = "jz_match", HINT_MAX_MS = 2 * 3600 * 1000;
+function setMatchHint(uid) {
+  try { localStorage.setItem(HINT_KEY, JSON.stringify({ u: uid, t: Date.now() })); } catch {}
+}
+// يُمحى تلميح هذا الحساب فقط (مراجعة: جهاز مشترك — صفحة حساب آخر لا تمحو تلميح غيره)
+function clearMatchHint(uid) {
+  try { const v = JSON.parse(localStorage.getItem(HINT_KEY) || "null"); if (!v || typeof v !== "object" || v.u === uid) localStorage.removeItem(HINT_KEY); }
+  catch { try { localStorage.removeItem(HINT_KEY); } catch {} }
+}
+export function matchHint() {
+  try {
+    const v = JSON.parse(localStorage.getItem(HINT_KEY) || "null"), age = v && Date.now() - v.t;
+    return v && typeof v.u === "string" && typeof v.t === "number" && age >= -60000 && age < HINT_MAX_MS ? v : null;
+  } catch { return null; }
+}
 // 3.6ب (1.18): مفتاح التاريخ لمدخل سجل المواجهات (كما يكتبه _pushGame في auth.js) — الخسارة المؤقتة تحجزه عند البدء
 const isSafeHistKey = (k) => typeof k === "string" && /^\d{1,15}$/.test(k);
 // محو الخسارة المؤقتة لمؤشر p (مفتاحها h)
@@ -2601,6 +2619,7 @@ export class OnlineManager {
     const k = count >= 3 ? "m" : (SAFE_UID(oppUid) && oppUid !== uid ? "o" : null);
     const ptr = { c: code, s: seat, m: multi, h, ...(k ? { k } : {}), ...(k === "o" ? { o: oppUid } : {}) };
     this._matchPtr = ptr;
+    setMatchHint(uid);
     const w = { [`users/${uid}/match`]: { ...ptr, t: serverTimestamp() } };
     if (k === "o") {
       w[`users/${uid}/stats/online/${oppUid}/name`] = String(oppName || oppUid).slice(0, 128);
@@ -2620,6 +2639,7 @@ export class OnlineManager {
     const uid = getCurrentUser()?.uid, p = this._matchPtr;
     if (!uid || !p || (code && p.c !== code) || this._dormant) return;
     this._matchPtr = null;
+    clearMatchHint(uid);
     const w = {};
     if (used !== p.h) Object.assign(w, provNull(uid, p));
     // المؤشر يُمحى إن كان ما زال لهذه المباراة (مراجعة H1: صفحة أخرى قد بدأت مباراة جديدة وكتبت مؤشرها)
@@ -2634,6 +2654,7 @@ export class OnlineManager {
     const uid = getCurrentUser()?.uid;
     if (!uid) return;
     if (this._matchPtr && (!code || this._matchPtr.c === code)) this._matchPtr = null;
+    clearMatchHint(uid);
     try { await remove(ref(db, `users/${uid}/match`)); } catch {}
   }
 
@@ -2646,7 +2667,7 @@ export class OnlineManager {
     if (!uid) return { kind: "none" };
     let ptr = null;
     try { ptr = (await get(ref(db, `users/${uid}/match`))).val(); } catch { return { kind: "none" }; }
-    if (!ptr || typeof ptr !== "object" || typeof ptr.c !== "string" || typeof ptr.s !== "number") return { kind: "none" };
+    if (!ptr || typeof ptr !== "object" || typeof ptr.c !== "string" || typeof ptr.s !== "number") { clearMatchHint(uid); return { kind: "none" }; }
     let room = null;
     try { const sn = await get(ref(db, `rooms/${ptr.c}`)); room = sn.exists() ? sn.val() : null; } catch { return { kind: "none" }; }
     if (!room || typeof room !== "object") return { kind: "gone", ptr };
@@ -2661,13 +2682,7 @@ export class OnlineManager {
       const lv = (await get(ref(db, `live/${ptr.c}/${seat}`))).val();
       elsewhere = !!(lv && typeof lv.t === "number" && lv.s !== SESSION && lv.s !== PREV_TAB_SESSION && srvNow() - lv.t <= ABSENT_MS);
     } catch {}
-    // جماعي خرج منه كل خصومي وأنا غائب (لا أحد كتب "منتهية"): فزت — العودة تُظهر النهاية وتسجّلها (لا سؤال "ارجع/انسحب")
-    // (من بدأوا — startedWith: مقعد مُحي ليس "خرج"، فلا فوز بلا خصم يُسجَّل ضده — مراجعة 3.6ب الثانية)
-    const others = Object.keys(room.startedWith || {}).filter(u => u !== uid);
-    const lastStanding = !!room.multi && (others.length
-      ? others.every(u => room.players && room.players[u] && room.players[u].active === false)
-      : !Object.entries(room.players || {}).some(([u, p]) => u !== uid && p && p.active !== false));
-    return { kind: "running", ptr, room, seat, elsewhere, lastStanding };
+    return { kind: "running", ptr, room, seat, elsewhere };
   }
   // مباراة انتهت وأنا غائب (أغلقت صفحتي ثم فتحت اللعبة): الثنائي — نتيجتها الحقيقية في مدخل الخسارة المؤقتة نفسه (r: w/l/d).
   // الجماعي: يبقى المركز الأخير المؤقت (حدّ — الترتيب الحقيقي يحتاج قائمة الخروج كاملة). يرجع r أو null
@@ -2679,6 +2694,7 @@ export class OnlineManager {
     if (room && room.abortedBy) {
       try { await update(ref(db), { [`users/${uid}/match`]: null, ...provNull(uid, p) }); } catch {}
       if (this._matchPtr && this._matchPtr.c === p.c) this._matchPtr = null;
+      clearMatchHint(uid);
       return "x";
     }
     // جماعي بلاعبَين (سجل المواجهات ضد الآخر — مراجعة M2): خرجتُ = خسارة، وخرج الآخر وأنا باقٍ = فوز؛ نهاية طبيعية بلا نقاط
@@ -2702,27 +2718,18 @@ export class OnlineManager {
     if (r) w[`users/${uid}/stats/online/${p.o}/history/${p.h}`] = { r };
     try { await update(ref(db), w); } catch {}
     if (this._matchPtr && this._matchPtr.c === p.c) this._matchPtr = null;
+    clearMatchHint(uid);
     return r;
   }
-  // انسحاب من مباراتي الجارية من صفحة جديدة (بلا بنائها): الثنائي نتيجة "انسحاب" كزر الخروج، والجماعي خروجي "انسحب".
-  // الخسارة المؤقتة تبقى خسارةً، والمؤشر يُمحى
-  async resignRemote(pk) {
-    const uid = getCurrentUser()?.uid, room = pk && pk.room;
-    if (!uid || !room || this._dormant) return false;
-    this.roomCode = pk.ptr.c; this.playerNum = pk.seat; this.isSpectator = false; this._isMulti = !!room.multi;
-    this._gameStarted = true; this._myUid = uid; this._lastRoom = room; this._lastPlayers = room.players || null;
-    this._matchPtr = { ...pk.ptr };
-    try { await this.leaveRoom({ announce: true }); } catch {}
-    await this.finishProvisional(pk.ptr.h, pk.ptr.c);
-    return true;
-  }
-
   // العودة لمباراتي الجارية من صفحة جديدة (3.6ب، قرار 5): حالة المدير كما لو كنتُ فيها من البداية، والمستمعون من الحركة التالية
   // لما في اللقطة (الواجهة تعيد بناء اللوحة من اللقطة نفسها بصمت). يرجع { room, seat, moves } أو يرمي إن لم تعد جارية لي
-  async rejoinMatch(code, ptr = null) {
+  async rejoinMatch(code, ptr = null, cancelled = null) {
     const uid = getCurrentUser()?.uid;
     if (!uid || this._dormant) throw new Error("تعذّرت العودة للمباراة");
     const snap = await get(ref(db, `rooms/${code}`));
+    // (مراجعة: اتصال بطيء — ضغط "القائمة" فوق غطاء الرجوع وهذه القراءة تنتظر: لا نبني حالة المباراة بعد الآن)
+    if (cancelled && cancelled()) throw new Error("أُلغيت العودة");
+    if (this._dormant) throw new Error("تعذّرت العودة للمباراة");
     if (!snap.exists()) throw new Error("انتهت المباراة — أُغلقت غرفتها");
     const room = snap.val();
     const mine = room.multi ? room.players && room.players[uid] : null;
@@ -2737,7 +2744,7 @@ export class OnlineManager {
     this._leaving = false; this._matchResult = null; this._pendingMoves = []; this._lastClock = room.clock || null;
     const keys = Object.keys(room.moves || {}).filter(k => /^\d{4}$/.test(k)).sort();
     const from = keys.length ? Number(keys[keys.length - 1]) + 1 : 0;
-    if (ptr && ptr.c === code) this._matchPtr = { ...ptr };
+    if (ptr && ptr.c === code) { this._matchPtr = { ...ptr }; setMatchHint(uid); }
     if (room.multi) { this._listenForMultiMoves(code, from); this._listenLobby(code); }
     else { this._listenForMultiMoves(code, from); this._listenForOpponentLeave(code); }
     this._listenBankUpdate(code);

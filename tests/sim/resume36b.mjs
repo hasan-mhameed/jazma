@@ -23,6 +23,19 @@ const ptrOf = (w, c) => w.server.getAt(`users/${c.uid}/match`);
 const h2h = (w, c, opp, h) => w.server.getAt(`users/${c.uid}/stats/online/${opp.uid}/history/${h}`);
 const sessId = (w, c) => w.server.getAt(`users/${c.uid}/session/id`);
 const replayed = (c) => (c.ctx.__replayed || []).map(x => x.key || x.pw).join(',');
+// قرار 2026-12-16: الرجوع بلا سؤال — ننتظر بناء المباراة ونسجّل أي سؤال ظهر في الطريق، ومراحل الغطاء (معتم ثم مغبّش ثم يزول)
+async function waitResumed(w, c, ms = 5000) {
+  const seen = { asked: null, covers: [] };
+  const note = () => {
+    if (c.choice() && !seen.asked) seen.asked = c.choice();
+    const cv = c.cover(), k = cv ? (cv.see ? 'see' : 'solid') : 'none';
+    if (seen.covers[seen.covers.length - 1] !== k) seen.covers.push(k);
+  };
+  await waitFor(w, () => { note(); return c.matches.length > 0; }, ms);
+  for (let t = 0; t < 2500; t += 100) { note(); await w.run(100); }
+  note();
+  return seen;
+}
 // ما يصل صفحةً من حركات حيّة (بعد بنائها)
 function watchMoves(c) {
   const seen = [];
@@ -80,9 +93,9 @@ export async function pointerAtStart(verbose = false) {
   return r;
 }
 
-// ── 2) تحديث الصفحة وسط المباراة: "ارجع للمباراة"، والبناء من السجل والأداة المستعملة، وتكمل حتى النهاية ──
+// ── 2) تحديث الصفحة وسط المباراة (قرار 2026-12-16): غطاء من لحظة الفتح، والرجوع بلا سؤال — البناء من السجل والأداة المستعملة، وتكمل حتى النهاية ──
 export async function reloadResumeDuo(verbose = false) {
-  const r = suite('3.6ب (قرار 5): تحديث الصفحة وسط المباراة — "ارجع للمباراة" (لا "انقلها هنا؟")، فتُبنى من السجل مع الأداة المستعملة وتكمل حتى نهايتها'); r.verbose = verbose;
+  const r = suite('3.6ب (قرار 5، وقرار 2026-12-16): تحديث الصفحة وسط المباراة — غطاء "جاري الرجوع" من لحظة الفتح (لا قائمة) ثم الرجوع بلا سؤال: اللوحة من السجل مع الأداة المستعملة، مغبّشة لحظةً ثم تكمل حتى نهايتها'); r.verbose = verbose;
   for (const fast of [false, true]) {
     const label = fast ? 'تحديث سريع (نبض الصفحة السابقة ما زال حديثاً)' : 'تحديث عادي';
     const w = new World(); w.quiet = true;
@@ -93,14 +106,12 @@ export async function reloadResumeDuo(verbose = false) {
     A.closeTab(fast ? 5000 : 80);
     if (!fast) await w.run(200);
     const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
-    await waitFor(w, () => A2.choice(), 5000);
-    const q = A2.choice() || '';
-    r.ok(/عندك مباراة جارية/.test(q) && /ارجع للمباراة/.test(q) && /انسحب منها/.test(q) && !/انقلها هنا/.test(q), `${label}: السؤال "${q.slice(0, 80)}…"`);
-    r.ok(sessId(w, A) === A2.mods.fb.pageSession(), `${label}: الصفحة الجديدة أخذت الجلسة (لا صفحة أخرى تلعب)`);
+    r.ok(/جاري الرجوع للمباراة/.test(A2.bootCover?.text || '') && A2.bootCover?.see === false, `${label}: الغطاء من لحظة فتح الصفحة (${JSON.stringify(A2.bootCover)})`);
     const wb = watchMoves(B);
-    A2.answer(true);
-    await waitFor(w, () => A2.matches.length > 0, 5000);
-    await w.run(1500);
+    const seen = await waitResumed(w, A2);
+    r.ok(!seen.asked, `${label}: بلا سؤال${seen.asked ? ` — ظهر "${seen.asked.slice(0, 60)}"` : ''}`);
+    r.ok(seen.covers.join('>') === 'solid>see>none', `${label}: الغطاء معتم ثم مغبّش فوق اللوحة ثم زال (${seen.covers.join('>')})`);
+    r.ok(sessId(w, A) === A2.mods.fb.pageSession(), `${label}: الصفحة الجديدة أخذت الجلسة (لا صفحة أخرى تلعب)`);
     const wa = watchMoves(A2); wa.hook(); wb.hook();
     r.ok(replayed(A2) === 'h_0_0,water,h_0_1,v_0_0', `${label}: السجل أُعيد بصمت بترتيبه والأداة فيه (${replayed(A2)})`);
     r.ok(A2.om.roomCode === code && A2.om.playerNum === 1 && A2.om._moveN === 4 && A2.mods.config.onlinePlayerNum === 1
@@ -139,10 +150,8 @@ export async function joinerToolReload(verbose = false) {
     `أدوات المنضمّ في السجل (${ok1}/${ok2})`);
   B.closeTab(80); await w.run(300);
   const B2 = await w.client('باسل²', { uid: B.uid, tab: B.tab, resume: true });
-  await waitFor(w, () => B2.choice(), 5000);
-  B2.answer(true);
-  await waitFor(w, () => B2.matches.length > 0, 5000); await w.run(1500);
-  r.ok(replayed(B2) === 'h_0_0,water,+time_reduce,v_0_0' && B2.om.playerNum === 2, `السجل أُعيد بأدواته (${replayed(B2)})`);
+  const seen = await waitResumed(w, B2);
+  r.ok(!seen.asked && replayed(B2) === 'h_0_0,water,+time_reduce,v_0_0' && B2.om.playerNum === 2, `بلا سؤال، والسجل أُعيد بأدواته (${replayed(B2)})`);
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
 }
@@ -155,10 +164,9 @@ export async function oldPageWakes(verbose = false) {
   B.drop({ offlineMs: 40 * SEC, serverDetectMs: 1500 });
   await w.run(3000);
   const B2 = await w.client('باسل-حاسوب', { uid: B.uid, resume: true });
-  await waitFor(w, () => B2.choice(), 5000);
-  r.ok(/ارجع للمباراة/.test(B2.choice() || ''), 'الحاسوب: "ارجع للمباراة" (نبض الهاتف انقطع)');
-  B2.answer(true);
-  await waitFor(w, () => B2.matches.length > 0, 5000); await w.run(1500);
+  r.ok(!B2.bootCover, 'الحاسوب جهاز آخر بلا تلميح: لا غطاء عند الفتح');
+  const seen = await waitResumed(w, B2);
+  r.ok(!seen.asked && B2.matches.length > 0 && seen.covers.join('>') === 'none>solid>see>none', `الحاسوب: رجع بلا سؤال (نبض الهاتف انقطع)، والغطاء حين بدأت العودة (${seen.covers.join('>')})`);
   A.withdraw();
   await waitFor(w, () => endsOf(B2, 'end').length > 0, 8000);
   await w.run(2500);
@@ -182,12 +190,16 @@ export async function secondDeviceMoveHere(verbose = false) {
   await waitFor(w, () => A2.choice(), 5000);
   const q = A2.choice() || '';
   r.ok(/في مكان آخر/.test(q) && /انقلها هنا/.test(q) && /أكمل هناك/.test(q), `السؤال: "${q.slice(0, 90)}…"`);
-  await w.run(5000);
+  r.ok(/مباراتك تُلعب في مكان آخر/.test(A2.cover()?.text || '') && A2.cover()?.see === false, `السؤال فوق غطاء معتم لا فوق القائمة (${JSON.stringify(A2.cover())})`);
+  await w.run(10000);
+  r.ok(/مباراتك تُلعب في مكان آخر/.test(A2.cover()?.text || '') && !A2.cover()?.stalled, 'سؤال ظاهر 10 ثوانٍ: الغطاء تحته لا يصير "الاتصال بطيء" (ننتظر اللاعب لا الشبكة)');
   r.ok(sessId(w, A) === oldSess && w.server.getAt(`live/${code}/1`)?.s === oldSess && !A.dormantText() && awayAt(w, code, 1) == null,
     'قبل الجواب: الجلسة والنبض للصفحة القديمة، ولا شيء توقف');
-  A2.answer(true);
-  await waitFor(w, () => A.dormantText() && A2.matches.length > 0, 6000);
-  await w.run(2000);
+  A2.answer(true); await w.run(20);
+  r.ok(/جاري نقل المباراة إلى هنا/.test(A2.cover()?.text || ''), `بعد "نعم": "${A2.cover()?.text}"`);
+  const seenM = await waitResumed(w, A2, 6000);
+  r.ok(!seenM.asked && !A2.cover(), `بعد النقل: لا سؤال ثانٍ والغطاء زال (${seenM.covers.join('>')})`);
+  await waitFor(w, () => A.dormantText(), 3000);
   r.ok(/حسابك مفتوح في مكان آخر/.test(A.dormantText() || '') && /العب هنا/.test(A.dormantText() || '') && A.wentOffline === true,
     `القديمة: "${(A.dormantText() || '').slice(0, 60)}…" وقطعت اتصالها`);
   r.ok(sessId(w, A) === A2.mods.fb.pageSession() && w.server.getAt(`live/${code}/1`)?.s === A2.mods.fb.pageSession(), 'الجلسة والنبض للجديدة');
@@ -212,10 +224,11 @@ export async function duplicatedTab(verbose = false) {
   const w = new World(); w.quiet = true;
   const { A, B, code } = await duoMatch(w);
   const copy = { _m: { ...A.tab._m }, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
-  const A2 = await w.client('أحمد-نسخة', { uid: A.uid, tab: copy, resume: true });
+  const A2 = await w.client('أحمد-نسخة', { uid: A.uid, tab: copy, device: A.device, resume: true });
+  r.ok(/جاري الرجوع للمباراة/.test(A2.bootCover?.text || ''), 'الجهاز نفسه: الغطاء من لحظة الفتح');
   await waitFor(w, () => A2.choice(), 5000);
   const q = A2.choice() || '';
-  r.ok(/انقلها هنا/.test(q) && !/انسحب منها/.test(q), `السؤال: "${q.slice(0, 90)}…"`);
+  r.ok(/انقلها هنا/.test(q) && !/انسحب منها/.test(q) && /مباراتك تُلعب في مكان آخر/.test(A2.cover()?.text || ''), `السؤال: "${q.slice(0, 90)}…" فوق الغطاء`);
   r.ok(sessId(w, A) === A.mods.fb.pageSession() && w.server.getAt(`live/${code}/1`)?.s === A.mods.fb.pageSession(), 'الأصل ما زال صاحب الجلسة والنبض');
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
@@ -232,7 +245,7 @@ export async function secondDeviceDeclines(verbose = false) {
   A2.answer(false);
   await waitFor(w, () => A2.dormantText(), 4000);
   await w.run(1000);
-  r.ok(/مباراتك تكمل في المكان الآخر/.test(A2.dormantText() || '') && A2.wentOffline === true, `الجديدة: "${(A2.dormantText() || '').slice(0, 50)}…"`);
+  r.ok(/مباراتك تكمل في المكان الآخر/.test(A2.dormantText() || '') && A2.wentOffline === true && !A2.cover(), `الجديدة: "${(A2.dormantText() || '').slice(0, 50)}…" (والغطاء رُفع)`);
   r.ok(sessId(w, A) === oldSess && !A.dormantText(), 'الجلسة بقيت للقديمة ولم تتوقف');
   A.safe(() => A.om.pushTurn({ key: 'h_0_0', nextTurn: 2, clock: true, bankLeft: 170 })); await w.run(800);
   r.ok(w.server.getAt(`rooms/${code}/moves/0000`)?.key === 'h_0_0' && awayAt(w, code, 1) == null, 'القديمة تلعب كما كانت');
@@ -251,7 +264,7 @@ export async function secondPageNoMatch(verbose = false) {
   const A2 = await w.client('أحمد²', { uid: A.uid, resume: true });
   await waitFor(w, () => A.dormantText(), 5000);
   await w.run(2000);
-  r.ok(!A2.choice() && sessId(w, A) === A2.mods.fb.pageSession(), 'الجديدة أخذت الجلسة بلا سؤال');
+  r.ok(!A2.choice() && sessId(w, A) === A2.mods.fb.pageSession() && !A2.bootCover && !A2.cover(), 'الجديدة أخذت الجلسة بلا سؤال ولا غطاء');
   r.ok(/حسابك مفتوح في مكان آخر/.test(A.dormantText() || '') && A.wentOffline === true, 'القديمة توقفت');
   r.ok(!w.server.getAt(`rooms/${code}`) && !w.server.getAt(`openRooms/d/4/${code}`), 'غرفتها المنتظرة أُلغيت (لا غرفة بلا صاحب)');
   // والجديدة تلعب: تنشئ غرفة
@@ -261,26 +274,27 @@ export async function secondPageNoMatch(verbose = false) {
   return r;
 }
 
-// ── 6) "انسحب منها" من صفحة جديدة: نتيجة الانسحاب، والخسارة المؤقتة تبقى، والمؤشر يُمحى ──
+// ── 6) الانسحاب بعد الرجوع (قرار 2026-12-16): لا سؤال "انسحب منها" — الصفحة الجديدة ترجع، والانسحاب بزر الخروج: نتيجة "انسحاب"،
+//      وخسارة واحدة في مدخل الخسارة المؤقتة نفسه، والمؤشر والتلميح يُمحيان ──
 export async function resignFromNewPage(verbose = false) {
-  const r = suite('3.6ب: "انسحب منها" من صفحة جديدة — نتيجة "انسحاب" يراها الخصم فوزاً، وخسارتي المؤقتة باقية خسارةً، والمؤشر يُمحى'); r.verbose = verbose;
+  const r = suite('3.6ب (قرار 2026-12-16): الانسحاب بعد الرجوع بزر الخروج — الخصم يرى "انسحاب" فوزاً، وخسارة واحدة في مدخل الخسارة المؤقتة نفسه، والمؤشر وتلميح الجهاز يُمحيان'); r.verbose = verbose;
   const w = new World(); w.quiet = true;
   const { A, B, code } = await duoMatch(w);
   const h = ptrOf(w, A).h;
+  r.ok(JSON.parse(A.device.getItem('jz_match') || 'null')?.u === A.uid, 'تلميح الجهاز كُتب عند البدء');
   A.closeTab(80); await w.run(300);
   const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
-  await waitFor(w, () => A2.choice(), 5000);
-  A2.answer(false);
-  await waitFor(w, () => /تنسحب من المباراة؟/.test(A2.choice() || ''), 3000);
-  r.ok(/يُحسب خسارة ضد باسل/.test(A2.choice() || '') && !room(w, code).result, `تأكيد قبل الانسحاب: "${(A2.choice() || '').slice(0, 60)}"`);
-  A2.answer(false);
+  const seen = await waitResumed(w, A2);
+  r.ok(!seen.asked && A2.matches.length === 1 && !room(w, code).result, 'رجع للمباراة بلا سؤال');
+  A2.withdraw();
   await waitFor(w, () => endsOf(B, 'end').length > 0, 8000);
   await w.run(2000);
   const res = room(w, code).result || {};
   r.ok(res.reason === 'resign' && res.loser === 1 && res.by === 1, `النتيجة: ${JSON.stringify(res)}`);
   r.ok(/انسحب أحمد/.test(endsOf(B, 'end')[0]?.title || ''), `الخصم: "${endsOf(B, 'end')[0]?.title}"`);
-  r.ok(!ptrOf(w, A) && h2h(w, A, B, h)?.r === 'l', 'المؤشر مُحي والخسارة المؤقتة باقية');
-  r.ok(/انسحبت من المباراة/.test(A2.toasts()) && A2.matches.length === 0, 'إشعار "انسحبت" بلا بناء المباراة');
+  const hist = w.server.getAt(`users/${A.uid}/stats/online/${B.uid}/history`) || {};
+  r.ok(!ptrOf(w, A) && h2h(w, A, B, h)?.r === 'l' && Object.keys(hist).length === 1, `المؤشر مُحي وخسارة واحدة في المدخل نفسه (${JSON.stringify(hist)})`);
+  r.ok(endsOf(A2, 'forfeit').length === 1 && A2.device.getItem('jz_match') === null, 'تسجيل الانسحاب مرة، وتلميح الجهاز مُحي');
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
 }
@@ -300,6 +314,7 @@ export async function endedWhileAway(verbose = false) {
     await w.run(3000);
     const want = how === 'absence' ? 'l' : 'w';
     r.ok(!A2.choice() && !ptrOf(w, A) && h2h(w, A, B, h)?.r === want, `${how}: المدخل ${JSON.stringify(h2h(w, A, B, h))} (المتوقع ${want}) والمؤشر مُحي`);
+    r.ok(!!A2.bootCover && !A2.cover() && A2.device.getItem('jz_match') === null, `${how}: غطاء الفتح رُفع (لا مباراة يُرجع لها) وتلميح الجهاز مُحي`);
     r.ok(new RegExp(`انتهت مباراتك ضد باسل أثناء غيابك — ${want === 'w' ? '🏆 فزت' : '😔 خسرت'}`).test(A2.toasts()), `${how}: الإشعار`);
     r.ok(Object.keys(w.server.getAt(`users/${A.uid}/stats/online/${B.uid}/history`) || {}).length === 1, `${how}: مدخل واحد ضد باسل (لا مدخل ثانٍ)`);
     noDeny(r, w, how + ': ', d => d.path === `rooms/${code}/result`); noErr(r, w); w.dispose();
@@ -309,7 +324,7 @@ export async function endedWhileAway(verbose = false) {
 
 // ── 8) الجماعي: تحديث وسط المباراة والعودة، وحركته تصل الجميع ──
 export async function multiReloadResume(verbose = false) {
-  const r = suite('3.6ب (الجماعي): تحديث الصفحة وسط المباراة — "ارجع للمباراة" فتُبنى من السجل (والقائمة) وتصل حركاته الجميع، بلا خروج "انقطع"'); r.verbose = verbose;
+  const r = suite('3.6ب (الجماعي): تحديث الصفحة وسط المباراة — الرجوع بلا سؤال (قرار 2026-12-16) فتُبنى من السجل (والقائمة) وتصل حركاته الجميع، بلا خروج "انقطع"'); r.verbose = verbose;
   const w = new World(); w.quiet = true;
   const { A, B, C, code } = await multiMatch(w);
   const pc = ptrOf(w, C) || {};
@@ -319,10 +334,8 @@ export async function multiReloadResume(verbose = false) {
   B.safe(() => B.om.pushTurn({ key: 'h_0_1', nextTurn: 3, clock: true, bankLeft: 175 })); await w.run(500);
   C.closeTab(80); await w.run(300);
   const C2 = await w.client('كريم²', { uid: C.uid, tab: C.tab, resume: true });
-  await waitFor(w, () => C2.choice(), 5000);
-  C2.answer(true);
-  await waitFor(w, () => C2.matches.length > 0, 5000);
-  await w.run(1500);
+  const seen = await waitResumed(w, C2);
+  r.ok(!seen.asked && seen.covers.join('>') === 'solid>see>none', `بلا سؤال، والغطاء معتم ثم مغبّش ثم زال (${seen.covers.join('>')})`);
   r.ok(replayed(C2) === 'h_0_0,h_0_1' && C2.om.playerNum === 3 && C2.om._isMulti && Object.keys(C2.mods.config.multiPlayers || {}).length === 3,
     `بُني من السجل (${replayed(C2)}) بمقعده والقائمة كاملة`);
   const wa = watchMoves(A), wb = watchMoves(B); wa.hook(); wb.hook();
@@ -334,24 +347,23 @@ export async function multiReloadResume(verbose = false) {
   return r;
 }
 
-// ── 8ب) الجماعي: "انسحب منها" من صفحة جديدة — خروجي "انسحب" والمباراة تكمل للباقين ──
+// ── 8ب) الجماعي: الانسحاب بعد الرجوع بزر الخروج — خروجي "انسحب" والمباراة تكمل للباقين ──
 export async function multiResignFromNewPage(verbose = false) {
-  const r = suite('3.6ب (الجماعي): "انسحب منها" من صفحة جديدة — خروجي "انسحب" يراه الباقون والمباراة تكمل لهم، والمؤشر يُمحى');
+  const r = suite('3.6ب (الجماعي، قرار 2026-12-16): الرجوع بلا سؤال ثم الانسحاب بزر الخروج — خروجي "انسحب" يراه الباقون والمباراة تكمل لهم، والمؤشر يُمحى');
   r.verbose = verbose;
   const w = new World(); w.quiet = true;
   const { A, B, C, code } = await multiMatch(w);
   C.closeTab(80); await w.run(300);
   const C2 = await w.client('كريم²', { uid: C.uid, tab: C.tab, resume: true });
-  await waitFor(w, () => C2.choice(), 5000);
-  C2.answer(false);
-  await waitFor(w, () => /تنسحب من المباراة؟/.test(C2.choice() || ''), 3000);
-  C2.answer(false);
+  const seen = await waitResumed(w, C2);
+  r.ok(!seen.asked && C2.matches.length === 1, 'رجع بلا سؤال');
+  C2.withdraw();
   await waitFor(w, () => w.server.getAt(`rooms/${code}/players/${C.uid}/active`) === false, 8000);
   await w.run(1500);
   const seat = w.server.getAt(`rooms/${code}/players/${C.uid}`) || {};
   r.ok(seat.active === false && seat.outReason === 'left', `مقعد كريم: ${JSON.stringify(seat)}`);
   r.ok(/كريم انسحب من المباراة/.test(A.toasts()) && /كريم انسحب من المباراة/.test(B.toasts()) && room(w, code).status === 'playing', 'الباقون رأوا انسحابه والمباراة تكمل');
-  r.ok(!ptrOf(w, C) && /انسحبت من المباراة/.test(C2.toasts()), 'المؤشر مُحي وإشعار "انسحبت"');
+  r.ok(!ptrOf(w, C) && endsOf(C2, 'forfeit').length === 1, 'المؤشر مُحي وتسجيل الانسحاب مرة');
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
 }
@@ -378,7 +390,7 @@ export async function vanishedDiscards(verbose = false) {
     w.server.setAt(`rooms/${code}`, null); w.server.notify();   // (التنظيف بعد ساعة)
     const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
     await w.run(3000);
-    r.ok(!A2.choice() && !ptrOf(w, A) && h2h(w, A, B, h)?.r === 'l', 'غرفة مُسحت: المؤشر مُحي والخسارة باقية');
+    r.ok(!A2.choice() && !A2.cover() && !ptrOf(w, A) && h2h(w, A, B, h)?.r === 'l', 'غرفة مُسحت: المؤشر مُحي والخسارة باقية (والغطاء رُفع)');
     r.ok(/أُغلقت قبل أن تعود إليها — بقيت خسارة/.test(A2.toasts()), 'وإشعار بأن الخسارة بقيت');
     noErr(r, w); w.dispose();
   }
@@ -390,7 +402,7 @@ export async function vanishedDiscards(verbose = false) {
     w.server.setAt(`rooms/${code}/status`, 'finished'); w.server.setAt(`rooms/${code}/abortedBy`, 2); w.server.notify();
     const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
     await w.run(3000);
-    r.ok(!ptrOf(w, A) && !h2h(w, A, B, h) && /أُلغيت قبل أن تبدأ — لم تُحسب/.test(A2.toasts()), 'أُلغيت قبل البدء: المؤشر والخسارة المؤقتة مُحيا');
+    r.ok(!ptrOf(w, A) && !h2h(w, A, B, h) && !A2.cover() && /أُلغيت قبل أن تبدأ — لم تُحسب/.test(A2.toasts()), 'أُلغيت قبل البدء: المؤشر والخسارة المؤقتة مُحيا');
     noErr(r, w); w.dispose();
   }
   return r;
@@ -418,7 +430,7 @@ export async function multi2EndedWhileAway(verbose = false) {
   // (التسجيل في مدخل المؤقتة نفسه: gameEnd الحقيقي — tests/ui provisionalRecord؛ وهنا المؤشر للمباراة)
   r.ok(A2.mods.config._prov?.h === p.h && A2.mods.config._prov?.k === 'o', 'التسجيل يكتب في مفتاح الخسارة المؤقتة نفسه');
   noErr(r, w); w.dispose();
-  {   // (مراجعة ثانية) مقعد الآخر مُحي (لا "خرج"): ليست فوزاً بلا خصم — السؤال المعتاد
+  {   // مقعد الآخر مُحي (لا "خرج"): الرجوع بلا سؤال، والنهاية كما في المباراة الحية نفسها (فحصناها: مقعد يُمحى وأنا ألعب = فوز)
     const w2 = new World(); w2.quiet = true;
     const A = await w2.client('أحمد'), B = await w2.client('باسل');
     A.createCodeRoom(3); await w2.run(400);
@@ -430,12 +442,172 @@ export async function multi2EndedWhileAway(verbose = false) {
     A.closeTab(80); await w2.run(300);
     B.closeTab(80); w2.server.setAt(`rooms/${code}/players/${B.uid}`, null); w2.server.notify();
     const A2 = await w2.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
-    await waitFor(w2, () => A2.choice(), 5000);
-    r.ok(/ارجع للمباراة/.test(A2.choice() || '') && endsOf(A2, 'end').length === 0, 'مقعد مُحي: السؤال لا فوز تلقائي');
+    const seen = await waitResumed(w2, A2);
+    const e2 = endsOf(A2, 'end');
+    r.ok(!seen.asked && A2.matches.length === 1 && e2.length === 1 && /فزت بالمباراة! انسحب خصمك/.test(e2[0].title || ''), `مقعد مُحي: رجوع بلا سؤال والنهاية كالمباراة الحية (${JSON.stringify(e2.map(e => e.title))})`);
     w2.dispose();
   }
   return r;
 }
 
+// ── 10) تلميح الجهاز بلا مباراة (قديم)، أو لحساب آخر، أو أقدم من ساعتين: لا غطاء عالق ──
+export async function hintEdges(verbose = false) {
+  const r = suite('3.6ب (قرار 2026-12-16): تلميح "كنتُ في مباراة" على الجهاز بلا مباراة، أو لحساب آخر، أو أقدم من ساعتين — الغطاء يُرفع أو لا يظهر، والتلميح القديم يُمحى'); r.verbose = verbose;
+  const w = new World(); w.quiet = true;
+  const dev = (u, ago = 0) => {
+    const d = { _m: {}, getItem(k) { return this._m[k] ?? null; }, setItem(k, v) { this._m[k] = String(v); }, removeItem(k) { delete this._m[k]; } };
+    d.setItem('jz_match', JSON.stringify({ u, t: clock.now - ago })); return d;
+  };
+  const A = await w.client('أحمد', { device: dev('uid_أحمد'), resume: true });
+  r.ok(/جاري الرجوع/.test(A.bootCover?.text || ''), 'تلميح لهذا الحساب: الغطاء عند الفتح');
+  await w.run(3000);
+  r.ok(!A.cover() && !A.choice() && A.device.getItem('jz_match') === null && A.matches.length === 0, 'بلا مباراة: الغطاء رُفع والتلميح مُحي (القائمة)');
+  const B = await w.client('باسل', { device: dev('uid_غيره'), resume: true, up: 10 * SEC });
+  await w.run(1000);
+  r.ok(!B.cover() && !B.choice(), 'تلميح لحساب آخر على الجهاز: الغطاء رُفع فوراً بعد معرفة الحساب (لا ينتظر التحقق البطيء)');
+  await w.run(25 * SEC);
+  await w.run(2000);
+  r.ok(JSON.parse(B.device.getItem('jz_match') || 'null')?.u === 'uid_غيره', '(مراجعة) صفحة حساب آخر بلا مباراة لا تمحو تلميح صاحبه على الجهاز المشترك');
+  const C = await w.client('كريم', { device: dev('uid_كريم', 3 * 3600 * SEC), resume: true });
+  r.ok(!C.bootCover, 'تلميح أقدم من ساعتين: لا غطاء');
+  await w.run(2000);
+  noDeny(r, w); noErr(r, w); w.dispose();
+  return r;
+}
+
+// ── 11) تعذّرت العودة (المباراة انتهت بين التحقق والبناء مثلاً): الغطاء لا يعلق — يُرفع، والقائمة، والسبب في إشعار ──
+export async function rejoinFailsNoStuckCover(verbose = false) {
+  const r = suite('3.6ب (قرار 2026-12-16): تعذّر بناء المباراة بعد التحقق — الغطاء يُرفع (لا شاشة عالقة تحجب النقر)، وتظهر القائمة وسبب الفشل'); r.verbose = verbose;
+  const w = new World(); w.quiet = true;
+  const { A, B, code } = await duoMatch(w);
+  A.closeTab(80); await w.run(300);
+  const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
+  r.ok(!!A2.bootCover, 'الغطاء عند الفتح');
+  A2.om.rejoinMatch = async () => { throw new Error('تعذّرت العودة للمباراة (فحص)'); };
+  await w.run(3000);
+  r.ok(!A2.cover() && !A2.choice() && A2.matches.length === 0, `الغطاء رُفع بلا سؤال ولا مباراة (${JSON.stringify(A2.cover())})`);
+  r.ok(/تعذّرت العودة للمباراة \(فحص\)/.test(A2.toasts()) && !A2.el('setup-screen').classList.contains('hidden'), 'السبب في إشعار، والقائمة ظاهرة');
+  noErr(r, w); w.dispose();
+  return r;
+}
+
+// ── 12) (مراجعة M1/M2) شبكة بطيئة أو مقطوعة، أو بناء يفشل: الغطاء لا يعلق — "الاتصال بطيء" وزر "القائمة" بعد 8 ثوانٍ ──
+export async function stalledCover(verbose = false) {
+  const r = suite('3.6ب (مراجعة الغطاء): شبكة بطيئة (تلميح قديم بلا مباراة / مباراة جارية والقراءة تنتظر / بناء العودة يتعطّل) أو بناء يرمي — "الاتصال بطيء" وزر "القائمة" يرفعه ويعيد القائمة، والمباراة الجارية تبقى ("حدّث للرجوع")، ولا غطاء عالق'); r.verbose = verbose;
+  {   // (أ) تلميح بقي بلا مباراة، والطلبات تصل بعد 45 ثانية
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد');
+    A.device.setItem('jz_match', JSON.stringify({ u: A.uid, t: clock.now - 10 * 60 * SEC }));
+    A.closeTab(80); await w.run(500);
+    const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true, up: 45 * SEC });
+    await w.run(5 * SEC);
+    r.ok(A2.cover() && !A2.cover().stalled, '(أ) 5 ثوانٍ: الغطاء ينتظر');
+    await w.run(4 * SEC);
+    r.ok(A2.cover()?.stalled && /الاتصال بطيء/.test(A2.cover()?.text || ''), `(أ) بعد 8 ثوانٍ: "الاتصال بطيء" وزر "القائمة" (${JSON.stringify(A2.cover())})`);
+    r.ok(A2.mods.og.pressCoverMenu() === true, '(أ) ضغط "القائمة"');
+    await w.run(500);
+    r.ok(!A2.cover() && !A2.hidden('setup-screen'), '(أ) الغطاء رُفع والقائمة ظاهرة');
+    await w.run(100 * SEC);
+    r.ok(!A2.cover() && !A2.choice() && A2.matches.length === 0 && !/مباراتك ما زالت جارية/.test(A2.toasts()) && A2.device.getItem('jz_match') === null,
+      '(أ) وصل الرد: لا مباراة — لا غطاء ولا إشعار، والتلميح مُحي');
+    noErr(r, w); w.dispose();
+  }
+  {   // (ب) مباراة جارية وقراءة المباراة تتعطّل 30 ثانية: "القائمة" أثناءها — القائمة فوراً، ولا تُبنى المباراة بعد وصول الرد
+    const w = new World(); w.quiet = true;
+    const { A, B, code } = await duoMatch(w);
+    A.closeTab(80); await w.run(300);
+    const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
+    const orig = A2.om.rejoinMatch.bind(A2.om);
+    A2.om.rejoinMatch = async (...a) => { await new Promise(res => clock.setTimeout(res, 30 * SEC)); return orig(...a); };
+    await waitFor(w, () => A2.cover()?.stalled, 15 * SEC);
+    r.ok(A2.cover()?.stalled && !A2.hidden('online-screen'), '(ب) البناء ينتظر: "الاتصال بطيء" فوق شاشة اللعب الفارغة');
+    A2.mods.og.pressCoverMenu(); await w.run(500);
+    r.ok(!A2.cover() && !A2.hidden('setup-screen') && A2.hidden('online-screen'), '(ب) "القائمة": القائمة فوراً لا شاشة لعب فارغة');
+    await w.run(40 * SEC);
+    r.ok(A2.matches.length === 0 && A2.om.roomCode !== code && /مباراتك ما زالت جارية ومهلة غيابك تجري — حدّث الصفحة/.test(A2.toasts()) && !A2.cover() && !A2.hidden('setup-screen'),
+      `(ب) وصل الرد بعد الإلغاء: لا بناء ولا حالة مباراة، وإشعار "ما زالت جارية" (${A2.om.roomCode})`);
+    noErr(r, w); w.dispose();
+  }
+  {   // (ج) "القائمة" والتحقق نفسه ينتظر (الطلبات بطيئة): بعد الرد — الجلسة لهذه الصفحة، و"ما زالت جارية"، ولا بناء
+    const w = new World(); w.quiet = true;
+    const { A, B, code } = await duoMatch(w);
+    A.closeTab(80); await w.run(300);
+    const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true, up: 20 * SEC });
+    await waitFor(w, () => A2.cover()?.stalled, 15 * SEC);
+    A2.mods.og.pressCoverMenu(); await w.run(500);
+    r.ok(!A2.cover() && !A2.hidden('setup-screen'), '(ج) "القائمة" أثناء التحقق: القائمة');
+    await w.run(90 * SEC);
+    r.ok(A2.matches.length === 0 && /مباراتك ما زالت جارية|انتهت مباراتك ضد باسل/.test(A2.toasts()) && sessId(w, A) === A2.mods.fb.pageSession(),
+      '(ج) بعد الرد: لا بناء، والإشعار، والجلسة لهذه الصفحة');
+    noErr(r, w); w.dispose();
+  }
+  {   // (ه) تلميح بلا مباراة، والتحقق سريع لكن كتابة الجلسة بطيئة: الغطاء يُرفع بعد التحقق لا بعد الجلسة
+    const w = new World(); w.quiet = true;
+    const A = await w.client('أحمد');
+    A.device.setItem('jz_match', JSON.stringify({ u: A.uid, t: clock.now - 60 * SEC }));
+    A.closeTab(80); await w.run(500);
+    const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
+    const take = A2.om.takeSession.bind(A2.om);
+    A2.om.takeSession = async (...a) => { await new Promise(res => clock.setTimeout(res, 30 * SEC)); return take(...a); };
+    await w.run(2 * SEC);
+    r.ok(!A2.cover() && !A2.hidden('setup-screen'), `(ه) لا مباراة: الغطاء رُفع بعد التحقق مباشرة (الجلسة ما زالت تُكتب) (${JSON.stringify(A2.cover())})`);
+    await w.run(35 * SEC);
+    noErr(r, w); w.dispose();
+  }
+  {   // (و) المباراة تُلعب في مكان آخر والطلبات بطيئة: "القائمة" أثناء التحقق — لا سؤال بعدها ولا أخذ للجلسة (تلك تكمل)
+    const w = new World(); w.quiet = true;
+    const { A, B, code } = await duoMatch(w);
+    const s0 = sessId(w, A);
+    const A2 = await w.client('أحمد-جوال', { uid: A.uid, resume: true, up: 20 * SEC });
+    A2.mods.og.showResumeCover();          // (جهاز آخر بلا تلميح: الغطاء يظهر حين تبدأ العودة — هنا نثبّته لنفحص الإلغاء أثناء التحقق)
+    await waitFor(w, () => A2.cover()?.stalled, 15 * SEC);
+    A2.mods.og.pressCoverMenu(); await w.run(500);
+    await w.run(90 * SEC);
+    r.ok(!A2.choice() && A2.matches.length === 0 && sessId(w, A) === s0 && !A.dormantText(), '(و) بعد الرد: لا "انقلها هنا؟"، والجلسة بقيت للصفحة التي تلعب');
+    noErr(r, w); w.dispose();
+  }
+  {   // (ز) مباراة جارية هنا، وكتابة الجلسة بطيئة: "القائمة" قبل أن تُكتب — بعدها لا بناء، و"ما زالت جارية"
+    const w = new World(); w.quiet = true;
+    const { A, B, code } = await duoMatch(w);
+    A.closeTab(80); await w.run(300);
+    const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
+    const take = A2.om.takeSession.bind(A2.om);
+    A2.om.takeSession = async (...a) => { await new Promise(res => clock.setTimeout(res, 30 * SEC)); return take(...a); };
+    await waitFor(w, () => A2.cover()?.stalled, 15 * SEC);
+    A2.mods.og.pressCoverMenu(); await w.run(500);
+    await w.run(40 * SEC);
+    r.ok(A2.matches.length === 0 && /مباراتك ما زالت جارية ومهلة غيابك تجري — حدّث الصفحة/.test(A2.toasts()) && !A2.cover() && !A2.hidden('setup-screen'), '(ز) بعد كتابة الجلسة: لا بناء، والإشعار، والقائمة');
+    noErr(r, w); w.dispose();
+  }
+  {   // (ح) (مراجعة ثانية) "انقلها هنا" على جوال بطيء ثم "القائمة" قبل أن تُكتب الجلسة: النقل أُرسل — القديمة تتوقف والجوال يعود
+    //      للمباراة رغم الضغط (لا يبقى الجهازان بلا لاعب فتُخسر بالغياب)
+    const w = new World(); w.quiet = true;
+    const { A, B, code } = await duoMatch(w);
+    const A2 = await w.client('أحمد-جوال', { uid: A.uid, resume: true, up: 10 * SEC });
+    await waitFor(w, () => A2.choice(), 90 * SEC);
+    A2.answer(true);
+    await waitFor(w, () => A2.cover()?.stalled, 15 * SEC);
+    r.ok(A2.cover()?.stalled, '(ح) بعد "نعم": "الاتصال بطيء" والجلسة لم تُكتب بعد');
+    A2.mods.og.pressCoverMenu();
+    await waitFor(w, () => A2.matches.length > 0, 60 * SEC);
+    await w.run(60 * SEC);
+    const res = room(w, code).result;
+    r.ok(!!A.dormantText() && A2.matches.length === 1 && A2.om.roomCode === code && !res && room(w, code).status === 'playing',
+      `(ح) القديمة توقفت والجوال عاد للمباراة، ولا خسارة بالغياب (${JSON.stringify(res || null)})`);
+    noErr(r, w); w.dispose();
+  }
+  {   // (د) البناء يرمي (غرفة بلا إعداداتها): لا غطاء عالق، وإشعار
+    const w = new World(); w.quiet = true;
+    const { A, B, code } = await duoMatch(w);
+    A.closeTab(80); await w.run(300);
+    w.server.setAt(`rooms/${code}/cfg`, null);
+    const A2 = await w.client('أحمد²', { uid: A.uid, tab: A.tab, resume: true });
+    await w.run(5 * SEC);
+    r.ok(!A2.cover() && /تعذّر بناء المباراة — حدّث الصفحة/.test(A2.toasts()), `(د) البناء رمى: الغطاء رُفع والإشعار (${JSON.stringify(A2.cover())})`);
+    w.dispose();
+  }
+  return r;
+}
+
 export const RESUME36B_ALL = (v) => [() => pointerAtStart(v), () => reloadResumeDuo(v), () => joinerToolReload(v), () => oldPageWakes(v), () => secondDeviceMoveHere(v), () => duplicatedTab(v), () => secondDeviceDeclines(v),
-  () => secondPageNoMatch(v), () => resignFromNewPage(v), () => endedWhileAway(v), () => multiReloadResume(v), () => multiResignFromNewPage(v), () => vanishedDiscards(v), () => multi2EndedWhileAway(v)];
+  () => secondPageNoMatch(v), () => resignFromNewPage(v), () => endedWhileAway(v), () => multiReloadResume(v), () => multiResignFromNewPage(v), () => vanishedDiscards(v), () => multi2EndedWhileAway(v), () => hintEdges(v), () => rejoinFailsNoStuckCover(v), () => stalledCover(v)];

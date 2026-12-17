@@ -3,6 +3,7 @@ TS=$(date +%s)
 
 # 1. version في index.html
 sed -i "s/main\.js?v=[0-9]*/main.js?v=${TS}/" index.html
+sed -i "s/bootHint\.js?v=[0-9]*/bootHint.js?v=${TS}/" index.html
 
 # 1ب. ملفات التنسيق برقم الإصدار نفسه (3.6أ، فحص 2026-12-12: style.css برابط ثابت بقي قديماً من GitHub نحو 10 دقائق بعد
 #     النشر — JS جديد وتنسيق قديم، فشريط "بانتظار عودته" انبنى بلا تنسيق في آخر الصفحة خارج الشاشة)

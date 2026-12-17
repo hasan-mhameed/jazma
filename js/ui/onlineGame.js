@@ -1,18 +1,18 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1797113476";
-import { setMyPresence, presenceNote } from "../presence.js?v=1797113476";
-import { updateScoreboard } from "./scoreboard.js?v=1797113476";
-import { config } from "../config/config.js?v=1797113476";
-import { onlineManager } from "../firebase.js?v=1797113476";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797113476";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797113476";
-import { state } from "../core/state.js?v=1797113476";
-import { getCurrentUser } from "../auth.js?v=1797113476";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797113476";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797113476";
-import { renderTurnText } from "./turnManager.js?v=1797113476";
-import { esc } from "./safeText.js?v=1797113476";
+import { audioManager } from "../audio/audioManager.js?v=1797466883";
+import { setMyPresence, presenceNote } from "../presence.js?v=1797466883";
+import { updateScoreboard } from "./scoreboard.js?v=1797466883";
+import { config } from "../config/config.js?v=1797466883";
+import { onlineManager, matchHint } from "../firebase.js?v=1797466883";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797466883";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797466883";
+import { state } from "../core/state.js?v=1797466883";
+import { getCurrentUser } from "../auth.js?v=1797466883";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797466883";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797466883";
+import { renderTurnText } from "./turnManager.js?v=1797466883";
+import { esc } from "./safeText.js?v=1797466883";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) {
   const stepName        = document.getElementById("online-step-name");
@@ -1247,48 +1247,50 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     try { stopDuoLive(); } catch {}
     try { stopTurnTimer(); } catch {}
     hideOutCard();
+    hideResumeCover();
     showDormantOverlay(why);
     return onDormant ? onDormant(why) : null;
   });
 
   // ═══ 3.6ب (قرار 5 و6 و1.18): عند فتح الصفحة — مباراتي التي تركتها ═══
-  // تُستدعى بعد الدخول (main.js). جارية وتُلعب في مكان آخر: "انقلها هنا؟" قبل أخذ الجلسة (قرار 6 — لا تُسحب بلا سؤال).
-  // جارية بلا صفحة أخرى: "ارجع لها" أو "انسحب منها". انتهت وأنا غائب: نتيجتها الحقيقية في السجل. مُسحت: تبقى الخسارة المؤقتة
+  // تُستدعى بعد الدخول (main.js). جارية وتُلعب في مكان آخر: "انقلها هنا؟" قبل أخذ الجلسة (قرار 6 — لا تُسحب بلا سؤال)، فوق غطاء
+  // لا فوق القائمة. جارية بلا صفحة أخرى (تحديث، أو فتح التطبيق من جديد): الرجوع مباشرة بلا سؤال — قرار 2026-12-16 بعد فحص الخطوة 2
+  // (كالألعاب الكبيرة بالأدوار: Hearthstone وChess.com): اللوحة تُبنى مغبّشة تحت "جاري الرجوع" ثم تكمل، والانسحاب من زر الخروج.
+  // انتهت وأنا غائب: نتيجتها الحقيقية في السجل. مُسحت: تبقى الخسارة المؤقتة
   let _resumeChecked = false;
   async function checkResume() {
     if (_resumeChecked) return;
     _resumeChecked = true;
     let pk = { kind: "none" };
     try { pk = await onlineManager.peekMyMatch(); } catch {}
+    if (pk.kind !== "running") hideResumeCover();     // (مراجعة) لا نبقيه حتى تُكتب الجلسة — لا مباراة يُرجع لها
+    if (_resumeAborted) return abortedResume(pk);
+    let moved = false;
     if (pk.kind === "running" && pk.elsewhere) {
+      showResumeCover("🎮 مباراتك تُلعب في مكان آخر");
       const move = await askChoice({
         title: "🎮 عندك مباراة جارية في مكان آخر",
         text: `ضد ${oppNames(pk)} — تُلعب الآن في صفحة أو جهاز آخر. انقلها إلى هنا؟ تكمل من هنا وتتوقف الصفحة الأخرى.`,
         yes: "↪️ انقلها هنا", no: "لا — أكمل هناك",
       });
-      if (!move) { onlineManager.goDormant("declined"); return; }
+      if (!move) { onlineManager.goDormant("declined"); return; }      // (الغطاء يُرفع مع نافذة التوقف — onSessionLost)
+      showResumeCover("↪️ جاري نقل المباراة إلى هنا…");
+      moved = true;
     }
-    if (!(await onlineManager.takeSession())) return;
-    if (pk.kind === "running" && !pk.elsewhere && !pk.lastStanding) {
-      const back = await askChoice({
-        title: "🎮 عندك مباراة جارية",
-        text: `ضد ${oppNames(pk)} — ارجع لها قبل أن تنتهي مهلة غيابك، وإلا تُحسب خسارة.`,
-        yes: "↩️ ارجع للمباراة", no: "🏳️ انسحب منها",
-      });
-      // (مراجعة L3) الانسحاب خسارة بضغطة — نتأكد أولاً
-      const resign = !back && !(await askChoice({
-        title: "🏳️ تنسحب من المباراة؟",
-        text: `الانسحاب يُحسب خسارة ضد ${oppNames(pk)}.`,
-        yes: "↩️ لا، ارجع للمباراة", no: "🏳️ نعم، انسحب",
-      }));
-      if (resign) {
-        const now = await onlineManager.peekMyMatch().catch(() => pk);
-        if (now.kind === "running") { await onlineManager.resignRemote(now); showLeaveToast("🏳️ انسحبت من المباراة — سُجّلت خسارة"); }
-        else await settleOld(now);
-        return;
-      }
-    }
+    if (!(await onlineManager.takeSession())) { hideResumeCover(); return; }
+    // (مراجعة ثانية) "انقلها هنا" ثم "القائمة" وكتابة الجلسة بطيئة: النقل لا يُلغى بعد إرساله — الصفحة الأخرى توقفت، فنعود
+    // للمباراة هنا رغم الضغط (وإلا لا أحد يلعبها فتُخسر بالغياب)
+    if (_resumeAborted && moved) _resumeAborted = false;
+    if (_resumeAborted) return abortedResume(pk);
     if (pk.kind === "running") return resumeMatch(pk);
+    hideResumeCover();
+    return settleOld(pk);
+  }
+  // ضغط "القائمة" فوق غطاء علق (اتصال بطيء): الصفحة تعمل من القائمة — مباراة جارية تبقى (التحديث يعيدها)، وغيرها يُسوّى كالعادة
+  async function abortedResume(pk) {
+    if (pk.kind === "running" && pk.elsewhere) return;      // تُلعب في مكان آخر: لا سؤال ولا أخذ — تلك تكمل
+    if (!onlineManager.hasSession()) await onlineManager.takeSession();
+    if (pk.kind === "running") { showLeaveToast(STILL_RUNNING); return; }
     return settleOld(pk);
   }
   // مباراة تركتها ولم تعد جارية: انتهت (نتيجتها الحقيقية في السجل)، أو مُسحت (تبقى الخسارة المؤقتة)
@@ -1305,33 +1307,50 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     }
   }
   async function resumeMatch(pk) {
+    showResumeCover();                // (قد يكون ظاهراً منذ فتح الصفحة — نصّه يبقى)
+    _rejoining = true;
     setupScreen.classList.add("hidden");
     onlineScreen.classList.remove("hidden");
     showStep("playing");
     if (onlineTurnInd) { onlineTurnInd.textContent = "⏳ جاري العودة للمباراة..."; onlineTurnInd.style.color = "#888"; }
     let info;
-    try { info = await onlineManager.rejoinMatch(pk.ptr.c, pk.ptr); }
+    try { info = await onlineManager.rejoinMatch(pk.ptr.c, pk.ptr, () => _resumeAborted); }
     catch (e) {
-      onlineScreen.classList.add("hidden");
-      setupScreen.classList.remove("hidden");
-      showStep("name");
+      _rejoining = false;
+      hideResumeCover();
+      if (!_resumeAborted) backToMenu();          // (أُلغيت بزر "القائمة": أُعيدت القائمة عند الضغط — واللاعب ربما بدأ غيرها)
       const now = await onlineManager.peekMyMatch().catch(() => ({ kind: "none" }));
       if (now.kind === "ended" || now.kind === "gone") await settleOld(now);
-      else showLeaveToast(e.message || "تعذّرت العودة للمباراة");
+      else showLeaveToast(_resumeAborted ? STILL_RUNNING : (e.message || "تعذّرت العودة للمباراة"));
       return;
     }
+    _rejoining = false;
     onlineManager.startMatchLive();   // النبض فوراً: عودتي تُكتب ومهلتي تتوقف قبل أن تُبنى اللوحة
     const room = info.room, me = info.seat;
     const names = room.multi ? Object.fromEntries(Object.values(room.players || {}).filter(p => p && typeof p.num === "number").map(p => [p.num, p.name]))
                              : { 1: room.p1name, 2: room.p2name };
     onlineMyName.textContent = names[me] || "";
     onlineOppName.textContent = room.multi ? "" : (names[me === 1 ? 2 : 1] || "");
-    launchOnlineResume(info, onlineTurnInd, onGameStart);
+    try { await launchOnlineResume(info, onlineTurnInd, onGameStart); }
+    catch (e) { console.error("resume", e); showLeaveToast("⚠️ تعذّر بناء المباراة — حدّث الصفحة"); }   // (مراجعة) لا غطاء عالق
+    // اللوحة جاهزة تحت الغطاء: تُرى مغبّشة لحظة ثم يزول الغطاء وحده (المباراة جارية — النبض بدأ أعلاه، فلا غياب يُحسب)
+    seeThroughCover();
+    hideResumeCover(COVER_SEE_MS);
   }
+  function backToMenu() {
+    onlineScreen.classList.add("hidden");
+    setupScreen.classList.remove("hidden");
+    showStep("name");
+  }
+  // زر "القائمة" فوق غطاء علق وقراءة المباراة تنتظر: القائمة فوراً (لا شاشة لعب فارغة). بعد بناء حالة المباراة لا شيء
+  // (اللوحة تُبنى — الغطاء رُفع فقط)
+  let _rejoining = false;
+  _coverAbortHook = () => { if (_rejoining) backToMenu(); };
 
   return { showStep, activity, cancelWaiting, startPresenceSync, stopPresenceSync, checkResume };
 }
 
+const STILL_RUNNING = "⏳ مباراتك ما زالت جارية ومهلة غيابك تجري — حدّث الصفحة للرجوع لها";
 // اسم الخصم (أو الخصوم) من لقطة مباراتي
 function oppNames(pk) {
   const room = (pk && pk.room) || {}, me = pk && pk.seat;
@@ -1341,6 +1360,84 @@ function oppNames(pk) {
   }
   return (me === 1 ? room.p2name : room.p1name) || "خصمك";
 }
+
+// ═══ 3.6ب (قرار 2026-12-16): غطاء الرجوع لمباراة جارية ═══
+// يظهر بدل القائمة لحظة فتح الصفحة (تلميح "كنتُ في مباراة" على هذا الجهاز)، أو حين تبدأ العودة. معتم حتى تُبنى اللوحة تحته،
+// ثم شفاف مغبّش (اللوحة تُرى "واقفة") لحظةً، ثم يزول وحده. تحت نوافذ الأسئلة والصفحة المتوقفة، ويحجب النقر ما دام ظاهراً.
+// (مراجعة) لا يعلق: اتصال بطيء أو مقطوع (القراءة تنتظر عودته) — بعد 8 ثوانٍ معتماً بلا سؤال ظاهر: "الاتصال بطيء" وزر "القائمة"
+// (يرفعه ويُلغي العودة: المباراة تبقى جارية، والتحديث يعيدها)
+const COVER_SEE_MS = 900, COVER_STALL_MS = 8000;
+let _coverEl = null, _coverText = null, _coverBtn = null, _coverTimer = null, _coverStall = null;
+let _resumeAborted = false, _coverAbortHook = null;
+export function showResumeCover(text) {
+  if (_coverTimer) { clearTimeout(_coverTimer); _coverTimer = null; }
+  if (!_coverEl) {
+    const wrap = document.createElement("div");
+    wrap.id = "resume-cover";
+    wrap.className = "jz-cover";
+    const t = document.createElement("p"); t.className = "jz-cover-text";
+    wrap.appendChild(t); document.body.appendChild(wrap);
+    _coverEl = wrap; _coverText = t;
+    text = text || "↩️ جاري الرجوع للمباراة…";
+  }
+  _coverEl.classList.remove("jz-cover-see");
+  if (text) {
+    _coverText.textContent = text;
+    if (_coverBtn) { try { _coverBtn.remove(); } catch {} _coverBtn = null; }   // مرحلة جديدة (السؤال أو النقل): المهلة من جديد
+  }
+  armCoverStall();
+}
+function armCoverStall() {
+  if (_coverStall) clearTimeout(_coverStall);
+  const el = _coverEl;
+  _coverStall = setTimeout(() => {
+    _coverStall = null;
+    if (_coverEl !== el || el.classList.contains("jz-cover-see") || _coverBtn) return;
+    if (_choice) { armCoverStall(); return; }           // سؤال ظاهر فوقه: ننتظر اللاعب لا الشبكة
+    _coverText.textContent = "📶 الاتصال بطيء — نحاول الرجوع للمباراة…";
+    const b = document.createElement("button");
+    b.className = "jz-btn-secondary jz-cover-btn"; b.textContent = "القائمة";
+    b.addEventListener("click", () => {
+      _resumeAborted = true;
+      hideResumeCover();
+      try { if (_coverAbortHook) _coverAbortHook(); } catch {}
+    });
+    el.appendChild(b); _coverBtn = b;
+  }, COVER_STALL_MS);
+}
+function seeThroughCover() {
+  if (_coverStall) { clearTimeout(_coverStall); _coverStall = null; }
+  if (_coverEl) _coverEl.classList.add("jz-cover-see");
+}
+export function hideResumeCover(afterMs = 0) {
+  const el = _coverEl;
+  if (!el) return;
+  if (_coverStall) { clearTimeout(_coverStall); _coverStall = null; }
+  if (_coverTimer) clearTimeout(_coverTimer);
+  _coverTimer = setTimeout(() => {
+    _coverTimer = null;
+    if (_coverEl !== el) return;
+    _coverEl = null; _coverText = null; _coverBtn = null;
+    el.classList.add("jz-cover-out");
+    setTimeout(() => { try { el.remove(); } catch {} }, 320);
+  }, afterMs);
+}
+// main.js: لحظة تحميل الصفحة — تلميح مباراة على هذا الجهاز = الغطاء فوراً (لا قائمة ولا شاشة دخول قبل الرجوع). وتُرفع علامة
+// <head> (js/bootHint.js) التي أخفت شاشتي الدخول والقائمة قبل أول رسم: الغطاء فوقهما الآن، أو لا تلميح
+export function bootResumeCover() {
+  if (matchHint()) showResumeCover();
+  try { document.documentElement.classList.remove("jz-resuming"); } catch {}
+}
+// main.js بعد معرفة الحساب: التلميح لحساب آخر (أو لا حساب) = يُرفع الغطاء. وإلا يبقى حتى يقرّر checkResume
+export function coverForUser(uid) {
+  const h = matchHint();
+  if (!uid || !h || h.u !== uid) hideResumeCover();
+}
+// للفحص (المحاكي والمتصفح)
+export function resumeCoverState() {
+  return _coverEl ? { text: _coverText.textContent, see: _coverEl.classList.contains("jz-cover-see"), stalled: !!_coverBtn } : null;
+}
+export function pressCoverMenu() { if (!_coverEl || !_coverBtn) return false; _coverBtn.click(); return true; }
 
 // نافذة سؤال بخيارين (بلا إغلاق خارجي): وعد بـ true للأول و false للثاني
 let _choice = null;          // { el, resolve, text } — السؤال الظاهر
@@ -1548,7 +1645,7 @@ export function launchOnlineResume(info, onlineTurnInd, onGameStart) {
   bindPointer();
   if (onlineTurnInd) { onlineTurnInd.textContent = "⏳ جاري العودة للمباراة..."; onlineTurnInd.style.color = "#888"; }
   onGameStart?.();
-  (async () => {
+  return (async () => {
     try { await boardReady(); } catch {}
     replayMoves(info.moves || [], me);
     config._resuming = false;

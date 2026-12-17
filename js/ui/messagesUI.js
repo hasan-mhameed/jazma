@@ -1,10 +1,10 @@
 // 📄 ui/messagesUI.js
 // زر الرسائل في navbar + panel المحادثات
 
-import { listenMessages, markAsRead, getLastReadMap, listenLastRead, chatKey } from "../chat.js?v=1797113476";
-import { listenFriends }              from "../friends.js?v=1797113476";
-import { getCurrentUser }             from "../auth.js?v=1797113476";
-import { esc, asText, firstInitial }  from "./safeText.js?v=1797113476";
+import { listenMessages, markAsRead, getLastReadMap, listenLastRead, chatKey } from "../chat.js?v=1797466883";
+import { listenFriends }              from "../friends.js?v=1797466883";
+import { getCurrentUser }             from "../auth.js?v=1797466883";
+import { esc, asText, firstInitial }  from "./safeText.js?v=1797466883";
 
 let _friends     = [];
 let _unsubscribes = [];

@@ -2,41 +2,41 @@
 // Bootstrap فقط — يربط كل الـ modules
 
 // 3.3د: أولاً — قبل أي اتصال بالقاعدة (WebSocket وحده؛ الشرح في الملف)
-import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1797113476";
-import { config }                              from "./config/config.js?v=1797113476";
-import { state }                               from "./core/state.js?v=1797113476";
-import { startBoard, updateScoreboard, resetState } from "./board.js?v=1797113476";
-import { updateTurnUI }                        from "./ui/turnManager.js?v=1797113476";
-import { audioManager }                        from "./audio/audioManager.js?v=1797113476";
-import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1797113476";
-import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1797113476";
+import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1797466883";
+import { config }                              from "./config/config.js?v=1797466883";
+import { state }                               from "./core/state.js?v=1797466883";
+import { startBoard, updateScoreboard, resetState } from "./board.js?v=1797466883";
+import { updateTurnUI }                        from "./ui/turnManager.js?v=1797466883";
+import { audioManager }                        from "./audio/audioManager.js?v=1797466883";
+import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1797466883";
+import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1797466883";
 
-import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1797113476";
-import { initPresence, setMyPresence } from "./presence.js?v=1797113476";
-import { initGameSetup }       from "./ui/gameSetup.js?v=1797113476";
-import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1797113476";
-import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending } from "./ui/onlineGame.js?v=1797113476";
-import { initFriendsUI }       from "./ui/friendsUI.js?v=1797113476";
-import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1797113476";
-import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1797113476";
-import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1797113476";
-import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1797113476";
-import { renderStatsModal }    from "./ui/statsModal.js?v=1797113476";
-import { initHistoryUI }       from "./ui/historyUI.js?v=1797113476";
-import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1797113476";
-import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1797113476";
-import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1797113476";
-import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1797113476";
-import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1797113476";
-import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1797113476";
-import { POWERS, addPower } from "./core/powers.js?v=1797113476";
-import { spendCoins } from "./core/wallet.js?v=1797113476";
-import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1797113476";
-import { activatePower, triggerAI, nextActivePlayer, logPowerOnline } from "./ui/boardRenderer.js?v=1797113476";
-import { initNavMenu }            from "./ui/navMenu.js?v=1797113476";
-import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1797113476";
-import { safeImageSrc }          from "./ui/safeText.js?v=1797113476";
-import { sessionStep, freshPage } from "./session.js?v=1797113476";
+import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1797466883";
+import { initPresence, setMyPresence } from "./presence.js?v=1797466883";
+import { initGameSetup }       from "./ui/gameSetup.js?v=1797466883";
+import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1797466883";
+import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending, bootResumeCover, coverForUser } from "./ui/onlineGame.js?v=1797466883";
+import { initFriendsUI }       from "./ui/friendsUI.js?v=1797466883";
+import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1797466883";
+import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1797466883";
+import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1797466883";
+import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1797466883";
+import { renderStatsModal }    from "./ui/statsModal.js?v=1797466883";
+import { initHistoryUI }       from "./ui/historyUI.js?v=1797466883";
+import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1797466883";
+import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1797466883";
+import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1797466883";
+import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1797466883";
+import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1797466883";
+import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1797466883";
+import { POWERS, addPower } from "./core/powers.js?v=1797466883";
+import { spendCoins } from "./core/wallet.js?v=1797466883";
+import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1797466883";
+import { activatePower, triggerAI, nextActivePlayer, logPowerOnline } from "./ui/boardRenderer.js?v=1797466883";
+import { initNavMenu }            from "./ui/navMenu.js?v=1797466883";
+import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1797466883";
+import { safeImageSrc }          from "./ui/safeText.js?v=1797466883";
+import { sessionStep, freshPage } from "./session.js?v=1797466883";
 
 // ── رقم النسخة (للتأكد أي نسخة تعمل أثناء الاختبار) ──────────────
 // يُقرأ من رابط الملف نفسه (main.js?v=...) فيتحدّث تلقائياً مع كل إصدار
@@ -69,6 +69,8 @@ window.addEventListener("beforeinstallprompt", e => {
 
 // ── DOMContentLoaded ────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", () => {
+  // 3.6ب (قرار 2026-12-16): كنتُ في مباراة على هذا الجهاز — غطاء "جاري الرجوع" فوراً، لا شاشة دخول ولا قائمة قبل الرجوع
+  bootResumeCover();
 
   const authScreen   = document.getElementById("auth-screen");
   const userBar      = document.getElementById("user-bar");
@@ -508,6 +510,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const step = sessionStep(user);
     if (step === "reload") { freshPage(() => resetInvites()); return; }
     if (step === "same") return;
+    coverForUser(user ? user.uid : null);
     if (user) {
       authScreen.classList.add("hidden");
       userBar.classList.remove("hidden");
