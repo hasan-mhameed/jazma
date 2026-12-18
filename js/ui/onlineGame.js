@@ -1,18 +1,18 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1797466883";
-import { setMyPresence, presenceNote } from "../presence.js?v=1797466883";
-import { updateScoreboard } from "./scoreboard.js?v=1797466883";
-import { config } from "../config/config.js?v=1797466883";
-import { onlineManager, matchHint } from "../firebase.js?v=1797466883";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797466883";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797466883";
-import { state } from "../core/state.js?v=1797466883";
-import { getCurrentUser } from "../auth.js?v=1797466883";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797466883";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797466883";
-import { renderTurnText } from "./turnManager.js?v=1797466883";
-import { esc } from "./safeText.js?v=1797466883";
+import { audioManager } from "../audio/audioManager.js?v=1797556622";
+import { setMyPresence, presenceNote } from "../presence.js?v=1797556622";
+import { updateScoreboard } from "./scoreboard.js?v=1797556622";
+import { config } from "../config/config.js?v=1797556622";
+import { onlineManager, matchHint } from "../firebase.js?v=1797556622";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797556622";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797556622";
+import { state } from "../core/state.js?v=1797556622";
+import { getCurrentUser } from "../auth.js?v=1797556622";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797556622";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797556622";
+import { renderTurnText } from "./turnManager.js?v=1797556622";
+import { esc } from "./safeText.js?v=1797556622";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) {
   const stepName        = document.getElementById("online-step-name");

@@ -1,5 +1,5 @@
 // 📄 service-worker.js — v14.2
-const CACHE_NAME = "jazma-v1797466883";
+const CACHE_NAME = "jazma-v1797556622";
 
 // نكاش الـ static assets فقط — JS بيتحمل من الشبكة دايماً عشان الـ ?v= يشتغل
 const STATIC_ASSETS = [
@@ -8,6 +8,7 @@ const STATIC_ASSETS = [
   "/jazma/css/style.css",
   "/jazma/css/animations.css",
   "/jazma/sounds/notif.wav",
+  "/jazma/sounds/silence.wav",
   "/jazma/images/icon-192.png",
   "/jazma/images/icon-512.png",
   "/jazma/images/google.svg",

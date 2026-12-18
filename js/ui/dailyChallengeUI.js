@@ -1,13 +1,13 @@
 // 📄 ui/dailyChallengeUI.js
 import { getDailyConfig, difficultyName, startDailyAttempt, isConnected, dailyStartState, dailyBoardShown,
-         saveDailyResult, getDailyLeaderboard, todayStr, msToNextDaily } from "../dailyChallenge.js?v=1797466883";
-import { config }      from "../config/config.js?v=1797466883";
-import { AIPlayer }    from "../ai/aiPlayer.js?v=1797466883";
-import { addXP, calcXP } from "../xp.js?v=1797466883";
-import { showXPGain }  from "./xpUI.js?v=1797466883";
-import { getCurrentUser } from "../auth.js?v=1797466883";
-import { esc } from "./safeText.js?v=1797466883";
-import { seedNextElements } from "../core/specialSquares.js?v=1797466883";
+         saveDailyResult, getDailyLeaderboard, todayStr, msToNextDaily } from "../dailyChallenge.js?v=1797556622";
+import { config }      from "../config/config.js?v=1797556622";
+import { AIPlayer }    from "../ai/aiPlayer.js?v=1797556622";
+import { addXP, calcXP } from "../xp.js?v=1797556622";
+import { showXPGain }  from "./xpUI.js?v=1797556622";
+import { getCurrentUser } from "../auth.js?v=1797556622";
+import { esc } from "./safeText.js?v=1797556622";
+import { seedNextElements } from "../core/specialSquares.js?v=1797556622";
 
 const SLOW_MSG = "⏳ الاتصال بطيء — اضغط \"ابدأ التحدي\" بعد لحظات (محاولتك محفوظة)";
 const OFFLINE_MSG = "⚠️ تحدي اليوم يحتاج اتصالاً — تحقّق من اتصالك";

@@ -1,11 +1,14 @@
 // 📄 notif.js — صوت إشعار
-import { audioManager } from "./audioManager.js?v=1797466883";
+import { audioManager } from "./audioManager.js?v=1797556622";
 
 let _unlocked = false;
 let _pending = false;
 
 function unlock() {
   if (_unlocked) return;
+  // (3.6ب — مراجعة الصوت 2026-12-18) حدث لا يعدّه المتصفح إذناً (touchstart، Escape، رفع الإصبع بعد سحب الصفحة): لا ننشئ سياق
+  // صوت معلّقاً بتحذير في الـconsole — ننتظر اللمسة الحقيقية
+  try { if (navigator.userActivation && !navigator.userActivation.isActive) return; } catch {}
   _unlocked = true;
   const ctx = audioManager?.initAudioContext?.();
   if (ctx?.state === "suspended") {
@@ -21,11 +24,14 @@ function unlock() {
   }
 }
 
+document.addEventListener("mousedown",  unlock);
+document.addEventListener("touchend",   unlock);
 document.addEventListener("click",      unlock);
 document.addEventListener("keydown",    unlock);
-document.addEventListener("touchstart", unlock);
 
 export function playNotifSound() {
+  // (3.6ب) الصوت يعمل أصلاً (التطبيق المثبّت بعد الرجوع بلا نقرة): لا ننتظر لمسة
+  if (!_unlocked && audioManager?.audioContext?.state === "running") _unlocked = true;
   if (!_unlocked) {
     _pending = true;
     return;
@@ -51,7 +57,7 @@ export function playNotifSound() {
     } catch(e) {}
   };
   if (ctx.state === "suspended") {
-    ctx.resume().then(play);
+    ctx.resume().then(play).catch(() => {});
   } else {
     play();
   }

@@ -4,6 +4,7 @@
 // وبطاقات الأصدقاء الحيّة، وكل واجهة تبني أسماء الآخرين بالـDOM (الأصدقاء، البحث، الطلبات، المتصدرون، المحادثة).
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { boot, PROJECT } from './harness.mjs';
 import { XSS_NAME, XSS_MSG, QUOTES } from './render.mjs';
 
@@ -1096,6 +1097,10 @@ export async function resumeAndSessionLost() {
   const H = await bootApp({ data, settleAfter: false, local: { jz_match: JSON.stringify({ u: 'me', t: T }) }, beforeMain: async (H) => {
     const ST0 = await H.import('js/core/state.js');
     H.doc.documentElement.classList.add('jz-resuming');      // كما يفعل js/bootHint.js في <head> قبل أول رسم
+    // الصوت: ما تطلبه الصفحة تشغيله (لا لمسة في هذا الفحص كله)
+    H.plays = [];
+    H.win.HTMLMediaElement.prototype.play = function () { H.plays.push(String(this.src || '')); return Promise.resolve(); };
+    H.win.HTMLMediaElement.prototype.pause = function () {};
     const D = H.doc, vis = id => { const e = D.getElementById(id); return !!e && !e.classList.contains('hidden'); };
     const look = () => {
       const cv = D.getElementById('resume-cover');
@@ -1122,6 +1127,7 @@ export async function resumeAndSessionLost() {
     r.ok(H.fb.get('users/me/session/id') === sid, 'الصفحة أخذت الجلسة (لا صفحة أخرى تنبض في المباراة)');
     r.ok(!seen.asked, 'بلا سؤال "ارجع/انسحب"');
     r.ok(!H.doc.documentElement.classList.contains('jz-resuming'), 'علامة <head> (إخفاء الدخول والقائمة قبل أول رسم) رُفعت بعد ظهور الغطاء');
+    r.ok(H.plays.some(x => /sounds\/silence\.wav$/.test(x)), `(فحصك 2026-12-18) الرجوع بلا نقرة يجرّب الصوت دون انتظار لمسة (${H.plays.map(x => x.split('/').pop())})`);
     r.ok(seen.bare.length === 0, `لا قائمة ولا شاشة دخول ظاهرة بلا غطاء (${[...new Set(seen.bare)]})`);
     r.ok(seen.phases.join('>') === 'solid>see>out>none', `الغطاء معتم ثم مغبّش فوق اللوحة ثم يزول (${seen.phases.join('>')})`);
     r.ok(seen.seeLines === 2, `يصير مغبّشاً شفافاً بعد بناء اللوحة من السجل لا قبله (خطوط لحظتها: ${seen.seeLines})`);
@@ -1156,9 +1162,150 @@ export async function resumeAndSessionLost() {
   return r;
 }
 
+// ── 3.6ب (فحصك 2026-12-18، ومراجعته): الصوت بعد الرجوع بلا أي نقرة — شاشة الفوز (انسحاب الخصم قبل أن ألمس شيئاً) ظهرت بلا صوت،
+//    والموسيقى لم تبدأ حتى آخر المباراة. المتصفح يمنع الصوت حتى أول لمسة: audioManager الحقيقي فوق متصفح وهمي يسمح أو يمنع،
+//    ولمسات يعدّها المتصفح إذناً وأخرى لا (touchstart وEscape)، وسياق صوت يبدأ متأخراً، وإغلاقٌ يرفض ما ينتظر ──
+export async function resumeAudio() {
+  const r = checker('3.6ب (فحصك 2026-12-18): الصوت بعد الرجوع بلا نقرة — حيث يسمح المتصفح (التطبيق المثبّت) يعمل فوراً (صوت الفوز والموسيقى)، وحيث يمنع: لا أصوات مكدّسة ولا تحذير ولا خطأ، والموسيقى تبدأ مع أول لمسة يعدّها المتصفح إذناً (لا تُستهلك بلمسة لا يعدّها)');
+  const saved = { document: globalThis.document, Audio: globalThis.Audio, window: globalThis.window, warn: console.warn,
+    nav: Object.getOwnPropertyDescriptor(globalThis, 'navigator') };
+  const file = path.join(PROJECT, 'js/audio/audioManager.js');
+  const unhandled = []; const onUR = (e) => unhandled.push(String(e && e.message || e));
+  process.on('unhandledRejection', onUR);
+  let n = 0;
+  const tmpDirs = [];
+  const world = async ({ allowMedia, allowCtx = allowMedia, policy = undefined, noActivationApi = false, withNotif = true, ctxDelay = 0 }) => {
+    const env = { allowMedia, allowCtx, plays: [], ctxs: [], tones: 0, warns: [], listeners: {}, active: false };
+    // لمسة: يعدّها المتصفح إذناً (click/mousedown/touchend/keydown عدا Escape) فيسمح بعدها — أو لا (touchstart، Escape)
+    env.fire = (t, { gesture = true } = {}) => {
+      if (gesture) { env.active = true; env.allowMedia = env.allowCtx = true; }
+      env.transient = gesture;
+      for (const f of [...(env.listeners[t] || [])]) f({ type: t });
+      env.transient = false;
+    };
+    globalThis.document = { addEventListener(t, f) { (env.listeners[t] ||= []).push(f); }, removeEventListener(t, f) { env.listeners[t] = (env.listeners[t] || []).filter(x => x !== f); } };
+    globalThis.Audio = class { constructor(src) { this.src = src; this.volume = 1; this.paused = true; }
+      play() { env.plays.push(this.src); if (env.allowMedia) { this.paused = false; return Promise.resolve(); }
+        const e = new Error('play() failed because the user didn\'t interact with the document first'); e.name = 'NotAllowedError'; return Promise.reject(e); }
+      pause() { this.paused = true; } };
+    class Ctx { constructor() { this.state = env.allowCtx && !ctxDelay ? 'running' : 'suspended'; this.currentTime = 0; this.destination = {}; this._pending = []; env.ctxs.push(this);
+        // جهاز صوت بطيء (Firefox يبلّغ "running" حين يفتحه): مسموح لكنه يبدأ بعد ctxDelay
+        if (env.allowCtx && ctxDelay) setTimeout(() => { if (this.state === 'suspended') { this.state = 'running'; this._pending.splice(0).forEach(p => p.res()); } }, ctxDelay); }
+      // كـChromium: resume بلا إذن ينتظر، وclose يرفض ما ينتظر
+      resume() { if (this.state === 'closed') return Promise.reject(new Error('AudioContext is closed'));
+        if (env.allowCtx && (!ctxDelay || this.state === 'running')) { this.state = 'running'; return Promise.resolve(); }
+        return new Promise((res, rej) => this._pending.push({ res, rej })); }
+      close() { this.state = 'closed'; this._pending.splice(0).forEach(p => p.rej(new Error('InvalidStateError: AudioContext is closed'))); return Promise.resolve(); }
+      createOscillator() { return { connect() {}, frequency: {}, start() { env.tones++; }, stop() {} }; }
+      createGain() { return { connect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} } }; } }
+    globalThis.window = { AudioContext: Ctx };
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: {
+      ...(noActivationApi ? {} : { userActivation: { get hasBeenActive() { return env.active; }, get isActive() { return !!env.transient; } } }),
+      ...(policy !== undefined ? { getAutoplayPolicy: () => policy } : {}) } });
+    console.warn = (...a) => env.warns.push(a.join(' '));
+    // كاللعبة الحقيقية: notif.js (صوت إشعار المحادثة) يُحمَّل معه ويشاركه audioManager نفسه — نسخة لكل عالم
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jzaud_')), w = `${Date.now()}_${n++}`;
+    tmpDirs.push(dir);
+    fs.copyFileSync(file, path.join(dir, 'audioManager.js'));
+    fs.writeFileSync(path.join(dir, 'notif.js'), fs.readFileSync(path.join(PROJECT, 'js/audio/notif.js'), 'utf8')
+      .replace(/from "\.\/audioManager\.js[^"]*"/, `from "./audioManager.js?w=${w}"`));
+    env.am = (await import(`file://${dir}/audioManager.js?w=${w}`)).audioManager;
+    if (withNotif) env.notif = await import(`file://${dir}/notif.js?w=${w}`);
+    env.music = () => env.plays.filter(x => /egypt/.test(x)).length;
+    return env;
+  };
+  const tick = (ms = 0) => new Promise(res => setTimeout(res, ms));
+  try {
+    {   // (أ) المتصفح يسمح (التطبيق المثبّت): الصوت يعمل فوراً بلا لمسة
+      const e = await world({ allowMedia: true });
+      e.am.tryUnlock(); e.am.startBackgroundMusic(); await tick(20);
+      e.am.playWin(); await tick(700);
+      r.ok(e.ctxs.length === 1 && e.ctxs[0].state === 'running' && e.tones > 0, `(أ) يسمح: سياق الصوت يعمل وصوت الفوز يُسمع بلا لمسة (${e.ctxs.map(c => c.state)}, نغمات ${e.tones})`);
+      r.ok(e.am.egyptianMusic && !e.am.egyptianMusic.paused && e.warns.length === 0 && /silence\.wav$/.test(e.plays[0] || ''), '(أ) والموسيقى تعمل، بلا تحذير — والسؤال بملف الصمت');
+      const t0 = e.tones; e.notif.playNotifSound(); await tick(20);
+      r.ok(e.tones === t0 + 1, '(أ) وصوت إشعار المحادثة أيضاً بلا لمسة (لا ينتظر بعد أن صار الصوت يعمل)');
+    }
+    {   // (ب) المتصفح يمنع (تبويب عادي بلا لمسة): لا سياق ولا أصوات مكدّسة ولا تحذير — ثم أول لمسة: الصوت والموسيقى
+      const e = await world({ allowMedia: false });
+      e.am.tryUnlock(); e.am.startBackgroundMusic(); await tick(20);
+      e.am.playWin(); e.am.playLineDraw(); await tick(700);
+      r.ok(e.ctxs.length === 0 && e.tones === 0 && e.am.egyptianMusic.paused && e.warns.length === 0, `(ب) يمنع: لا سياق صوت، ولا نغمات، ولا تحذير في الـconsole (${e.warns})`);
+      e.fire('click'); await tick(20);
+      r.ok(e.ctxs.length === 1 && e.ctxs[0].state === 'running' && e.tones === 0, `(ب) أول لمسة: السياق يعمل ولا تنطلق الأصوات المكبوتة دفعة واحدة (نغمات ${e.tones})`);
+      r.ok(!e.am.egyptianMusic.paused && e.music() === 2, '(ب) والموسيقى بدأت مع أول لمسة (لم تضع حتى آخر المباراة)');
+      e.am.playWin(); await tick(700);
+      r.ok(e.tones > 0, '(ب) وبعدها الأصوات تُسمع');
+    }
+    {   // (ج) (مراجعة H1) على الجوال: touchstart أولاً — لا يعدّه المتصفح إذناً؛ وEscape كذلك: لا يستهلكان محاولة الموسيقى
+      const e = await world({ allowMedia: false });
+      e.am.tryUnlock(); e.am.startBackgroundMusic(); await tick(20);
+      e.fire('touchstart', { gesture: false }); e.fire('keydown', { gesture: false }); await tick(20);
+      r.ok(e.am.egyptianMusic.paused && e.ctxs.length === 0, '(ج) لمسة لا يعدّها المتصفح: لا موسيقى بعد، ولا سياق معلّق يُنشأ بتحذير');
+      e.fire('touchend'); e.fire('click'); await tick(20);
+      e.am.playWin(); await tick(700);
+      r.ok(!e.am.egyptianMusic.paused && e.tones > 0, `(ج) ثم النقرة الحقيقية: الموسيقى والأصوات تعمل (محاولات الموسيقى ${e.music()}، نغمات ${e.tones})`);
+    }
+    {   // (د) العنصر مسموح وسياق الصوت لا (نادر): يُغلق بلا خطأ في الـconsole (نغمات انتظرته تُرفض بصمت)، وأول لمسة بعدها تنشئ سياقاً يعمل
+      const e = await world({ allowMedia: true, allowCtx: false });
+      e.am.tryUnlock(); await tick(100);
+      e.am.playWin(); await tick(700);
+      r.ok(e.ctxs.length === 1 && e.ctxs[0].state === 'closed' && e.am.audioContext === null && e.tones === 0, `(د) سياق لم يبدأ أُغلق ولا أصوات معلّقة (${e.ctxs.map(c => c.state)})`);
+      e.fire('keydown', { gesture: false }); await tick(20);     // Escape قبل النقرة: يستهلك مستمعاً لكن الإغلاق أعاد الانتظار
+      e.fire('click'); await tick(20);
+      e.am.playWin(); await tick(700);
+      r.ok(e.ctxs.some(c => c.state === 'running') && e.tones > 0, `(د) أول لمسة: سياق جديد يعمل والأصوات تُسمع (${e.ctxs.map(c => c.state)})`);
+    }
+    {   // (ه) (مراجعة M3b) لمسة حقيقية في لحظة انتظار السياق: لا يُغلق — يبدأ معها (audioManager وحده، بلا notif.js الذي يبدؤه أيضاً)
+      const e = await world({ allowMedia: true, allowCtx: false, withNotif: false });
+      e.am.tryUnlock(); await tick(150);
+      e.fire('click'); await tick(20);
+      r.ok(e.ctxs.length === 1 && e.ctxs[0].state === 'running', `(ه) اللمسة نفسها تبدأ السياق المعلّق (لا ينتظر نهاية اللحظة) (${e.ctxs.map(c => c.state)})`);
+      await tick(600);
+      e.am.playWin(); await tick(700);
+      r.ok(e.ctxs.length === 1 && e.ctxs[0].state === 'running' && e.tones > 0, `(ه) لمسة أثناء الانتظار: السياق نفسه يعمل لا يُغلق (${e.ctxs.map(c => c.state)})`);
+    }
+    {   // (و) (مراجعة M2) Firefox يجيب عن السؤال: يمنع = لا ملف صمت ولا سياق؛ يسمح = السياق مباشرة
+      const d = await world({ allowMedia: true, policy: 'disallowed' });
+      d.am.tryUnlock(); await tick(500);
+      const a = await world({ allowMedia: true, policy: 'allowed' });
+      a.am.tryUnlock(); await tick(20);
+      r.ok(d.plays.length === 0 && d.ctxs.length === 0 && a.plays.length === 0 && a.ctxs.length === 1 && a.ctxs[0].state === 'running',
+        `(و) getAutoplayPolicy: يمنع — لا شيء (${d.plays.length}/${d.ctxs.length})، يسمح — السياق بلا ملف صمت`);
+      const slow = await world({ allowMedia: true, policy: 'allowed', ctxDelay: 600 });
+      slow.am.tryUnlock(); await tick(800);
+      slow.am.playWin(); await tick(700);
+      r.ok(slow.ctxs.length === 1 && slow.ctxs[0].state === 'running' && slow.tones > 0, `(و) مسموح وجهاز الصوت بطيء (600ms): لا يُغلق، وصوت الفوز يُسمع بلا لمسة (${slow.ctxs.map(c => c.state)})`);
+    }
+    {   // (ح) متصفح بلا userActivation (Safari قديم): حدث قبل أن يُغلق السياق المعلّق يستهلك الانتظار — الإغلاق يعيده
+      const e = await world({ allowMedia: true, allowCtx: false, noActivationApi: true });
+      e.am.tryUnlock(); await tick(100);
+      e.fire('keydown', { gesture: false }); await tick(600);
+      e.fire('click'); await tick(20);
+      e.am.playWin(); await tick(700);
+      r.ok(e.ctxs.length === 2 && e.ctxs[0].state === 'closed' && e.ctxs[1].state === 'running' && e.tones > 0, `(ح) بلا userActivation: بعد الإغلاق أول لمسة تنشئ سياقاً يعمل (${e.ctxs.map(c => c.state)})`);
+    }
+    {   // (ز) الموسيقى أُوقفت قبل أول لمسة (انتهت المباراة): اللمسة لا تعيدها
+      const e = await world({ allowMedia: false });
+      e.am.startBackgroundMusic(); await tick(20);
+      e.am.stopBackgroundMusic(); e.fire('click'); await tick(20);
+      r.ok(e.music() === 1 && !e.am.egyptianMusic, '(ز) موسيقى أُوقفت قبل اللمسة لا تعود بها');
+    }
+    await tick(50);
+    r.ok(unhandled.length === 0, `لا خطأ في الـconsole من وعود مرفوضة (${unhandled.slice(0, 2)})`);
+    const sw = fs.readFileSync(path.join(PROJECT, 'service-worker.js'), 'utf8');
+    r.ok(sw.includes('"/jazma/sounds/silence.wav"') && fs.existsSync(path.join(PROJECT, 'sounds/silence.wav')), 'ملف الصمت موجود ومخزّن للعمل بلا اتصال (service worker)');
+  } finally {
+    process.off('unhandledRejection', onUR);
+    for (const d of tmpDirs) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} }
+    globalThis.document = saved.document; globalThis.Audio = saved.Audio; globalThis.window = saved.window; console.warn = saved.warn;
+    if (saved.nav) Object.defineProperty(globalThis, 'navigator', saved.nav); else delete globalThis.navigator;
+  }
+  return r;
+}
+
 export const APP_ALL = [friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
   repeatedSameAccountEvent, namesAndPhotosInDomUIs, friendsUnderRules, localStatsKeys, presenceSelfHeal, uiNotes115, privacyProfileSplit,
-  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost];
+  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio];
 
 // ── 3.3ج-5أ: الشكل في كل مكان — ما يكتبه الكود يمرّ فوق القواعد الجديدة (ملف اللاعب بحقوله وحدودها)، وما ضُمّ للدفعة:
 // أدوات تحدي اليوم من بذرة اليوم (1.17)، وتحدٍّ خرج منه اللاعب لا يأخذ نتيجة مباراة أخرى، وطلب صداقة ضاع ردّه ──

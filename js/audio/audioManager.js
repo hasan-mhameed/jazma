@@ -11,17 +11,75 @@ class AudioManager {
     this.audioContext = null;
     this.egyptianMusic = null;
     this._initialized = false;
+    this._musicBlocked = null;
 
-    // نهيّئ الصوت بعد أول تفاعل فقط
-    const initOnGesture = () => {
-      this._initAudio();
-      document.removeEventListener("click",      initOnGesture);
-      document.removeEventListener("keydown",    initOnGesture);
-      document.removeEventListener("touchstart", initOnGesture);
+    // نهيّئ الصوت بعد أول تفاعل فقط — أحداث يعدّها المتصفح إذناً بالصوت (لا touchstart: Chrome لا يعدّه، فيُنشأ السياق معلّقاً
+    // بتحذير — مراجعة 3.6ب 2026-12-18). mousedown/touchend قبل click: السياق جاهز قبل معالج الزر نفسه
+    this._armGesture = () => {
+      const evs = ["mousedown", "touchend", "click", "keydown"];
+      const initOnGesture = () => {
+        // حدث لا يعدّه المتصفح إذناً (Escape، أو رفع الإصبع بعد سحب الصفحة): لا ننشئ سياقاً معلّقاً بتحذير — ننتظر اللمسة الحقيقية
+        try { if (navigator.userActivation && !navigator.userActivation.isActive) return; } catch {}
+        // سياق أُنشئ قبل هذه اللمسة (غير معلّق إلا بلا إذن): يبدأ الآن معها — مهما كان من أنشأه (مراجعة الصوت)
+        if (this._initialized) { const c = this.audioContext; if (c && c.state === "suspended") Promise.resolve(c.resume()).catch(() => {}); }
+        else this._initAudio();
+        evs.forEach(t => document.removeEventListener(t, initOnGesture));
+      };
+      evs.forEach(t => document.addEventListener(t, initOnGesture));
     };
-    document.addEventListener("click",      initOnGesture);
-    document.addEventListener("keydown",    initOnGesture);
-    document.addEventListener("touchstart", initOnGesture);
+    this._armGesture();
+
+    // 3.6ب (فحصك 2026-12-18): موسيقى منعها المتصفح قبل أول لمسة (صفحة رجعت لمباراة بلا أي نقرة — التحديث بلا سؤال):
+    // تبدأ مع أول لمسة بدل أن تضيع حتى آخر المباراة. click/keydown بعد معالج الزر (زر الخروج يوقفها قبلنا — لا ومضة)،
+    // و"لمسة" لا يعدّها المتصفح إذناً (Escape مثلاً) لا تستهلك المحاولة
+    const retryMusic = () => this._retryBlockedMusic();
+    document.addEventListener("click",   retryMusic);
+    document.addEventListener("keydown", retryMusic);
+  }
+
+  _retryBlockedMusic() {
+    const m = this._musicBlocked;
+    if (!m) return;
+    this._musicBlocked = null;
+    if (m !== this.egyptianMusic || !this.musicEnabled) return;
+    m.play().catch(e => {
+      if (e && e.name === "NotAllowedError" && this.egyptianMusic === m && this.musicEnabled && !this._musicBlocked) this._musicBlocked = m;
+    });
+  }
+
+  // 3.6ب (فحصك 2026-12-18): صفحة ترجع لمباراة جارية بلا أي نقرة (التحديث بلا سؤال) — المتصفح يمنع الصوت حتى أول لمسة، فصوت
+  // فوزٍ قبلها يضيع. نجرّب الصوت دون انتظار لمسة: يعمل حيث يسمح المتصفح (التطبيق المثبّت)، وإلا يبقى كما كان (أول لمسة).
+  // نسأل المتصفح إن كان يجيب (Firefox: getAutoplayPolicy)، وإلا بملف صمت (sounds/silence.wav — لا صوت فيه أصلاً؛ لا volume = 0:
+  // Firefox وSafari يسمحان بالصامت فيكذب الجواب) لا بسياق الصوت مباشرة: سياقٌ يُنشأ بلا إذن يترك تحذيراً في الـconsole،
+  // وتشغيلٌ مرفوض مُلتقَط لا يترك شيئاً
+  tryUnlock() {
+    if (this._initialized || !this.enabled) return;
+    let pol = null;
+    try { if (typeof navigator !== "undefined" && navigator.getAutoplayPolicy) pol = navigator.getAutoplayPolicy("audiocontext"); } catch {}
+    if (pol === "allowed") { this._startUnlocked(true); return; }
+    if (pol) return;                                   // disallowed / allowed-muted: أول لمسة كالعادة
+    let probe, p;
+    try { probe = new Audio("sounds/silence.wav"); p = probe.play(); } catch { return; }
+    if (!p || typeof p.then !== "function") return;
+    p.then(() => { try { probe.pause(); } catch {} this._startUnlocked(); }).catch(() => {});
+  }
+
+  // المتصفح سمح: السياق الآن. وسياقٌ لم يبدأ خلال لحظة يُغلق — لا تتراكم عليه أصوات تنطلق دفعة واحدة عند أول لمسة (ولمسة
+  // حقيقية في اللحظة نفسها تبدؤه — initOnGesture). وبعد الإغلاق يعود انتظار أول لمسة
+  _startUnlocked(promised = false) {
+    if (this._initialized) return;
+    this._initAudio();
+    const ctx = this.audioContext;
+    // المتصفح وعد صراحة (getAutoplayPolicy): يبدأ ولو تأخر جهاز الصوت (Firefox يبلّغ "running" حين يفتحه فقط) — لا يُغلق
+    if (!ctx || ctx.state === "running" || promised) { this._retryBlockedMusic(); return; }
+    Promise.race([Promise.resolve(ctx.resume()).catch(() => {}), new Promise(r => setTimeout(r, 400))]).then(() => {
+      if (this.audioContext !== ctx) return;
+      if (ctx.state === "running") { this._retryBlockedMusic(); return; }
+      // (لمسة حقيقية في هذه اللحظة بدأته أصلاً — initOnGesture أعلاه — فلا يصل إلى هنا معلّقاً)
+      try { Promise.resolve(ctx.close()).catch(() => {}); } catch {}
+      this.audioContext = null; this._initialized = false;
+      this._armGesture();
+    });
   }
 
   _initAudio() {
@@ -60,7 +118,7 @@ class AudioManager {
     };
 
     if (this.audioContext.state === 'suspended') {
-      this.audioContext.resume().then(play);
+      this.audioContext.resume().then(play).catch(() => {});      // (سياق أُغلق قبل أن يبدأ — لا خطأ في الـconsole)
     } else {
       play();
     }
@@ -78,8 +136,10 @@ class AudioManager {
     this.egyptianMusic.volume = this.musicVolume;
     this.egyptianMusic.loop = true; // 🔁 تكرار تلقائي!
     
-    // تشغيل الموسيقى
-    this.egyptianMusic.play().catch(err => {
+    // تشغيل الموسيقى — منعها المتصفح قبل أول لمسة (لا خطأ): تبدأ مع أول لمسة (3.6ب)
+    const m = this.egyptianMusic;
+    m.play().catch(err => {
+      if (err && err.name === "NotAllowedError") { if (this.egyptianMusic === m) this._musicBlocked = m; return; }
       console.warn('Could not play Egyptian music:', err);
     });
   }

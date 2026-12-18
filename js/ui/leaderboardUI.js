@@ -1,7 +1,7 @@
 // 📄 ui/leaderboardUI.js
 // لوحة المتصدرين
-import { getLeaderboard } from "../leaderboard.js?v=1797466883";
-import { asText, firstInitial, safeImageSrc } from "./safeText.js?v=1797466883";
+import { getLeaderboard } from "../leaderboard.js?v=1797556622";
+import { asText, firstInitial, safeImageSrc } from "./safeText.js?v=1797556622";
 
 export function initLeaderboardUI() {
   const leaderboardBtn      = document.getElementById("leaderboard-btn");
