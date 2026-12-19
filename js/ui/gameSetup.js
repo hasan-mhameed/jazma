@@ -1,11 +1,11 @@
 // 📄 ui/gameSetup.js
 // شاشة إعداد اللعبة + بدء اللعبة المحلية
 // تصميم مرن: الأحجام/اللاعبين/الأوضاع تُبنى من مصفوفات (سهلة التعديل)
-import { config } from "../config/config.js?v=1797556622";
-import { AIPlayer } from "../ai/aiPlayer.js?v=1797556622";
-import { getCurrentUser } from "../auth.js?v=1797556622";
-import { state } from "../core/state.js?v=1797556622";
-import { esc } from "./safeText.js?v=1797556622";
+import { config } from "../config/config.js?v=1797640308";
+import { AIPlayer } from "../ai/aiPlayer.js?v=1797640308";
+import { getCurrentUser } from "../auth.js?v=1797640308";
+import { state } from "../core/state.js?v=1797640308";
+import { esc } from "./safeText.js?v=1797640308";
 
 export let aiPlayer = null;
 

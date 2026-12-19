@@ -1,13 +1,13 @@
 // 📄 ui/friendsUI.js
 // قائمة الأصدقاء + البحث + الإجراءات
-import { watchPresence, PRESENCE_META, lastSeenText, displayState } from "../presence.js?v=1797556622";
+import { watchPresence, PRESENCE_META, lastSeenText, displayState } from "../presence.js?v=1797640308";
 import { searchUsers, sendFriendRequest, acceptFriendRequest,
          rejectFriendRequest, removeFriend,
-         listenFriendRequests, listenFriends, listenSentRequests, isMutualFriend, isRequestPending } from "../friends.js?v=1797556622";
-import { outgoingInvite, onInviteStateChange } from "./inviteUI.js?v=1797556622";
-import { asText, firstInitial, safeImageSrc } from "./safeText.js?v=1797556622";
-import { getCurrentUser } from "../auth.js?v=1797556622";
-import { showNotificationCard } from "./chatUI.js?v=1797556622";
+         listenFriendRequests, listenFriends, listenSentRequests, isMutualFriend, isRequestPending } from "../friends.js?v=1797640308";
+import { outgoingInvite, onInviteStateChange } from "./inviteUI.js?v=1797640308";
+import { asText, firstInitial, safeImageSrc } from "./safeText.js?v=1797640308";
+import { getCurrentUser } from "../auth.js?v=1797640308";
+import { showNotificationCard } from "./chatUI.js?v=1797640308";
 
 // زر "دعوة" يعكس حالة الدعوة الصادرة (v35.9): ⏳ للصديق المدعوّ ما دامت دعوته قائمة، ويرجع مع أي نهاية لها
 // (قبول ثم مباراة، رفض، "في مباراة"، انتهاء المهلة، إلغاء، فشل) — كان لا يرجع إلا عند الرفض

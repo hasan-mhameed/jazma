@@ -1174,8 +1174,8 @@ export async function resumeAudio() {
   process.on('unhandledRejection', onUR);
   let n = 0;
   const tmpDirs = [];
-  const world = async ({ allowMedia, allowCtx = allowMedia, policy = undefined, noActivationApi = false, withNotif = true, ctxDelay = 0 }) => {
-    const env = { allowMedia, allowCtx, plays: [], ctxs: [], tones: 0, warns: [], listeners: {}, active: false };
+  const world = async ({ allowMedia, allowCtx = allowMedia, policy = undefined, noActivationApi = false, withNotif = true, ctxDelay = 0, ios = false }) => {
+    const env = { allowMedia, allowCtx, ios, plays: [], ctxs: [], tones: 0, warns: [], listeners: {}, active: false };
     // لمسة: يعدّها المتصفح إذناً (click/mousedown/touchend/keydown عدا Escape) فيسمح بعدها — أو لا (touchstart، Escape)
     env.fire = (t, { gesture = true } = {}) => {
       if (gesture) { env.active = true; env.allowMedia = env.allowCtx = true; }
@@ -1185,7 +1185,9 @@ export async function resumeAudio() {
     };
     globalThis.document = { addEventListener(t, f) { (env.listeners[t] ||= []).push(f); }, removeEventListener(t, f) { env.listeners[t] = (env.listeners[t] || []).filter(x => x !== f); } };
     globalThis.Audio = class { constructor(src) { this.src = src; this.volume = 1; this.paused = true; }
-      play() { env.plays.push(this.src); if (env.allowMedia) { this.paused = false; return Promise.resolve(); }
+      // (مراجعة v38.5) ios: كـWebKit — أول play() لكل عنصر يجب أن يكون داخل اللمسة نفسها (لا بعدها في then/مؤقت)، ثم يبقى مسموحاً له
+      play() { env.plays.push(this.src);
+        if (env.ios ? (this._unlocked || env.transient) : env.allowMedia) { this._unlocked = true; this.paused = false; return Promise.resolve(); }
         const e = new Error('play() failed because the user didn\'t interact with the document first'); e.name = 'NotAllowedError'; return Promise.reject(e); }
       pause() { this.paused = true; } };
     class Ctx { constructor() { this.state = env.allowCtx && !ctxDelay ? 'running' : 'suspended'; this.currentTime = 0; this.destination = {}; this._pending = []; env.ctxs.push(this);
@@ -1239,8 +1241,8 @@ export async function resumeAudio() {
     {   // (ج) (مراجعة H1) على الجوال: touchstart أولاً — لا يعدّه المتصفح إذناً؛ وEscape كذلك: لا يستهلكان محاولة الموسيقى
       const e = await world({ allowMedia: false });
       e.am.tryUnlock(); e.am.startBackgroundMusic(); await tick(20);
-      e.fire('touchstart', { gesture: false }); e.fire('keydown', { gesture: false }); await tick(20);
-      r.ok(e.am.egyptianMusic.paused && e.ctxs.length === 0, '(ج) لمسة لا يعدّها المتصفح: لا موسيقى بعد، ولا سياق معلّق يُنشأ بتحذير');
+      e.fire('touchstart', { gesture: false }); e.fire('keydown', { gesture: false }); e.fire('touchend', { gesture: false }); await tick(20);
+      r.ok(e.am.egyptianMusic.paused && e.ctxs.length === 0, '(ج) لمسة لا يعدّها المتصفح (ومنها رفع الإصبع بعد سحب الشاشة): لا موسيقى بعد، ولا سياق معلّق يُنشأ بتحذير');
       e.fire('touchend'); e.fire('click'); await tick(20);
       e.am.playWin(); await tick(700);
       r.ok(!e.am.egyptianMusic.paused && e.tones > 0, `(ج) ثم النقرة الحقيقية: الموسيقى والأصوات تعمل (محاولات الموسيقى ${e.music()}، نغمات ${e.tones})`);
@@ -1283,6 +1285,13 @@ export async function resumeAudio() {
       e.fire('click'); await tick(20);
       e.am.playWin(); await tick(700);
       r.ok(e.ctxs.length === 2 && e.ctxs[0].state === 'closed' && e.ctxs[1].state === 'running' && e.tones > 0, `(ح) بلا userActivation: بعد الإغلاق أول لمسة تنشئ سياقاً يعمل (${e.ctxs.map(c => c.state)})`);
+    }
+    {   // (ط) (فحصك على آيفون 2026-12-19) Safari على iOS: نقرة اللوحة لا توصل click إلى document — touchend فقط
+      const e = await world({ allowMedia: false, ios: true });  // ios: play() خارج اللمسة يُمنع — كما على آيفون
+      e.am.tryUnlock(); e.am.startBackgroundMusic(); await tick(20);
+      e.fire('touchend'); await tick(20);                       // نقرة على اللوحة: لمس بلا click
+      e.am.playLineDraw(); await tick(300);
+      r.ok(!e.am.egyptianMusic.paused && e.tones > 0, `(ط) آيفون: نقرة اللوحة وحدها تشغّل الموسيقى والأصوات معاً (محاولات الموسيقى ${e.music()}، نغمات ${e.tones})`);
     }
     {   // (ز) الموسيقى أُوقفت قبل أول لمسة (انتهت المباراة): اللمسة لا تعيدها
       const e = await world({ allowMedia: false });
