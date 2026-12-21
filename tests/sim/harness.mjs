@@ -414,6 +414,8 @@ const STUBS = {
       if (R.me == null) return null;
       globalThis.__onEnd({ kind: 'elim', reason, silent: !!(opts && opts.silent), me: R.me, myRank: R.myRank, count: R.count, ranking: rk(R) });
       return { R, coins: Promise.resolve({ earned: 0, total: null }), recorded: Promise.resolve(null) }; }`,
+  // 2أ (قرار 2): نهاية المشاهدة تكشف أدوات اللاعبين (شريط الأدوات — عرض فقط)
+  'powersUI.js': `export const __inv = []; export function refreshInventory(cfg) { __inv.push(!!(cfg && cfg.spectator)); } export function initPowersUI() {}`,
   'firebase-app.js': `export function initializeApp() { return {}; } export function getApps() { return []; }`,
   'firebase-database.js': `const F = globalThis.__fdb; export const { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, query, orderByChild, orderByValue, limitToFirst, startAt, endAt, goOffline } = F;`,
 };
@@ -578,6 +580,15 @@ class Client {
         return kind === 'idle';
       },
       myName: () => client.name,
+      // 2أ (قرار 10-هـ): كما في main.js — إرسال دعوة وأنا أشاهد مباراة جارية يسأل أولاً (confirmAnswer: جواب السؤال)
+      confirmLeave: () => {
+        let watching = false;
+        try { watching = client.mods.og.matchPresence().state === 'watching' && !client.el('board').classList.contains('hidden'); } catch {}
+        if (!watching) return true;
+        client.confirmAsked = (client.confirmAsked || 0) + 1;
+        client.event('ASK', `دعوتك تُنهي مشاهدتك — ${client.confirmAnswer === false ? 'لا' : 'نعم'}`);
+        return client.confirmAnswer !== false;
+      },
       prepareInviterConfig: () => {
         const cfg = client.mods.config;
         cfg.rows = cfg.cols = 4; cfg.players = 2; cfg.online = true; cfg.onlinePlayerNum = 1;
@@ -628,7 +639,9 @@ class Client {
     if (this._exitP) return this._exitP;
     this.event('act', 'خروج للقائمة');
     this._exitP = (async () => {
-      await this.mods.og.leaveOnlineMatch();
+      // 👁️ المشاهد: كما في main.js — مغادرة المشاهدة وحدها (لا مسار اللاعبين: لا إشارة إنهاء ولا انسحاب)
+      if (this.mods.config.spectator) { try { await this.om.leaveSpectator(); } catch {} try { this.mods.pres.setMyPresence('online', 'خروج'); } catch {} }
+      else await this.mods.og.leaveOnlineMatch();
       const cfg = this.mods.config;
       cfg.online = false; cfg.multiPlayers = null; cfg.spectator = false;
       this.el('board').classList.add('hidden');

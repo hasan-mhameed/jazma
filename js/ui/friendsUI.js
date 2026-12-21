@@ -1,13 +1,13 @@
 // 📄 ui/friendsUI.js
 // قائمة الأصدقاء + البحث + الإجراءات
-import { watchPresence, PRESENCE_META, lastSeenText, displayState } from "../presence.js?v=1797640308";
+import { watchPresence, PRESENCE_META, lastSeenText, displayState, presenceCode } from "../presence.js?v=1797754039";
 import { searchUsers, sendFriendRequest, acceptFriendRequest,
          rejectFriendRequest, removeFriend,
-         listenFriendRequests, listenFriends, listenSentRequests, isMutualFriend, isRequestPending } from "../friends.js?v=1797640308";
-import { outgoingInvite, onInviteStateChange } from "./inviteUI.js?v=1797640308";
-import { asText, firstInitial, safeImageSrc } from "./safeText.js?v=1797640308";
-import { getCurrentUser } from "../auth.js?v=1797640308";
-import { showNotificationCard } from "./chatUI.js?v=1797640308";
+         listenFriendRequests, listenFriends, listenSentRequests, isMutualFriend, isRequestPending } from "../friends.js?v=1797754039";
+import { outgoingInvite, onInviteStateChange } from "./inviteUI.js?v=1797754039";
+import { asText, firstInitial, safeImageSrc } from "./safeText.js?v=1797754039";
+import { getCurrentUser } from "../auth.js?v=1797754039";
+import { showNotificationCard } from "./chatUI.js?v=1797754039";
 
 // زر "دعوة" يعكس حالة الدعوة الصادرة (v35.9): ⏳ للصديق المدعوّ ما دامت دعوته قائمة، ويرجع مع أي نهاية لها
 // (قبول ثم مباراة، رفض، "في مباراة"، انتهاء المهلة، إلغاء، فشل) — كان لا يرجع إلا عند الرفض
@@ -79,7 +79,7 @@ const confirmMutual = (k) => isMutualFriend(k)
 
 
 // onInviteFriend يُمرر من main.js لأن إطلاق اللعبة يحتاج config
-export function initFriendsUI({ onInviteFriend, onOpenChat }) {
+export function initFriendsUI({ onInviteFriend, onOpenChat, onWatchFriend = null }) {
   const friendsBtn         = document.getElementById("friends-btn");
   const friendsPanel       = document.getElementById("friends-panel");
   const closeFriendsBtn    = document.getElementById("close-friends-btn");
@@ -176,7 +176,7 @@ export function initFriendsUI({ onInviteFriend, onOpenChat }) {
     const actions = document.createElement("div");  actions.className = "friend-actions";
 
     // 🟢 مؤشّر الحضور + آخر ظهور (للأصدقاء فقط — يُتابَع حياً)
-    let presenceEl = null;
+    let presenceEl = null, paintPresence = null;
     if (type === "friend" && user.uid) {
       presenceEl = document.createElement("span");
       presenceEl.className = "friend-presence";
@@ -196,7 +196,18 @@ export function initFriendsUI({ onInviteFriend, onOpenChat }) {
         sub.textContent = (st === "offline")
           ? (lastSeenText(_lastPresence?.lastSeen) || meta.label)
           : meta.label;
+        // 2أ (2.3): في مباراة أونلاين أو يشاهد، ومعه كودها → "👁️ شاهد" / "👁️ شاهد معه". ضد الكمبيوتر أو محلياً: بلا كود
+        // فبلا زر (قرار 10-أ). ومن يلعب لا يُدعى (تُرفض تلقائياً) فزر "دعوة" يختفي له — ويبقى لمن يشاهد (قرار 4)
+        const code = (st === "playing" || st === "watching") ? presenceCode(_lastPresence) : null;
+        const watchBtn = card.querySelector(".btn-watch");
+        if (watchBtn) {
+          watchBtn.classList.toggle("hidden", !code);
+          watchBtn.dataset.code = code || "";
+          watchBtn.textContent = st === "watching" ? "👁️ شاهد معه" : "👁️ شاهد";
+        }
+        card.querySelector(".btn-invite")?.classList.toggle("hidden", st === "playing" && !!code);
       };
+      paintPresence = paint;
       const stopWatch = watchPresence(user.uid, (p) => { _lastPresence = p; paint(); });
       // تحديث دوري: "انقطاع مؤقت" تنتهي بعد المهلة، و"آخر ظهور" يتقادم
       const tick = setInterval(paint, 5000);
@@ -247,7 +258,7 @@ export function initFriendsUI({ onInviteFriend, onOpenChat }) {
       paint();
     }
     if (type === "request") { addAction("btn-accept", "✓ قبول"); addAction("btn-reject", "✕ رفض"); }
-    if (type === "friend")  { addAction("btn-invite", "🎮 دعوة"); addAction("btn-chat", "💬"); addAction("btn-remove", "حذف"); }
+    if (type === "friend")  { addAction("btn-watch hidden", "👁️ شاهد"); addAction("btn-invite", "🎮 دعوة"); addAction("btn-chat", "💬"); addAction("btn-remove", "حذف"); }
 
     if (presenceEl) card.append(presenceEl, avatar, name, actions);
     else card.append(avatar, name, actions);
@@ -286,6 +297,13 @@ export function initFriendsUI({ onInviteFriend, onOpenChat }) {
       // الحالة (⏳ ثم الرجوع) تأتي من الدعوة نفسها — لا من الزر
       inviteBtn.addEventListener("click", () => { onInviteFriend?.(user); });
     }
+    // 2أ (2.3): المشاهدة بنقرة — بالكود كما كان لحظة الرسم الأخير (ولو تغيّرت مباراته بعدها: "انتهت" أو مباراته الجديدة)
+    const watchBtn = card.querySelector(".btn-watch");
+    watchBtn?.addEventListener("click", () => {
+      const code = watchBtn.dataset.code;
+      if (code) onWatchFriend?.(user, code);
+    });
+    paintPresence?.();   // الأزرار موجودة الآن — حالة الحضور (وزر المشاهدة) كما وصلت
 
     return card;
   }

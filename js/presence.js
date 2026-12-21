@@ -1,6 +1,7 @@
 // 📄 presence.js
 // نظام الحضور: يحدّث حالة المستخدم على Firebase ويقرأ حالات الآخرين
-// الحالات: online (متصل) | playing (في مباراة) | away (انقطاع مؤقت) | offline (غير متصل)
+// الحالات: online (متصل) | playing (في مباراة) | watching (يشاهد مباراة — 2.2) | away (انقطاع مؤقت) | offline (غير متصل)
+// 2أ (2.3): ومع "في مباراة" و"يشاهد" كود المباراة (c) — يقرؤه أصدقائي وحدهم (قاعدة الحضور)، فيظهر عندهم زر "👁️ شاهد"
 //
 // v36.1 (الخطوة 1.14): الحالة تصحّح نفسها. كانت الصفحة تكتب حالتها عند تغيّرها فقط، فإن صارت القيمة في القاعدة
 // غير ما تعرضه الصفحة (أمر انقطاع قديم نفّذه الخادم بعد عودة الاتصال، أو صفحة/جهاز آخر بالحساب نفسه كتب فوقها،
@@ -9,12 +10,14 @@
 // وسجل تشخيص لآخر الأحداث يُطلب من الـconsole: JAZAM_PRESENCE()
 import { getDatabase, ref, onValue, onDisconnect, update, serverTimestamp }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser, onUserChange } from "./auth.js?v=1797640308";
+import { getCurrentUser, onUserChange } from "./auth.js?v=1797754039";
+import { isJoinableRoomCode } from "./core/roomCode.js?v=1797754039";
 
 const db = getDatabase();
 
 let _myUid = null;
 let _myState = "online";
+let _myCode = null;          // 2أ: كود المباراة التي ألعبها أو أشاهدها (مع playing/watching فقط)
 let _connUnsub = null;
 let _selfUnsub = null;       // متابعة حالتي كما في القاعدة (v36.1)
 let _connected = false;      // .info/connected — لا تصحيح بلا اتصال (والكتابة تنتظر العودة أصلاً)
@@ -51,7 +54,7 @@ function _origin(v) {
 function _describe(v) {
   if (v === undefined) return "لم تصل بعد";
   if (!v || typeof v.state !== "string") return "لا شيء";
-  return `${v.state} (${_origin(v)})`;
+  return `${v.state}${v.c ? " +كود" : ""} (${_origin(v)})`;   // الكود نفسه لا يُطبع (التقرير يُنسخ ويُرسل)
 }
 
 // ── تسجيل حضورنا ومتابعة الاتصال ────────────────────────────
@@ -109,7 +112,8 @@ function _startFor(uid) {
     _connected = c;
     if (!c) { _clearHeal(); return; } // غير متصل — Firebase سيكتب offline عبر onDisconnect
     // درس v29.8: onDisconnect يُستهلك بعد انطلاقه → نعيد تسجيله عند كل عودة اتصال
-    onDisconnect(myRef).update({ state: "offline", lastSeen: serverTimestamp(), by: _tag("offline") })
+    // 2أ: والكود يُمحى معه — لا يبقى عند أصدقائي زر "شاهد" لمباراة لم أعد فيها
+    onDisconnect(myRef).update({ state: "offline", lastSeen: serverTimestamp(), by: _tag("offline"), c: null })
       .catch((e) => _log("fail", `أمر الانقطاع: ${e?.code || e?.message || e}`));
     _write("اتصال");
   });
@@ -118,10 +122,11 @@ function _startFor(uid) {
 // كتابة حالتي الحالية (مع معرّف الصفحة)
 function _write(why) {
   if (!_myUid) return;
-  const state = _myState, t0 = Date.now(), id = ++_writeSeq;
+  const state = _myState, code = _myCode, t0 = Date.now(), id = ++_writeSeq;
   _inflight.set(id, t0);
-  _log("write", `${state} (${why})`);
-  update(ref(db, `users/${_myUid}/presence`), { state, lastSeen: serverTimestamp(), by: _tag(state) })
+  _log("write", `${state}${code ? " +كود" : ""} (${why})`);
+  // 2أ: الكود مع كل كتابة (أو لا شيء فيُمحى) — نسخة أقدم تكتب state وحدها فلا تمسّه
+  update(ref(db, `users/${_myUid}/presence`), { state, lastSeen: serverTimestamp(), by: _tag(state), c: code })
     .then(() => {
       const ms = Date.now() - t0;
       if (ms > 3000) _log("slow", `${state} أكّده الخادم بعد ${(ms / 1000).toFixed(1)}ث`);
@@ -137,19 +142,35 @@ function _write(why) {
 // بلا تغيير = بلا كتابة (v35.9): مزامنة الحضور مع المباراة تستدعيها كل ثانية. وعودة الاتصال يعيد
 // مستمع .info/connected أعلاه كتابة الحالة الحالية دائماً، وما يخالفها في القاعدة يصحَّح (v36.1)
 // why (اختياري): سبب التغيير لسجل التشخيص
-export function setMyPresence(state, why = "") {
+// code (2أ): كود المباراة مع "في مباراة" أو "يشاهد" فقط — والانتقال من مباراة لأخرى بالحالة نفسها يكتب الكود الجديد
+export function setMyPresence(state, why = "", code = null) {
   const next = state || "online";
-  if (next === _myState) return;
-  _log("set", `${_myState} → ${next}${why ? ` (${why})` : ""}${_myUid ? "" : " — قبل الدخول"}`);
+  const c = (next === "playing" || next === "watching") ? cleanCode(code) : null;
+  if (next === _myState && c === _myCode) return;
+  _log("set", `${_myState} → ${next}${c ? " +كود" : ""}${why ? ` (${why})` : ""}${_myUid ? "" : " — قبل الدخول"}`);
   _myState = next;
+  _myCode = c;
   if (!_myUid) return;
   _write("تغيّر");
+}
+
+// كود صالح للحضور (القاعدة: نص من 1 إلى 16 حرفاً) — وإلا لا شيء
+function cleanCode(code) {
+  return (typeof code === "string" && code.length >= 1 && code.length <= 16) ? code : null;
+}
+
+// 2أ: الكود الذي يُعرض عليه زر "شاهد" في بطاقة الصديق — مع "في مباراة" أو "يشاهد" فقط (لا نثق بكود بقي مع حالة أخرى:
+// نسخة أقدم كتبت "متصل" وحدها فبقي كود قديم)
+export function presenceCode(p) {
+  if (!p || (p.state !== "playing" && p.state !== "watching")) return null;
+  const c = cleanCode(p.c);
+  return c && isJoinableRoomCode(c) ? c : null;   // مراجعة الدفعة (L4): بصيغة رقم غرفة فقط — لا مسار مصنوع في القراءة
 }
 
 // ── التصحيح الذاتي (v36.1) ───────────────────────────────────
 // ترتيب الحالات حين تتنازع صفحتان بالحساب نفسه: الأعلى يبقى (في مباراة > متصل > انقطاع مؤقت > غير متصل)،
 // فلا تتعاركان على القيمة — والأدنى لا يكتب فوق الأعلى إلا عند تغيّر حالته هو
-const RANK = { offline: 0, away: 1, online: 2, playing: 3 };
+const RANK = { offline: 0, away: 1, online: 2, watching: 3, playing: 4 };
 const HEAL_MS = 1500;          // مهلة قبل التصحيح: كتابة في الطريق أو قيمة متأخرة تصل أولاً
 const HEAL_MAX_MS = 60000;     // أقصى تباعد بين تصحيحات متتالية
 const HEAL_QUIET_MS = 120000;  // بلا تصحيح دقيقتين → يعود سريعاً
@@ -157,7 +178,7 @@ let _healTimer = null, _heals = 0, _lastHealAt = 0;
 
 function _needsHeal(v) {
   if (!v || typeof v.state !== "string") return true;          // مُسحت أو ناقصة
-  if (v.state === _myState) return false;
+  if (v.state === _myState) return (cleanCode(v.c) ?? null) !== _myCode;   // 2أ: والكود كما كتبناه
   if (v.state === "offline") return true;                        // أمر انقطاع قديم نُفّذ بعد عودتنا، أو صفحة أخرى أُغلقت
   if (v.by === _tag(v.state)) return true;                       // كتابة لنا قديمة أو مرفوضة (كتراجع "في مباراة" ← "متصل")
   return (RANK[_myState] ?? 0) > (RANK[v.state] ?? 0);          // صفحة أخرى بحالة أدنى
@@ -257,6 +278,7 @@ export function displayState(p) {
 export const PRESENCE_META = {
   online:  { dot: "🟢", label: "متصل" },
   playing: { dot: "🔵", label: "في مباراة" },
+  watching: { dot: "👁️", label: "يشاهد مباراة" },
   away:    { dot: "🟡", label: "انقطاع مؤقت" },
   offline: { dot: "⚫", label: "غير متصل" },
 };

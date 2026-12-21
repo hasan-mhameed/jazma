@@ -1,10 +1,10 @@
 // 📄 ui/powersUI.js
 // شريط المخزون — يعرض قدرات اللاعب الحالي + التفعيل
 
-import { POWERS, getInventory } from "../core/powers.js?v=1797640308";
-import { state } from "../core/state.js?v=1797640308";
-import { getPowerIcon } from "./powerIcons.js?v=1797640308";
-import { esc } from "./safeText.js?v=1797640308";
+import { POWERS, getInventory } from "../core/powers.js?v=1797754039";
+import { state } from "../core/state.js?v=1797754039";
+import { getPowerIcon } from "./powerIcons.js?v=1797754039";
+import { esc } from "./safeText.js?v=1797754039";
 
 let _onActivate = null;
 let _onBuy = null;
@@ -18,9 +18,16 @@ export function initPowersUI({ onActivate, onBuy }) {
 // تحديث الشريط حسب قدرات اللاعب الحالي
 // 👁️ عرض أدوات كل اللاعبين للمشاهد — معلومة تحليلية لا قدرات
 // (وضوح متساوٍ للجميع + غير قابلة للنقر + اسم كل لاعب فوق أدواته)
+// 2أ (قرارك 2026-12-20 — قرار 2 في تصميم المرحلة 2): المشاهد لا يعرف عن أدوات أي لاعب أكثر مما يعرفه خصمه —
+// والخصم لا يرى أدوات خصمه، فأثناء المباراة لا قائمة (يرى استعمالها على اللوحة كالجميع)، وبعد نهايتها تُكشف كلها.
+// (صديقٌ يشاهد كان يستطيع إخبار اللاعب بأدوات خصمه — وزر "شاهد" في قائمة الأصدقاء يجعل المشاهدة بنقرة)
 function renderSpectatorInventory(cfg, bar) {
-  bar.innerHTML = '<span class="inv-label">👁️ أدوات اللاعبين</span>';
   bar.classList.add('spectator-inv');
+  if (!state.gameFinished) {
+    bar.innerHTML = '<span class="inv-label">👁️ أدوات اللاعبين تُكشف بعد نهاية المباراة</span>';
+    return;
+  }
+  bar.innerHTML = '<span class="inv-label">👁️ أدوات اللاعبين</span>';
 
   const nums = cfg.multiPlayers
     ? Object.values(cfg.multiPlayers).map(p => p?.num).filter(n => typeof n === 'number').sort((a,b)=>a-b)
@@ -134,7 +141,7 @@ function addGuideButton(bar) {
   btn.textContent = '؟';
   btn.title = 'دليل الأدوات';
   btn.addEventListener('click', () => {
-    import('./guideUI.js?v=1797640308').then(m => m.openGuide());
+    import('./guideUI.js?v=1797754039').then(m => m.openGuide());
   });
   bar.appendChild(btn);
 }

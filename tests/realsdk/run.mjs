@@ -1736,6 +1736,56 @@ async function sessionTakeoverReal() {
   }
 }
 
+// ── 2أ (المرحلة 2): كود المباراة في الحضور بالحزمة الحقيقية فوق القواعد المنشورة — يُكتب مع "يشاهد" و"في مباراة"، ويتبدّل
+// مع مباراة أخرى بالحالة نفسها، ويمحوه أمر الانقطاع عند الخادم، ويعود مع عودة الاتصال، ويُمحى مع "متصل"؛ والصديق يقرؤه ──
+async function presenceCodeReal() {
+  const r = suite('2أ: كود المباراة في الحضور (presence.js الحقيقي) — مع "يشاهد"/"في مباراة" فقط، يتبدّل، ويمحوه أمر الانقطاع، ويعود بعد العودة، والصديق يقرؤه — بلا رفض');
+  const S = new FakeRTDB(); const port = await S.listen();
+  const info = console.info; console.info = () => {};
+  const mods = [];
+  try {
+    const load = async (dev, uid) => { const m = await import(pathToFileURL(genPresence(dev, port, uid)).href); mods.push(m); return m; };
+    S.setAt('users/uA/friends/uF', { uid: 'uF', name: 'صديق' });
+    const F = await load('cF', 'uF'); F.__setUser({ uid: 'uF' }); F.initPresence();
+    const seen = []; F.watchPresence('uA', p => seen.push({ s: p.state, c: p.c ?? null, code: F.presenceCode(p) }));
+    const A = await load('cA', 'uA'); A.__setUser({ uid: 'uA' }); A.initPresence();
+    await wait(500);
+    const P = () => S.getAt('users/uA/presence') || {};
+    // ما تثق به بطاقة الصديق: كود مع "في مباراة" أو "يشاهد" فقط، وبطول تقبله القاعدة
+    r.ok(F.presenceCode({ state: 'online', c: 'K7Q4M3XP' }) == null && F.presenceCode({ state: 'offline', c: 'K7Q4M3XP' }) == null
+      && F.presenceCode({ state: 'watching', c: 'K7Q4M3XP' }) === 'K7Q4M3XP' && F.presenceCode({ state: 'playing', c: 'K7Q4M3XP' }) === 'K7Q4M3XP'
+      && F.presenceCode({ state: 'playing', c: 'x'.repeat(17) }) == null && F.presenceCode(null) == null
+      && F.presenceCode({ state: 'watching', c: 'a/../b' }) == null && F.presenceCode({ state: 'watching', c: 'k7q4m3xp' }) == null
+      && F.presenceCode({ state: 'watching', c: '123456' }) === '123456',
+      'presenceCode: كود بقي مع "متصل" أو "غير متصل" (نسخة أقدم) يُوثق به، أو كود أطول من 16 أو بغير صيغة رقم الغرفة (مسار مصنوع)');
+    const d0 = S.denied.length;
+    A.setMyPresence('watching', 'فحص', 'K7Q4M3XP'); await wait(300);
+    r.ok(P().state === 'watching' && P().c === 'K7Q4M3XP', `"يشاهد" مع الكود عند الخادم (${JSON.stringify(P())})`);
+    r.ok(seen.at(-1)?.code === 'K7Q4M3XP', `الصديق قرأ الكود (زر "شاهد معه") (${JSON.stringify(seen.at(-1))})`);
+    A.setMyPresence('watching', 'فحص', 'ZZZZ2222'); await wait(300);
+    r.ok(P().c === 'ZZZZ2222' && seen.at(-1)?.code === 'ZZZZ2222', `مباراة أخرى بالحالة نفسها: الكود تبدّل (${P().c})`);
+    // صفحة أخرى (أو نسخة أقدم) كتبت فوقه: كوداً قديماً بالحالة نفسها، ثم "متصل" بحالة أدنى — يصحّحه التصحيح الذاتي
+    S.setAt('users/uA/presence/c', 'OLDCODE1'); S.broadcast('users/uA/presence/c');
+    await wait(2500);
+    r.ok(P().state === 'watching' && P().c === 'ZZZZ2222', `كود قديم كُتب فوقه بالحالة نفسها: صُحّح (${JSON.stringify(P())})`);
+    S.setAt('users/uA/presence', { state: 'online', lastSeen: Date.now(), by: 'other999:online' }); S.broadcast('users/uA/presence');
+    await wait(6500);   // التصحيح الثاني بعد 5 ثوانٍ (تباعد متزايد — لا عاصفة كتابات)
+    r.ok(P().state === 'watching' && P().c === 'ZZZZ2222', `صفحة أخرى بحالة أدنى ("متصل") كتبت فوقه: "يشاهد" أعلى فصُحّح (${JSON.stringify(P())})`);
+    A.setMyPresence('playing', 'فحص', 'x'.repeat(17)); await wait(300);
+    r.ok(P().state === 'playing' && P().c == null, `كود لا تقبله القاعدة: "في مباراة" بلا كود (لا رفض) (${JSON.stringify(P())})`);
+    A.setMyPresence('playing', 'فحص', 'K7Q4M3XP'); await wait(300);
+    A.__off(); await wait(400);
+    r.ok(P().state === 'offline' && P().c == null, `انقطع: أمر الانقطاع عند الخادم "غير متصل" ومحا الكود (${JSON.stringify(P())})`);
+    r.ok(seen.at(-1)?.code == null, 'والصديق لم يعد يرى زر المشاهدة');
+    A.__on(); await wait(1200);
+    r.ok(P().state === 'playing' && P().c === 'K7Q4M3XP', `عاد: كتب حالته وكوده من جديد (${JSON.stringify(P())})`);
+    A.setMyPresence('online', 'فحص'); await wait(300);
+    r.ok(P().state === 'online' && P().c == null && seen.at(-1)?.code == null, `"متصل": الكود مُحي (${JSON.stringify(P())})`);
+    const denied = S.denied.slice(d0);
+    r.ok(denied.length === 0, 'لا رفض' + (denied[0] ? `: ${JSON.stringify(denied[0])}` : ''));
+  } finally { console.info = info; for (const m of mods) { try { m.__off(); } catch {} } S.close(); }
+}
+
 const all = [offlineExitThenReconnect, blipDuringWithdraw, onlineExit, creatorStamp, timeoutDuringBlip,
   secondExitClick, dropBeforeStartAcks, quietLeaveDuringDrop, spectatorLeaveDuringDrop,
   duoTwoJoiners, duoHostCancelAlone, duoCancelAfterJoin, duoCancelJoinSimultaneous, duoCancelOffline,
@@ -1743,7 +1793,7 @@ const all = [offlineExitThenReconnect, blipDuringWithdraw, onlineExit, creatorSt
   duoCancelThenClose, duoJoinAckLost, duoCodeJoinAckLost, duoCreateBlip, duoAbortRetried, duoCancelDuringReopen,
   duoHostBlipRestores, duoRestoreKeepsGuestOut, duoEvictedGuestOp, duoOrphanNodeRestores, duoCancelStrayFinished,
   inviteConditionalRemovals, registrationProfile, friendsRealRules, presenceHealsReal, mixedVersions, twoTabAccept,
-  chatRealRules, chatLastReadReal, roomCodeCollisionReal, lobbyRacesReal, friendsCodeFirstReal, friendsClockSkewReal, gameplayWritesReal, presenceWritesReal, beatDeniedNoLoop, ownResultUnconfirmed, sessionTakeoverReal, numbersRealC4, profileSyncRaceReal, dailyLostAckReal, friendLostAckReal, roomIndexReal, roomCleanSkewReal];
+  chatRealRules, chatLastReadReal, roomCodeCollisionReal, lobbyRacesReal, friendsCodeFirstReal, friendsClockSkewReal, gameplayWritesReal, presenceWritesReal, beatDeniedNoLoop, ownResultUnconfirmed, sessionTakeoverReal, numbersRealC4, profileSyncRaceReal, dailyLostAckReal, friendLostAckReal, roomIndexReal, roomCleanSkewReal, presenceCodeReal];
 // ONLY=اسم1,اسم2 npm test — تشغيل فحوص بعينها (للتطوير وفحص الطفرات)
 const pick = process.env.ONLY ? all.filter(f => process.env.ONLY.split(',').includes(f.name)) : all;
 console.log('\n🔬 firebase.js بحزمة Firebase الحقيقية');

@@ -143,6 +143,8 @@ export function genPresence(dev, port, uid, { src = null } = {}) {
     `export function __setUser(u) { cur = u; for (const cb of [...ls]) cb(u); }\n`);
   rep(/from "https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-database\.js"/, 'from "firebase/database"');
   rep(/from "\.\/auth\.js(\?v=\d+)?"/, `from "./${authMod}"`);
+  // 2أ: presence.js يستورد صيغة رقم الغرفة (نسخ أقدم مثبّتة للفحص لا تستورده)
+  s = s.replace(/from "\.\/core\/roomCode\.js(\?v=\d+)?"/, `from ${JSON.stringify(pathToFileURL(path.join(PROJECT, 'js/core/roomCode.js')).href)}`);
   rep(/const db = getDatabase\(\);/,
     `import { initializeApp as __initApp } from "firebase/app";\n` +
     `import { connectDatabaseEmulator, goOffline as __gOff, goOnline as __gOn } from "firebase/database";\n` +

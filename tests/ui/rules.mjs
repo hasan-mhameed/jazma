@@ -1338,4 +1338,64 @@ export function rules36b() {
   return r;
 }
 
-export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics, rules36, rules36Review, rules36b];
+// ── 2أ (المرحلة 2 — الأصدقاء): حالة "يشاهد" وكود المباراة في الحضور، ولا يشاهد اللاعب مباراته من حسابه ──
+export function rules2a() {
+  const r = checker('2أ: الحضور يقبل "يشاهد" وكود المباراة (نص 1..16) يقرؤه الأصدقاء وحدهم، ونسخة أقدم تكتب حالتها كما كانت؛ ولا يسجّل لاعبٌ نفسه مشاهداً لمباراته');
+  let NEW;
+  try { NEW = load(RULES_FILE); } catch (e) { r.ok(false, 'database.rules.json: ' + e.message); return r; }
+  const NOW = 1_900_000_000_000;
+  const SV = { '.sv': 'timestamp' };
+  const T = (uid, writes, root) => checkWrite(NEW, writes, { uid, root, now: NOW }).ok;
+  const R = (uid, p, root) => canRead(NEW, p, { uid, root, now: NOW });
+  const users = {
+    A: { name: 'أ', friends: { B: { uid: 'B', name: 'ب' } }, session: sessOf('A') },
+    B: { name: 'ب', friends: { A: { uid: 'A', name: 'أ' } }, session: sessOf('B') },
+    V: { name: 'غريب', session: sessOf('V') },
+  };
+  const base = { users };
+  // ── الحضور: كما يكتبه الكود الجديد (update بالحقول، والكود أو null) ──
+  const pres = (state, c) => [['users/A/presence/state', state], ['users/A/presence/lastSeen', SV], ['users/A/presence/by', 'pg01:' + state], ['users/A/presence/c', c]];
+  r.ok(T('A', pres('watching', 'K7Q4M3XP'), base) && T('A', pres('playing', 'K7Q4M3XP'), base), '"يشاهد" أو "في مباراة" مع كود المباراة رُفض');
+  r.ok(T('A', pres('online', null), base) && T('A', pres('playing', null), base) && T('A', pres('offline', null), base),
+    'حالة بلا كود (المحو بـnull كما يكتبه الكود الجديد) رُفضت');
+  r.ok(T('A', [['users/A/presence/state', 'online'], ['users/A/presence/lastSeen', SV], ['users/A/presence/by', 'old1:online']], base),
+    'نسخة أقدم تكتب حالتها بلا حقل الكود رُفضت');
+  r.ok(T('A', [['users/A/presence', { state: 'offline', lastSeen: SV, by: 'pg01:offline', c: null }]], base) || T('A', [['users/A/presence/state', 'offline'], ['users/A/presence/lastSeen', SV], ['users/A/presence/by', 'pg01:offline'], ['users/A/presence/c', null]], base),
+    'أمر الانقطاع (غير متصل ويمحو الكود) رُفض');
+  r.ok(!T('A', pres('watching', 'x'.repeat(17)), base) && !T('A', pres('watching', ''), base) && !T('A', pres('watching', 12345678), base)
+    && !T('A', pres('watching', { code: 'K7Q4' }), base),
+    'كود أطول من 16، أو فارغ، أو ليس نصاً — قُبل');
+  r.ok(!T('A', pres('spying', null), base) && !T('A', pres('Watching', null), base), 'حالة مجهولة قُبلت');
+  r.ok(!T('B', [['users/A/presence/c', 'K7Q4M3XP']], base) && !T('V', [['users/A/presence/state', 'watching']], base) && !T(null, [['users/A/presence/c', 'K7Q4M3XP']], base),
+    'غيري (صديق أو غريب أو زائر) كتب في حضوري');
+  const withC = JSON.parse(JSON.stringify(base)); withC.users.A.presence = { state: 'watching', lastSeen: NOW - 1000, by: 'pg01:watching', c: 'K7Q4M3XP' };
+  r.ok(R('B', 'users/A/presence', withC) && R('B', 'users/A/presence/c', withC), 'الصديق لا يقرأ كود مباراة صديقه');
+  r.ok(!R('V', 'users/A/presence', withC) && !R('V', 'users/A/presence/c', withC) && !R(null, 'users/A/presence/c', withC), 'الغريب أو الزائر قرأ الكود من الحضور');
+  // ── المشاهدون: لا يسجّل لاعبٌ في الغرفة نفسه مشاهداً (ثنائي p1uid/p2uid، جماعي players وstartedWith) ──
+  const rooms = {
+    D1: { cfg: { rows: 4, cols: 4 }, status: 'playing', p1name: 'أ', p1uid: 'A', p2name: 'ب', p2uid: 'B', createdAt: NOW - 60_000, public: false, pv: PV, p2pv: PV,
+      move: { key: '', by: 0, seq: 0 }, turn: 1 },
+    M1: { cfg: { rows: 4, cols: 4 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'A', pv: PV, createdAt: NOW - 60_000, turn: 1,
+      move: { key: '', by: 0, seq: 0 }, playerCount: 2, startedWith: { A: 1, B: 2, C: 3 },
+      players: { A: { name: 'a', num: 1, active: true }, B: { name: 'b', num: 2, active: false, pv: PV } } },
+  };
+  const R2 = { users: { ...users, C: { name: 'ج', session: sessOf('C') } }, rooms };
+  const spec = (room, uid) => [[`rooms/${room}/spectators/${uid}/name`, 'م'], [`rooms/${room}/spectators/${uid}/at`, SV]];
+  r.ok(T('V', spec('D1', 'V'), R2) && T('V', spec('M1', 'V'), R2), 'مشاهد ليس لاعباً (ثنائي أو جماعي) رُفض');
+  r.ok(!T('A', spec('D1', 'A'), R2) && !T('B', spec('D1', 'B'), R2), 'لاعب في مباراة ثنائية سجّل نفسه مشاهداً لها');
+  r.ok(!T('A', spec('M1', 'A'), R2) && !T('B', spec('M1', 'B'), R2), 'لاعب في مباراة جماعية (حاضر، أو خرج ومقعده باقٍ) سجّل نفسه مشاهداً لها');
+  r.ok(!T('C', spec('M1', 'C'), R2), 'لاعب بدأ المباراة الجماعية وأُزيل مقعده (startedWith) سجّل نفسه مشاهداً لها');
+  // لوبي جماعي (لم تبدأ — لا startedWith): الجالس فيه لا يسجّل نفسه مشاهداً
+  const R4 = JSON.parse(JSON.stringify(R2));
+  R4.rooms.L1 = { cfg: { rows: 4, cols: 4 }, status: 'lobby', multi: true, maxPlayers: 3, hostUid: 'A', pv: PV, createdAt: NOW - 60_000, turn: 1,
+    move: { key: '', by: 0, seq: 0 }, playerCount: 1, players: { A: { name: 'a', num: 1, active: true } } };
+  r.ok(!T('A', spec('L1', 'A'), R4) && T('V', spec('L1', 'V'), R4), 'الجالس في لوبي جماعي سجّل نفسه مشاهداً له (أو رُفض غريب)');
+  const R3 = JSON.parse(JSON.stringify(R2)); R3.rooms.D1.spectators = { A: { name: 'م', at: NOW - 5000 } };
+  r.ok(T('A', [['rooms/D1/spectators/A', null]], R3), 'محو خانة مشاهدتي (بقايا قديمة أو أمر انقطاع) رُفض لأني لاعب');
+  // (مراجعة الدفعة L1) خانة مشاهد قديمة لمن صار لاعباً لا توقف كتابة الغرفة كلها (معاملات الإلغاء والإعادة والبدء)
+  const whole = JSON.parse(JSON.stringify(R3.rooms.D1));
+  r.ok(T('A', [['rooms/D1', whole]], R3) && T('B', [['rooms/D1', whole]], R3), 'كتابة الغرفة كلها (كما هي) رُفضت بسبب خانة مشاهد قديمة لأحد لاعبيها');
+  return r;
+}
+
+export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics, rules36, rules36Review, rules36b, rules2a];

@@ -1312,9 +1312,237 @@ export async function resumeAudio() {
   return r;
 }
 
+// ── 2أ (المرحلة 2 — الأصدقاء): زر "👁️ شاهد" في بطاقة الصديق — اللعبة كاملة فوق القواعد المنشورة ──
+// في مباراة أونلاين ومعه كودها: "شاهد" (ودعوة مخفية — تُرفض تلقائياً)؛ يشاهد: "شاهد معه" ودعوة؛ ضد الكمبيوتر (بلا كود) أو "متصل"
+// ومعه كود قديم: بلا زر. النقرة: مشاهدة حقيقية (حضوري "يشاهد" بكودها، وخانتي في الغرفة، وأدوات اللاعبين مخفية حتى النهاية)،
+// والخروج يمحو الكود؛ ومباراة انتهت قبل النقرة: إشعار ورجوع للقائمة بلا خانة مشاهد
+export async function friendWatch() {
+  const r = checker('2أ: زر "👁️ شاهد" عند الصديق — يظهر مع "في مباراة" أونلاين أو "يشاهد" ومعه الكود فقط، والنقرة مشاهدة حقيقية (يشاهد + الكود، وأدوات اللاعبين مخفية حتى النهاية)، ومباراة انتهت: إشعار ورجوع');
+  const T = Date.now();
+  const fr = (uid, name, presence) => [`users/${uid}`, { uid, name, friends: { me: { uid: 'me', name: 'أنا' } }, presence }];
+  const data = Object.fromEntries([
+    ['users/me', { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' }, c: { uid: 'c', name: 'كريم' }, d: { uid: 'd', name: 'داني' }, e: { uid: 'e', name: 'عمر' } } }],
+    fr('b', 'باسل', { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' }),
+    fr('c', 'كريم', { state: 'watching', lastSeen: T, by: 'p2:watching', c: 'FFFF2222' }),
+    fr('d', 'داني', { state: 'playing', lastSeen: T, by: 'p3:playing' }),
+    fr('e', 'عمر', { state: 'online', lastSeen: T, by: 'p4:online', c: 'K7Q4M3XP' }),
+    ['users/x', { uid: 'x', name: 'خصم' }],
+    ['rooms/K7Q4M3XP', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
+      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
+      clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
+    ['rooms/K7Q4M3XP/moves/0000', { key: '0,0-0,1', by: 1, nextTurn: 2, seq: T - 9000, s: 'bpage001' }],
+    ['rooms/FFFF2222', { cfg: { rows: 3, cols: 3 }, status: 'finished', p1name: 'ف', p1uid: 'f1', p2name: 'غ', p2uid: 'g1', createdAt: T - 90_000, pv: 37, p2pv: 37,
+      move: { key: '', by: 0, seq: 0 }, turn: 1 }],
+  ]);
+  const H = await bootApp({ data });
+  try {
+    const shown = el => !!el && !el.classList.contains('hidden');
+    const btns = name => ({ watch: cardOf(H, name)?.querySelector('.btn-watch'), invite: cardOf(H, name)?.querySelector('.btn-invite') });
+    $(H, 'friends-btn').click();
+    await H.settle(0, 10);
+    let b = btns('باسل');
+    r.ok(shown(b.watch) && b.watch.textContent === '👁️ شاهد' && !shown(b.invite), `في مباراة أونلاين بكودها: "شاهد" ظاهر والدعوة مخفية (${shown(b.watch)} "${b.watch?.textContent}" دعوة ${shown(b.invite)})`);
+    const c = btns('كريم');
+    r.ok(shown(c.watch) && c.watch.textContent === '👁️ شاهد معه' && shown(c.invite), `يشاهد: "شاهد معه" والدعوة ظاهران (${shown(c.watch)} "${c.watch?.textContent}" دعوة ${shown(c.invite)})`);
+    const d = btns('داني'), e = btns('عمر');
+    r.ok(!shown(d.watch) && shown(d.invite), 'في مباراة بلا كود (ضد الكمبيوتر أو محلياً): بلا زر مشاهدة');
+    r.ok(!shown(e.watch) && shown(e.invite), '"متصل" ومعه كود قديم (نسخة أقدم كتبت حالتها وحدها): بلا زر مشاهدة');
+    // الحالة تتغيّر حيّاً: باسل أنهى مباراته
+    H.fb.set('users/b/presence', { state: 'online', lastSeen: T + 1, by: 'p1:online' }); await H.settle(0, 10);
+    b = btns('باسل');
+    r.ok(!shown(b.watch) && shown(b.invite), 'انتهت مباراة باسل: الزر اختفى والدعوة عادت');
+    H.fb.set('users/b/presence', { state: 'playing', lastSeen: T + 2, by: 'p1:playing', c: 'K7Q4M3XP' }); await H.settle(0, 10);
+    b = btns('باسل');
+    r.ok(shown(b.watch), 'مباراة جديدة: الزر عاد');
+    // النقرة: مشاهدة حقيقية
+    b.watch.click();
+    await H.settle(0, 80);
+    const pres = H.fb.get('users/me/presence') || {};
+    r.ok(shown($(H, 'board')) && $(H, 'friends-panel').classList.contains('hidden') && $(H, 'setup-screen').classList.contains('hidden'),
+      `النقرة فتحت المباراة (اللوحة ${shown($(H, 'board'))}، القائمة مخفية)${errText(H)}`);
+    r.ok(pres.state === 'watching' && pres.c === 'K7Q4M3XP', `حضوري "يشاهد" مع كودها (${pres.state} ${pres.c})`);
+    r.ok(H.fb.get('rooms/K7Q4M3XP/spectators/me') != null, 'خانتي في الغرفة (العدّاد)');
+    const inv = $(H, 'inventory-bar')?.textContent || '';
+    r.ok(/تُكشف بعد نهاية المباراة/.test(inv) && !/inv-slot/.test($(H, 'inventory-bar')?.innerHTML || ''), `أدوات اللاعبين مخفية أثناء المباراة (قرار 2): "${inv.slice(0, 60)}"`);
+    await H.settle(50, 30);   // المشاهد يكمل التجهيز (السجل ثم الرسم) قبل أن يتابع النهاية
+    // الخصم انسحب: المشاهدة تنتهي — أدوات اللاعبين تُكشف، وحضوري "متصل" بلا كود (لا "في مباراة" — مراجعة التصميم M8)
+    H.fb.set('rooms/K7Q4M3XP/result', { reason: 'resign', by: 2, loser: 2, winner: 1, at: T, s: 'xpage001' });
+    H.fb.set('rooms/K7Q4M3XP/status', 'finished');
+    await H.settle(0, 40);
+    const inv2 = $(H, 'inventory-bar')?.textContent || '';
+    r.ok(/👁️ أدوات اللاعبين/.test(inv2) && !/تُكشف/.test(inv2), `انتهت: أدوات اللاعبين تُكشف ("${inv2.slice(0, 60)}")`);
+    const pEnd = H.fb.get('users/me/presence') || {};
+    r.ok(pEnd.state === 'online' && pEnd.c == null && shown($(H, 'board')), `انتهت واللوحة ظاهرة: "متصل" بلا كود (${pEnd.state} ${pEnd.c})`);
+    // الخروج: "متصل" والكود مُحي، وخانتي مُحيت
+    $(H, 'restart').click();
+    await H.settle(0, 40);
+    const p2 = H.fb.get('users/me/presence') || {};
+    r.ok(p2.state === 'online' && p2.c == null, `خرجت: "متصل" والكود مُحي (${p2.state} ${p2.c})`);
+    r.ok(H.fb.get('rooms/K7Q4M3XP/spectators/me') == null, 'وخانتي في الغرفة مُحيت');
+    // "شاهد معه" لمباراة انتهت قبل النقرة: إشعار ورجوع، بلا خانة
+    $(H, 'friends-btn').click(); await H.settle(0, 10);
+    btns('كريم').watch.click();
+    await H.settle(0, 60);
+    const toast = H.doc.getElementById('shop-toast')?.textContent || '';
+    r.ok(/تعذّرت مشاهدة مباراة كريم/.test(toast) && /انتهت/.test(toast), `مباراة انتهت: الإشعار ("${toast}")`);
+    r.ok(shown($(H, 'setup-screen')) && !shown($(H, 'online-screen')), 'ورجع للقائمة الرئيسية');
+    r.ok(H.fb.get('rooms/FFFF2222/spectators/me') == null, 'ولا خانة مشاهد في المنتهية');
+    const p3 = H.fb.get('users/me/presence') || {};
+    r.ok(p3.state === 'online' && p3.c == null, `وحضوري "متصل" بلا كود (${p3.state} ${p3.c})`);
+    // (مراجعة الدفعة L2) أنا أنتظر في غرفتي الخاصة، ونقرتُ "شاهد معه" لمباراة انتهت: غرفتي تبقى تنتظر (لا تُلغى قبل فحص الهدف)
+    [...H.doc.querySelectorAll('#mode-cards .mode-card')].find(x => x.textContent.includes('أونلاين'))?.click();
+    await H.settle(0, 10);
+    $(H, 'player-name-input').value = 'أنا';
+    $(H, 'create-room-btn').click();
+    await H.settle(0, 40);
+    const myRoom = Object.entries(H.fb.get('rooms') || {}).find(([, v]) => v && v.p1uid === 'me' && v.status === 'waiting');
+    r.ok(!!myRoom && shown($(H, 'online-step-lobby')), `أنتظر في غرفتي الخاصة${errText(H)}`);
+    btns('كريم').watch.click();
+    await H.settle(0, 40);
+    const t2 = H.doc.getElementById('shop-toast')?.textContent || '';
+    r.ok(/انتهت/.test(t2) && myRoom && H.fb.get(`rooms/${myRoom[0]}/status`) === 'waiting' && shown($(H, 'online-step-lobby')),
+      `مباراة انتهت والهدف غير صالح: غرفتي بقيت تنتظر ("${t2}"، ${myRoom && H.fb.get(`rooms/${myRoom[0]}/status`)})`);
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
+// ── 2أ (قرار 10-هـ): دعوتي (من المحادثة) وأنا أشاهد مباراة جارية تسأل أولاً — "لا" تُبقيني أشاهد، و"نعم" تُنهي المشاهدة وتُرسلها ──
+export async function inviteWhileWatchingUI() {
+  const r = checker('2أ: دعوة صديق وأنا أشاهد — سؤال "دعوتك تُنهي مشاهدتك؟" أولاً: لا = أبقى أشاهد بلا دعوة، نعم = تنتهي المشاهدة وتُرسل الدعوة');
+  const T = Date.now();
+  const fr = (uid, name, presence) => [`users/${uid}`, { uid, name, friends: { me: { uid: 'me', name: 'أنا' } }, presence }];
+  const data = Object.fromEntries([
+    ['users/me', { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' }, c: { uid: 'c', name: 'كريم' } } }],
+    fr('b', 'باسل', { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' }),
+    fr('c', 'كريم', { state: 'online', lastSeen: T, by: 'p2:online' }),
+    ['users/x', { uid: 'x', name: 'خصم' }],
+    ['rooms/K7Q4M3XP', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
+      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
+      clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
+  ]);
+  const H = await bootApp({ data });
+  try {
+    $(H, 'friends-btn').click(); await H.settle(0, 10);
+    cardOf(H, 'باسل')?.querySelector('.btn-watch')?.click();
+    await H.settle(50, 20);
+    r.ok((H.fb.get('users/me/presence') || {}).state === 'watching', `أشاهد مباراة باسل${errText(H)}`);
+    let asked = 0;
+    H.win.confirm = () => { asked++; return false; };
+    H.doc.dispatchEvent(new H.win.CustomEvent('chat:invite', { detail: { uid: 'c', name: 'كريم' } }));
+    await H.settle(0, 30);
+    r.ok(asked === 1 && H.fb.get('invites/c') == null && (H.fb.get('users/me/presence') || {}).state === 'watching' && H.fb.get('rooms/K7Q4M3XP/spectators/me') != null,
+      `"لا": سُئلت (${asked}) ولم تُرسَل الدعوة وبقيت أشاهد`);
+    H.win.confirm = () => { asked++; return true; };
+    H.doc.dispatchEvent(new H.win.CustomEvent('chat:invite', { detail: { uid: 'c', name: 'كريم' } }));
+    await H.settle(0, 60);
+    const inv = H.fb.get('invites/c');
+    r.ok(asked === 2 && inv?.fromUid === 'me' && H.fb.get('rooms/K7Q4M3XP/spectators/me') == null && (H.fb.get('users/me/presence') || {}).state !== 'watching',
+      `"نعم": انتهت المشاهدة وأُرسلت الدعوة (سُئلت ${asked}، دعوة ${!!inv}، حضوري ${(H.fb.get('users/me/presence') || {}).state})`);
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
+// ── 2أ (مراجعة الدفعة H2): "شاهد" ثم "قبول" دعوة في اللحظة نفسها — لا مباراة تتحوّل مشاهدة: الدعوة تنتظر ("انتظر لحظة")،
+// والمشاهدة تكمل؛ وبعدها القبول يعمل ويُنهي المشاهدة بهدوء ──
+export async function watchThenAcceptRace() {
+  const r = checker('2أ (مراجعة الدفعة): "شاهد" ثم "قبول" دعوة فوراً — الدعوة تنتظر ولا تُقبل في منتصف المشاهدة (كانت تُدخلني مباراة ثم تحوّلها مشاهدة فأخسرها)، ثم تُقبل');
+  const T = Date.now();
+  const fr = (uid, name, presence) => [`users/${uid}`, { uid, name, friends: { me: { uid: 'me', name: 'أنا' } }, presence }];
+  const data = Object.fromEntries([
+    ['users/me', { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' }, c: { uid: 'c', name: 'كريم' } } }],
+    fr('b', 'باسل', { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' }),
+    fr('c', 'كريم', { state: 'online', lastSeen: T, by: 'p2:online' }),
+    ['users/x', { uid: 'x', name: 'خصم' }],
+    ['rooms/K7Q4M3XP', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
+      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
+      clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
+    ['rooms/NVTQ2345', { cfg: { rows: 3, cols: 3 }, status: 'waiting', p1name: 'كريم', p1uid: 'c', p2uid: '', p2name: '', createdAt: T - 5000, public: false, pv: 37,
+      move: { key: '', by: 0, seq: 0 } }],
+    ['roomAge/NVTQ2345', { t: T - 5000, k: 'tokA' }], ['ageList/tokA', T - 5000], ['ageCode/tokA', 'NVTQ2345'],
+    ['invites/me', { fromUid: 'c', fromName: 'كريم', roomCode: 'NVTQ2345', cfg: { rows: 3, cols: 3 }, sentAt: T - 4000 }],
+  ]);
+  const H = await bootApp({ data });
+  try {
+    await H.settle(0, 20);
+    r.ok(!$(H, 'invite-notification').classList.contains('hidden'), `دعوة كريم ظاهرة${errText(H)}`);
+    $(H, 'friends-btn').click(); await H.settle(0, 10);
+    cardOf(H, 'باسل').querySelector('.btn-watch').click();
+    $(H, 'invite-accept-btn').click();                      // في اللحظة نفسها
+    await H.settle(50, 60);
+    const room = H.fb.get('rooms/NVTQ2345') || {};
+    r.ok(room.status === 'waiting' && !room.p2uid, `القبول لم يُدخلني غرفة كريم في منتصف المشاهدة (${JSON.stringify({ s: room.status, p2: room.p2uid })})`);
+    r.ok(H.fb.get('rooms/K7Q4M3XP/spectators/me') != null && (H.fb.get('users/me/presence') || {}).state === 'watching', 'والمشاهدة اكتملت');
+    const toast = H.doc.getElementById('invite-toast')?.textContent || H.doc.body.textContent || '';
+    r.ok(/انتظر لحظة/.test(toast) || !$(H, 'invite-notification').classList.contains('hidden'), 'قيل "انتظر لحظة" والدعوة بقيت (لم تُرفض تلقائياً)');
+    // الآن القبول يعمل: تنتهي المشاهدة بهدوء وأدخل مباراة كريم
+    if ($(H, 'invite-notification').classList.contains('hidden')) H.fb.set('invites/me', { fromUid: 'c', fromName: 'كريم', roomCode: 'NVTQ2345', cfg: { rows: 3, cols: 3 }, sentAt: Date.now() });
+    await H.settle(0, 20);
+    $(H, 'invite-accept-btn').click();
+    await H.settle(50, 60);
+    const room2 = H.fb.get('rooms/NVTQ2345') || {};
+    r.ok(room2.status === 'playing' && room2.p2uid === 'me' && H.fb.get('rooms/K7Q4M3XP/spectators/me') == null,
+      `بعدها: قبلتُ ودخلت مباراة كريم وانتهت المشاهدة (${JSON.stringify({ s: room2.status, p2: room2.p2uid })})`);
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
+// ── 2أ (مراجعة الدفعة M3): دعوتي تنتظر ثم "شاهد" على شبكة بطيئة — فحص المباراة لا يُلغي دعوتي ("لحظة" ليست تركاً)؛
+// هدف غير صالح: الدعوة وشاشة الانتظار تبقيان؛ هدف صالح: تُلغى الدعوة بهدوء وتبدأ المشاهدة ──
+export async function outgoingInviteThenWatch() {
+  const r = checker('2أ (مراجعة الدفعة): دعوتي تنتظر ثم "شاهد" (شبكة بطيئة) — مباراة غير صالحة: دعوتي وشاشة انتظارها تبقيان؛ صالحة: تُلغى الدعوة وتبدأ المشاهدة');
+  const T = Date.now();
+  const fr = (uid, name, presence) => [`users/${uid}`, { uid, name, friends: { me: { uid: 'me', name: 'أنا' } }, presence }];
+  const data = Object.fromEntries([
+    ['users/me', { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' }, c: { uid: 'c', name: 'كريم' }, d: { uid: 'd', name: 'داني' } } }],
+    fr('b', 'باسل', { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' }),
+    fr('c', 'كريم', { state: 'online', lastSeen: T, by: 'p2:online' }),
+    fr('d', 'داني', { state: 'watching', lastSeen: T, by: 'p3:watching', c: 'FFFF2222' }),
+    ['users/x', { uid: 'x', name: 'خصم' }],
+    ['rooms/K7Q4M3XP', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
+      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
+      clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
+    ['rooms/FFFF2222', { cfg: { rows: 3, cols: 3 }, status: 'finished', p1name: 'ف', p1uid: 'f1', p2name: 'غ', p2uid: 'g1', createdAt: T - 90_000, pv: 37, p2pv: 37,
+      move: { key: '', by: 0, seq: 0 }, turn: 1 }],
+  ]);
+  const H = await bootApp({ data });
+  try {
+    const shown = el => !!el && !el.classList.contains('hidden');
+    $(H, 'friends-btn').click(); await H.settle(0, 10);
+    cardOf(H, 'كريم').querySelector('.btn-invite').click();
+    await H.settle(0, 40);
+    const inv0 = H.fb.get('invites/c');
+    r.ok(!!inv0 && shown($(H, 'online-step-lobby')), `دعوتي لكريم تنتظر${errText(H)}`);
+    // شبكة بطيئة: فحص المباراة يتأخر 1.5 ثانية (تمرّ في أثنائه نبضات متابعة الدعوة)
+    H.fb.getDelay = (p) => (p === 'rooms/FFFF2222' || p === 'rooms/K7Q4M3XP' ? 1500 : 0);
+    $(H, 'friends-btn').click(); await H.settle(0, 5);
+    cardOf(H, 'داني').querySelector('.btn-watch').click();
+    await H.settle(100, 30);
+    r.ok(!!H.fb.get('invites/c') && shown($(H, 'online-step-lobby')) && shown($(H, 'online-screen')),
+      `مباراة منتهية: دعوتي وشاشة انتظارها بقيتا (دعوة ${!!H.fb.get('invites/c')}، انتظار ${shown($(H, 'online-step-lobby'))})`);
+    r.ok(/انتهت/.test(H.doc.getElementById('shop-toast')?.textContent || ''), 'وقيل إن المباراة انتهت');
+    // صالحة: تُلغى الدعوة بهدوء وأشاهد
+    $(H, 'friends-btn').click(); await H.settle(0, 5);
+    cardOf(H, 'باسل').querySelector('.btn-watch').click();
+    await H.settle(100, 40);
+    H.fb.getDelay = null;
+    await H.settle(50, 20);
+    r.ok(H.fb.get('invites/c') == null && H.fb.get('rooms/K7Q4M3XP/spectators/me') != null && (H.fb.get('users/me/presence') || {}).state === 'watching',
+      `مباراة جارية: أُلغيت دعوتي وبدأت المشاهدة (دعوة ${!!H.fb.get('invites/c')}، حضوري ${(H.fb.get('users/me/presence') || {}).state})`);
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
 export const APP_ALL = [friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
   repeatedSameAccountEvent, namesAndPhotosInDomUIs, friendsUnderRules, localStatsKeys, presenceSelfHeal, uiNotes115, privacyProfileSplit,
-  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio];
+  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio, friendWatch, inviteWhileWatchingUI, watchThenAcceptRace, outgoingInviteThenWatch];
 
 // ── 3.3ج-5أ: الشكل في كل مكان — ما يكتبه الكود يمرّ فوق القواعد الجديدة (ملف اللاعب بحقوله وحدودها)، وما ضُمّ للدفعة:
 // أدوات تحدي اليوم من بذرة اليوم (1.17)، وتحدٍّ خرج منه اللاعب لا يأخذ نتيجة مباراة أخرى، وطلب صداقة ضاع ردّه ──

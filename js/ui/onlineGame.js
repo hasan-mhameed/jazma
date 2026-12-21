@@ -1,18 +1,19 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1797640308";
-import { setMyPresence, presenceNote } from "../presence.js?v=1797640308";
-import { updateScoreboard } from "./scoreboard.js?v=1797640308";
-import { config } from "../config/config.js?v=1797640308";
-import { onlineManager, matchHint } from "../firebase.js?v=1797640308";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797640308";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797640308";
-import { state } from "../core/state.js?v=1797640308";
-import { getCurrentUser } from "../auth.js?v=1797640308";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797640308";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797640308";
-import { renderTurnText } from "./turnManager.js?v=1797640308";
-import { esc } from "./safeText.js?v=1797640308";
+import { audioManager } from "../audio/audioManager.js?v=1797754039";
+import { setMyPresence, presenceNote } from "../presence.js?v=1797754039";
+import { updateScoreboard } from "./scoreboard.js?v=1797754039";
+import { config } from "../config/config.js?v=1797754039";
+import { onlineManager, matchHint } from "../firebase.js?v=1797754039";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797754039";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797754039";
+import { state } from "../core/state.js?v=1797754039";
+import { getCurrentUser } from "../auth.js?v=1797754039";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797754039";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797754039";
+import { renderTurnText } from "./turnManager.js?v=1797754039";
+import { esc } from "./safeText.js?v=1797754039";
+import { refreshInventory } from "./powersUI.js?v=1797754039";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) {
   const stepName        = document.getElementById("online-step-name");
@@ -119,6 +120,8 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
 
   // طلب إنشاء أو انضمام جارٍ (لم تظهر شاشته بعد): لا تُقبل دعوة صديق في منتصفه (v35.9 — مراجعة ثانية)
   let _opBusy = 0;
+  // 2أ: تحميل مشاهدة (بعد "شاهد" وقبل اللوحة) — الحضور "يشاهد" لا "في مباراة" لحظة التحميل
+  let _spectateLoading = false;
   let _presenceTimer = null;   // مزامنة الحضور مع المباراة (syncPresence أدناه) — مُعرَّف قبل showStep التي تبدؤها
   async function busyOp(fn) { _opBusy++; try { return await fn(); } finally { _opBusy--; } }
 
@@ -222,14 +225,17 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     if (!code) { showError("أدخل كود المباراة أولاً"); return; }
     if (!isJoinableRoomCode(code)) { showError(BAD_CODE); return; }
     spectateBtn.disabled = true;
+    _spectateLoading = true;
     try {
       showStep("playing");   // من داخل النطاق الصحيح
       await launchSpectator(code, onlineTurnInd, onGameStart);
     } catch (e) {
       // 3.6أ: نعود لخطوة الكود والرسالة فيها — كانت "lobby" (انتظار المنشئ: "🏠 غرفتك جاهزة!") فتختفي الرسالة معها
+      _spectateLoading = false;
       showStep("name");
       showError(e.message || "تعذّرت المشاهدة");
-    } finally { spectateBtn.disabled = false; }
+      syncPresence();
+    } finally { spectateBtn.disabled = false; _spectateLoading = false; }
   });
 
   joinRoomBtn?.addEventListener("click", async () => {
@@ -1173,6 +1179,8 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
   // "busy":    طلب إنشاء/انضمام جارٍ لم تظهر شاشته بعد — لحظة (القبول ينتظر، والدعوة تبقى ظاهرة)
   // "idle":    لا شيء
   function activity() {
+    // 2أ (مراجعة الدفعة L3): مشاهدة تُحمَّل — لحظة (لا "في مباراة" فتُرفض الدعوات تلقائياً، ولا خروج منها قبل أن تكتمل)
+    if (_spectateLoading) return "busy";
     const boardEl = document.getElementById("board");
     if (boardEl && !boardEl.classList.contains("hidden")) {
       if (config.spectator) return "done";
@@ -1226,8 +1234,18 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
           + ` online=${config.online ? 1 : 0} spec=${config.spectator ? 1 : 0} out=${isOutOfMatch() ? 1 : 0}]`);
       } catch {}
     }
-    try { setMyPresence(a === "playing" ? "playing" : "online", "نشاط: " + a); } catch {}
-    if (a !== "playing" && a !== "done") stopPresenceSync();      // غادر شاشة اللعب
+    // 2أ (2.2 و2.3): "يشاهد" للمشاهد ولمن خرج من مباراة جماعية جارية ويتابعها، ومع "في مباراة" أونلاين أو "يشاهد" كودُها
+    let p = { state: "online", code: null };
+    if (_spectateLoading || (a === "playing" && config.spectator)) p = { state: "watching", code: onlineManager.liveMatchCode() };
+    else if (a === "playing" || a === "done") {
+      const board = document.getElementById("board");
+      // 3-2-1 قبل البدء (اللوحة لم تظهر بعد، ونهاية المباراة السابقة لم تُصفَّر): في مباراة
+      p = (a === "playing" && (!board || board.classList.contains("hidden")))
+        ? { state: "playing", code: (config.online && !config.spectator) ? onlineManager.liveMatchCode() : null }
+        : matchPresence();
+    }
+    try { setMyPresence(p.state, "نشاط: " + a, p.code); } catch {}
+    if (a !== "playing" && a !== "done" && !_spectateLoading) stopPresenceSync();      // غادر شاشة اللعب
   }
   function startPresenceSync() {
     stopPresenceSync();
@@ -1347,7 +1365,24 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
   let _rejoining = false;
   _coverAbortHook = () => { if (_rejoining) backToMenu(); };
 
-  return { showStep, activity, cancelWaiting, startPresenceSync, stopPresenceSync, checkResume };
+  // 2أ (2.3): مشاهدة مباراة صديق من قائمة الأصدقاء — جارية فقط. يرمي الخطأ لمن استدعاه (main.js يعيد اللاعب ويقوله)
+  async function watchMatch(code) {
+    if (_opBusy > 0) throw new Error("⏳ انتظر لحظة ثم أعد المحاولة");
+    // شبكة أمان (مراجعة الدفعة H2): لاعب في غرفة لا يتحوّل مشاهداً لغيرها (يترك مقعده فيخسر بالغياب)
+    if (onlineManager.roomCode && !onlineManager.isSpectator) throw new Error("أنت في غرفة أو مباراة الآن");
+    _spectateLoading = true;
+    try {
+      showStep("playing");
+      await launchSpectator(code, onlineTurnInd, onGameStart, { liveOnly: true });
+    } catch (e) {
+      _spectateLoading = false;
+      showStep("name");
+      syncPresence();    // لا يبقى "يشاهد" لحظة عند أصدقائي بعد الفشل
+      throw e;
+    } finally { _spectateLoading = false; }
+  }
+
+  return { showStep, activity, cancelWaiting, startPresenceSync, stopPresenceSync, checkResume, watchMatch };
 }
 
 const STILL_RUNNING = "⏳ مباراتك ما زالت جارية ومهلة غيابك تجري — حدّث الصفحة للرجوع لها";
@@ -1699,8 +1734,8 @@ function bindSpectatorMute(show) {
   });
 }
 
-export async function launchSpectator(code, onlineTurnInd, onGameStart) {
-  const info = await onlineManager.joinAsSpectator(code);
+export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {}) {
+  const info = await onlineManager.joinAsSpectator(code, opts);
 
   config.aiMode = "online";
   config.online = true;
@@ -1801,9 +1836,14 @@ export async function launchSpectator(code, onlineTurnInd, onGameStart) {
       document.body.classList.remove("spectator-preparing");
       document.getElementById("spectator-loading")?.classList.add("hidden");
       try { await onlineManager.leaveSpectator(); } catch {}
+      // 2أ (مراجعة التصميم M8): اللوحة تبقى ظاهرة تحت التنبيه، فالمباراة "انتهت" هنا — وإلا صار حضوره "🔵 في مباراة"
+      // (ليس مشاهداً ولا انتهت) فتُرفض الدعوات إليه
+      state.gameFinished = true;
+      try { refreshInventory(config); } catch {}   // قرار 2: انتهت — أدوات اللاعبين تُكشف (ما زال مشاهداً لحظتها)
       config.spectator = false;
       config.online = false;
       config.multiPlayers = null;
+      try { setMyPresence("online", "انتهت المشاهدة"); } catch {}   // فوراً (لا ننتظر نبضة المزامنة): الكود يُمحى عند أصدقائي
       showAlert("#60a5fa", msg, "🏠 العودة للقائمة");
     };
     // الثنائي: مغادرة أحد اللاعبين تُعلَن عبر status=finished (بلا هوية)
@@ -1939,7 +1979,9 @@ function wireMultiMatch(onlineTurnInd) {
   });
   onlineManager.onRestart(() => { if (!state.gameFinished) { discardPointer(); showRestartAlert(); } });
 
+  const wiredCode = onlineManager.roomCode;   // 2أ (مراجعة الدفعة H1): هذا المعالج لهذه المباراة وحدها
   onlineManager.onConnectionChange(connected => {
+    if (onlineManager.roomCode !== wiredCode) return;   // غادرناها — لا ختم ولا حضور باسمها لغرفة بعدها
     if (onlineTurnInd && connected) updateOnlineTurnIndicator(onlineTurnInd);
     // عدنا للاتصال ضمن مهلة السماح → نمسح ختم الانقطاع لنبقى في المباراة
     // (من خرج من المباراة لا يعنيه ختم: لا نعيد تسليح أمر الانقطاع على مقعد خارج — v35.7)
@@ -1948,7 +1990,8 @@ function wireMultiMatch(onlineTurnInd) {
     if (connected && !isOutOfMatch() && !state.gameFinished) onlineManager.clearMyDisconnectMark();
     // (v35.9: بعد نهايتها أو خروجي منها "متصل" — كان يعيد "في مباراة" مع كل عودة اتصال)
     if (onlineManager.isDormant()) return;   // 3.6ب: صفحة متوقفة لا تكتب حضوراً
-    try { setMyPresence(connected ? ((state.gameFinished || isOutOfMatch()) ? "online" : "playing") : "away", "اتصال المباراة"); } catch {}
+    const p = matchPresence();
+    try { setMyPresence(connected ? p.state : "away", "اتصال المباراة", connected ? p.code : null); } catch {}
   });
 }
 
@@ -2067,6 +2110,17 @@ function snapshotConfig() {
     multiPlayers: config.multiPlayers ? JSON.parse(JSON.stringify(config.multiPlayers)) : null,
     colors: [...(config.colors || [])],
   };
+}
+
+// ═══ 2أ (2.2 و2.3): حضوري واللوحة ظاهرة — وكود المباراة لأصدقائي ═══
+// المشاهد: "👁️ يشاهد" حتى تنتهي المباراة. لاعب خرج من مباراة جماعية ما زالت جارية ويتابعها: "يشاهد" (قرار 10-ب).
+// في مباراة أونلاين: "في مباراة" مع كودها — ضد الكمبيوتر أو محلياً أو تحدي اليوم: بلا كود (لا يُشاهَد). انتهت: "متصل".
+export function matchPresence() {
+  const code = onlineManager.liveMatchCode();   // مراجعة الدفعة (M1): غرفة تنتظر أو لوبي لا يُنشر كودها
+  if (config.spectator) return state.gameFinished ? { state: "online", code: null } : { state: "watching", code };
+  if (state.gameFinished) return { state: "online", code: null };
+  if (isOutOfMatch()) return { state: "watching", code };
+  return { state: "playing", code: config.online ? code : null };
 }
 
 // هل أنا خارج مباراة ما زالت جارية؟ (نفد وقتي / انقطعت ولم أعد) — زر الخروج بعدها هادئ

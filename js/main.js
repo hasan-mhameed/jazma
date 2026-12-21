@@ -2,41 +2,41 @@
 // Bootstrap فقط — يربط كل الـ modules
 
 // 3.3د: أولاً — قبل أي اتصال بالقاعدة (WebSocket وحده؛ الشرح في الملف)
-import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1797640308";
-import { config }                              from "./config/config.js?v=1797640308";
-import { state }                               from "./core/state.js?v=1797640308";
-import { startBoard, updateScoreboard, resetState } from "./board.js?v=1797640308";
-import { updateTurnUI }                        from "./ui/turnManager.js?v=1797640308";
-import { audioManager }                        from "./audio/audioManager.js?v=1797640308";
-import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1797640308";
-import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1797640308";
+import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1797754039";
+import { config }                              from "./config/config.js?v=1797754039";
+import { state }                               from "./core/state.js?v=1797754039";
+import { startBoard, updateScoreboard, resetState } from "./board.js?v=1797754039";
+import { updateTurnUI }                        from "./ui/turnManager.js?v=1797754039";
+import { audioManager }                        from "./audio/audioManager.js?v=1797754039";
+import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1797754039";
+import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1797754039";
 
-import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1797640308";
-import { initPresence, setMyPresence } from "./presence.js?v=1797640308";
-import { initGameSetup }       from "./ui/gameSetup.js?v=1797640308";
-import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1797640308";
-import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending, bootResumeCover, coverForUser } from "./ui/onlineGame.js?v=1797640308";
-import { initFriendsUI }       from "./ui/friendsUI.js?v=1797640308";
-import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1797640308";
-import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1797640308";
-import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1797640308";
-import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1797640308";
-import { renderStatsModal }    from "./ui/statsModal.js?v=1797640308";
-import { initHistoryUI }       from "./ui/historyUI.js?v=1797640308";
-import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1797640308";
-import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1797640308";
-import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1797640308";
-import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1797640308";
-import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1797640308";
-import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1797640308";
-import { POWERS, addPower } from "./core/powers.js?v=1797640308";
-import { spendCoins } from "./core/wallet.js?v=1797640308";
-import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1797640308";
-import { activatePower, triggerAI, nextActivePlayer, logPowerOnline } from "./ui/boardRenderer.js?v=1797640308";
-import { initNavMenu }            from "./ui/navMenu.js?v=1797640308";
-import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1797640308";
-import { safeImageSrc }          from "./ui/safeText.js?v=1797640308";
-import { sessionStep, freshPage } from "./session.js?v=1797640308";
+import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1797754039";
+import { initPresence, setMyPresence } from "./presence.js?v=1797754039";
+import { initGameSetup }       from "./ui/gameSetup.js?v=1797754039";
+import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1797754039";
+import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending, bootResumeCover, coverForUser, matchPresence } from "./ui/onlineGame.js?v=1797754039";
+import { initFriendsUI }       from "./ui/friendsUI.js?v=1797754039";
+import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1797754039";
+import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1797754039";
+import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1797754039";
+import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1797754039";
+import { renderStatsModal }    from "./ui/statsModal.js?v=1797754039";
+import { initHistoryUI }       from "./ui/historyUI.js?v=1797754039";
+import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1797754039";
+import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1797754039";
+import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1797754039";
+import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1797754039";
+import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1797754039";
+import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1797754039";
+import { POWERS, addPower } from "./core/powers.js?v=1797754039";
+import { spendCoins } from "./core/wallet.js?v=1797754039";
+import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1797754039";
+import { activatePower, triggerAI, nextActivePlayer, logPowerOnline } from "./ui/boardRenderer.js?v=1797754039";
+import { initNavMenu }            from "./ui/navMenu.js?v=1797754039";
+import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1797754039";
+import { safeImageSrc }          from "./ui/safeText.js?v=1797754039";
+import { sessionStep, freshPage } from "./session.js?v=1797754039";
 
 // ── رقم النسخة (للتأكد أي نسخة تعمل أثناء الاختبار) ──────────────
 // يُقرأ من رابط الملف نفسه (main.js?v=...) فيتحدّث تلقائياً مع كل إصدار
@@ -367,9 +367,54 @@ document.addEventListener("DOMContentLoaded", () => {
   const onlineUI = initOnlineGame({ onGameStart: () => launchGame(), gameSetupApi: gameSetup,
     onDormant: () => { try { audioManager.stopBackgroundMusic(); } catch {} return resetInvites(); } });
 
+  // ── 👁️ 2أ (2.3): مشاهدة مباراة صديق بنقرة من قائمة الأصدقاء ──
+  // كالدعوة: في مباراة → لا (أنهِها أولاً)؛ بحث أو غرفة تنتظر → تُلغى بهدوء؛ على نتيجة أو أشاهد مباراة أخرى → خروج هادئ أولاً
+  let _watchingFriend = false;
+  async function watchFriendMatch(friend, code) {
+    if (_watchingFriend || !code) return;
+    const who = (friend && friend.name) ? String(friend.name).slice(0, 40) : "صديقك";
+    const act = onlineUI.activity();
+    if (act === "playing") { flashToast("⚠️ لا يمكنك المشاهدة أثناء مباراة — أنهِها أولاً"); return; }
+    if (act === "busy")    { flashToast("⏳ انتظر لحظة ثم أعد المحاولة"); return; }
+    _watchingFriend = true;
+    try {
+      // (مراجعة الدفعة L2) المباراة تصلح للمشاهدة؟ قبل أن نترك ما فيه اللاعب (بحث، نتيجة، مشاهدة أخرى)
+      const why = await onlineManager.spectateCheck(code);
+      if (why) { flashToast(`👁️ تعذّرت مشاهدة مباراة ${who}: ${why}`); return; }
+      if (act === "waiting" && !(await onlineUI.cancelWaiting())) { flashToast("⚠️ بدأت مباراتك للتوّ — لا يمكن المشاهدة الآن"); return; }
+      if (act === "done") {
+        winnerScreen?.classList.add("hidden");
+        await exitOnce();
+        if (onlineUI.activity() !== "idle") return;
+      }
+      document.getElementById("friends-panel")?.classList.add("hidden");
+      document.getElementById("chat-panel")?.classList.add("hidden");
+      setupScreen.classList.add("hidden");
+      onlineScreen.classList.remove("hidden");
+      try {
+        await onlineUI.watchMatch(code);
+      } catch (e) {
+        // (مراجعة الدفعة L8) ما زلت في غرفة أو مباراة (شبكة الأمان في watchMatch): لا نغطّيها بالقائمة — الإشعار وحده
+        if (!(onlineManager.roomCode && !onlineManager.isSpectator)) {
+          onlineScreen.classList.add("hidden");
+          setupScreen.classList.remove("hidden");
+        }
+        flashToast(`👁️ تعذّرت مشاهدة مباراة ${who}: ${(e && e.message) || "حاول مجدداً"}`);
+      }
+    } finally { _watchingFriend = false; }
+  }
+
   // ── 🎮 دعوات الأصدقاء (v35.9 — الخطوة 1.8): المنطق في inviteUI.js، والشاشات هنا ──
   const inviteHooks = {
-    activity: () => onlineUI.activity(),
+    // 2أ (مراجعة الدفعة H2): "شاهد" جارٍ (فحص المباراة ثم المشاهدة) — لحظة: قبول دعوة في أثنائه كان يُدخلني مباراة
+    // ثم تحوّلها المشاهدة إلى مشاهدة غيرها (فأخسرها بالغياب). الدعوة تبقى ظاهرة و"انتظر لحظة"
+    activity: () => (_watchingFriend ? "busy" : onlineUI.activity()),
+    // 2أ (قرار 10-هـ): دعوتي وأنا أشاهد مباراة جارية تُنهي مشاهدتي — نسأل أولاً (قبول دعوة صديق هو السؤال نفسه)
+    confirmLeave: () => {
+      let watching = false;
+      try { watching = matchPresence().state === "watching" && !document.getElementById("board")?.classList.contains("hidden"); } catch {}
+      return !watching || window.confirm("دعوتك تُنهي مشاهدتك للمباراة — متابعة؟");
+    },
     // قبل إرسال دعوة أو قبولها: ننهي ما فيه اللاعب بهدوء — بحث أو غرفة تنتظر تُلغى،
     // ونتيجة مباراة انتهت (أو مشاهدة) يُخرج منها كزر الخروج بعد النهاية (بلا تأكيد ولا خسارة)
     goIdle: async (kind) => {
@@ -552,6 +597,7 @@ document.addEventListener("DOMContentLoaded", () => {
       initFriendsUI({
         onInviteFriend: friend => startInvite(friend),
         onOpenChat: friend => openChat(friend),
+        onWatchFriend: (friend, code) => watchFriendMatch(friend, code),
       });
 
       // ── 🎮 دعوات الأصدقاء: إرسال واستقبال (v35.9) ─────────

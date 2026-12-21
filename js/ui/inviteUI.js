@@ -9,10 +9,10 @@
 //    شاشة نتيجة يُنهي ما هو فيه بهدوء ثم ينضم؛ وقبول دعوة لم تعد متاحة يعرض رسالة واضحة.
 // الواجهة الخارجية (الشاشات وبدء المباراة) يمرّرها main.js عبر initInvites(hooks).
 import { sendGameInvite, listenForInvites, watchInviteRoom, replyToInvite, listenForInviteReplies,
-         removeInviteReply, clearMyInviteReplies, clearInviteIf, withdrawInvite } from "../invite.js?v=1797640308";
-import { onlineManager } from "../firebase.js?v=1797640308";
-import { getCurrentUser } from "../auth.js?v=1797640308";
-import { isJoinableRoomCode } from "../core/roomCode.js?v=1797640308";
+         removeInviteReply, clearMyInviteReplies, clearInviteIf, withdrawInvite } from "../invite.js?v=1797754039";
+import { onlineManager } from "../firebase.js?v=1797754039";
+import { getCurrentUser } from "../auth.js?v=1797754039";
+import { isJoinableRoomCode } from "../core/roomCode.js?v=1797754039";
 
 export const INVITE_TTL_SEC = 60;        // مهلة الرد على الدعوة (عند صاحبها: عدّ تنازلي في شاشة الانتظار)
 const ROOM_GONE_GRACE_MS   = 10000;      // غرفة دعوة اختفت: انقطاع لحظي عند صاحبها؟ تعود كما كانت — ننتظرها قليلاً
@@ -87,6 +87,7 @@ export async function startInvite(friend) {
   const act = activity();
   if (act === "playing") { toast("⚠️ لا يمكنك إرسال دعوة أثناء مباراة — أنهِها أولاً"); return false; }
   if (act === "busy")    { toast("⏳ انتظر لحظة ثم أعد المحاولة"); return false; }   // إنشاء/انضمام جارٍ
+  if (act === "done" && _hooks.confirmLeave && !_hooks.confirmLeave()) return false;   // 2أ: أشاهد مباراة جارية — بعد سؤالي
   const s = _out = {
     id: ++_seq, friendUid: friend.uid, friendName: asName(friend.name, "صديقك"),
     code: null, cfg: null, phase: "preparing", startedAt: Date.now(), deadline: 0, lastLeft: null,
@@ -143,7 +144,9 @@ function tickOut(s) {
   if (onlineManager.roomCode !== s.code) { endOut(s, "left"); return; }
   // ترك شاشة الانتظار إلى لعبة أخرى (تحدي اليوم من القائمة — مراجعة v35.9): تُلغى الدعوة بهدوء، وإلا
   // قبولها يبدأ مباراة بلوحة غير لوحته
-  if (activity() !== "waiting") { endOut(s, "abandoned"); return; }
+  // 2أ (مراجعة الدفعة M3): "لحظة" (فحص مباراة قبل "شاهد") ليست تركاً — الدعوة تبقى؛ إن صحّت المشاهدة تُلغى الغرفة فـ"left" أعلاه
+  const act = activity();
+  if (act !== "waiting" && act !== "busy") { endOut(s, "abandoned"); return; }
   const left = Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000));
   if (left <= 0) { endOut(s, "expired"); return; }
   if (left !== s.lastLeft) { s.lastLeft = left; _hooks.onWaitTick?.(left, s.friendName); }

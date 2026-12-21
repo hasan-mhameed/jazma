@@ -166,6 +166,7 @@ function watchPage(p, log) {
     const t = m.text();
     if (/Content Security Policy|Refused to (load|execute|apply|connect|frame|evaluate|create)/i.test(t)) log.consoleCsp.push(t.slice(0, 220));
     if (m.type() === 'error') log.console.push(t.slice(0, 200));
+    if (/permission_denied|PERMISSION_DENIED/.test(t)) (log.denied = log.denied || []).push(t.slice(0, 200));   // 2أ: رفض القواعد في الـconsole (تحذيرات Firebase)
     if (process.env.CSP_DEBUG) console.log('CON', m.type(), t.slice(0, 200));
   });
   p.on('pageerror', e => log.pageErrors.push(String(e && e.message || e).slice(0, 200)));
@@ -599,6 +600,75 @@ scenario('online-duo-second-tab', async () => {
     r.ok(rm.status === 'finished' && rm.result?.reason === 'natural' && !awaySeen, `أكملت الثانية حتى النهاية بلا غياب: ${JSON.stringify({ st: rm.status, res: rm.result?.reason, awaySeen })}`);
     await settleNoViolations(r, pa2, A2.log, 'أحمد (الثانية)');
   } finally { if (A2) await A2.close(); await W.close(); }
+});
+
+// ── 2أ (المرحلة 2): المشاهد في Chromium الحقيقي فوق القواعد المنشورة — حضوره "يشاهد" بكود المباراة (ما يقرؤه أصدقاؤه
+// فيظهر زر "شاهد")، وأدوات اللاعبين مخفية أثناء المباراة (قرار 2)؛ وحين ينسحب أحد اللاعبين: "متصل" بلا كود والأدوات تُكشف ──
+scenario('online-duo-spectator-presence', async () => {
+  const r = suite('2أ متصفح: المشاهد "👁️ يشاهد" بكود المباراة في حضوره، وأدوات اللاعبين مخفية حتى النهاية، وانسحاب لاعب: "متصل" بلا كود والأدوات تُكشف');
+  const W = await duoPages(browser);
+  const { pa, pb, room, code, rtdb } = W;
+  let C = null;
+  try {
+    for (let i = 0; i < 2; i++) await playOne(room, { 1: pa, 2: pb });
+    C = await makeContext(browser, { uid: 'userC', shared: rtdb });
+    const pc = await C.context.newPage();
+    await guestLogin(pc, C.log);
+    await pc.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+    await pc.waitForSelector('#room-code-input', { state: 'visible', timeout: 8000 });
+    await pc.fill('#room-code-input', code);
+    await pc.click('#spectate-btn');
+    await pc.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    const presC = () => (rtdb.root.users && rtdb.root.users.userC && rtdb.root.users.userC.presence) || {};
+    for (let i = 0; i < 40 && presC().state !== 'watching'; i++) await sleep(150);
+    r.ok(presC().state === 'watching' && presC().c === code, `حضور المشاهد "يشاهد" بكود المباراة: ${JSON.stringify({ s: presC().state, c: presC().c === code })}`);
+    r.ok(!!(room().spectators && room().spectators.userC), 'خانة المشاهد في الغرفة');
+    const presA = () => rtdb.root.users.userA.presence || {};
+    r.ok(presA().state === 'playing' && presA().c === code, `اللاعب "في مباراة" بكودها: ${JSON.stringify({ s: presA().state, c: presA().c === code })}`);
+    await sleep(1500);
+    const inv = await pc.evaluate(() => ({ text: document.getElementById('inventory-bar')?.textContent || '', slots: document.querySelectorAll('#inventory-bar .inv-slot').length }));
+    r.ok(/تُكشف بعد نهاية المباراة/.test(inv.text) && inv.slots === 0, `أدوات اللاعبين مخفية أثناء المباراة: ${JSON.stringify(inv)}`);
+    // باسل ينسحب بزر الخروج
+    pb.once('dialog', d => d.accept());
+    await pb.click('#restart');
+    for (let i = 0; i < 60 && room().status !== 'finished'; i++) await sleep(150);
+    for (let i = 0; i < 40 && presC().state !== 'online'; i++) await sleep(150);
+    r.ok(room().status === 'finished' && presC().state === 'online' && presC().c == null, `انسحب باسل: المشاهد "متصل" بلا كود (${JSON.stringify(presC())})`);
+    const inv2 = await pc.evaluate(() => document.getElementById('inventory-bar')?.textContent || '');
+    r.ok(/👁️ أدوات اللاعبين/.test(inv2) && !/تُكشف/.test(inv2), `وأدوات اللاعبين تُكشف: "${inv2.slice(0, 50)}"`);
+    await settleNoViolations(r, pc, C.log, 'كريم (المشاهد)');
+    r.ok(C.log.console.length === 0, `console المشاهد بلا أخطاء (رفض قواعد أو غيره): ${C.log.console.slice(0, 3).join(' | ')}`);
+    // (المنضمّ وحده يرى تحذير رفض عند انضمامه بذاكرة باردة: txnAsJoiner يعيدها دافئة — الخادم الوهمي يقيّم القواعد أولاً، 3.3ب-1)
+    r.ok(!(C.log.denied || []).length, `لا رفض قواعد في console المشاهد: ${(C.log.denied || []).slice(0, 3).join(' | ')}`);
+  } finally { if (C) await C.close(); await W.close(); }
+});
+
+// ── 2أ (قرار 2): مباراة تنتهي طبيعياً والمشاهد يتابع — أدوات اللاعبين تُكشف عنده مع آخر حركة، وحضوره "متصل" بلا كود ──
+scenario('online-duo-spectator-natural-end', async () => {
+  const r = suite('2أ متصفح: نهاية طبيعية والمشاهد يتابع — أدوات اللاعبين تُكشف مع آخر حركة، وحضوره "متصل" بلا كود');
+  const W = await duoPages(browser);
+  const { pa, pb, room, code, rtdb } = W;
+  let C = null;
+  try {
+    C = await makeContext(browser, { uid: 'userC', shared: rtdb });
+    const pc = await C.context.newPage();
+    await guestLogin(pc, C.log);
+    await pc.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+    await pc.waitForSelector('#room-code-input', { state: 'visible', timeout: 8000 });
+    await pc.fill('#room-code-input', code);
+    await pc.click('#spectate-btn');
+    await pc.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    await sleep(2000);
+    let ok = true;
+    for (let i = 0; i < LINES3.length && room().status === 'playing' && ok; i++) ok = await playOne(room, { 1: pa, 2: pb });
+    r.ok(room().status === 'finished' && room().result?.reason === 'natural', `انتهت طبيعياً: ${JSON.stringify({ st: room().status, res: room().result?.reason })}`);
+    const presC = () => (rtdb.root.users && rtdb.root.users.userC && rtdb.root.users.userC.presence) || {};
+    for (let i = 0; i < 40 && presC().state !== 'online'; i++) await sleep(150);
+    const inv = await pc.evaluate(() => document.getElementById('inventory-bar')?.textContent || '');
+    r.ok(/👁️ أدوات اللاعبين/.test(inv) && !/تُكشف/.test(inv), `أدوات اللاعبين كُشفت للمشاهد: "${inv.slice(0, 50)}"`);
+    r.ok(presC().state === 'online' && presC().c == null, `حضور المشاهد بعد النهاية "متصل" بلا كود: ${JSON.stringify(presC())}`);
+    await settleNoViolations(r, pc, C.log, 'كريم (المشاهد)');
+  } finally { if (C) await C.close(); await W.close(); }
 });
 
 scenario('online-duo-timeout', async () => {

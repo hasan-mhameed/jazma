@@ -3,10 +3,10 @@ import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/fir
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, goOffline,
          query, orderByChild, orderByValue, limitToFirst, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1797640308";
-import { genRoomCode }      from "./core/roomCode.js?v=1797640308";
+import { getCurrentUser }   from "./auth.js?v=1797754039";
+import { genRoomCode }      from "./core/roomCode.js?v=1797754039";
 import { BEAT_MS, ABSENT_MS, seatAbsent, graceTimes, budgetAfterReturn, bankAtPause, BUDGET_MS }
-                            from "./core/presenceRules.js?v=1797640308";
+                            from "./core/presenceRules.js?v=1797754039";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -50,6 +50,17 @@ async function txnAsJoiner(path, update) {
       }
     } finally { try { unsub && unsub(); } catch {} }
   }
+}
+
+// 2أ: سبب رفض المشاهدة (أو null) — لا غرفة، أو انتهت، أو لم تبدأ (liveOnly: زر الصديق)، أو أنا لاعب فيها
+// (القواعد ترفض خانة المشاهد لمن هو لاعب فيها)
+function spectateProblem(room, myUid, liveOnly) {
+  if (!room || typeof room !== "object") return "المباراة غير موجودة!";
+  if (room.status === "finished") return "انتهت هذه المباراة!";
+  if (liveOnly && room.status !== "playing") return "المباراة لم تبدأ بعد — جرّب بعد قليل";
+  if (myUid && (room.p1uid === myUid || room.p2uid === myUid || (room.players && room.players[myUid])
+      || (room.startedWith && room.startedWith[myUid] != null))) return "هذه مباراتك — لا تُشاهَد من حسابك";
+  return null;
 }
 
 // عقدة غرفة بلا صاحب: لا إعدادات (cfg) ولا منشئ ثنائي (p1uid) ولا غرفة جماعية — بقايا كتبها أمر انقطاع شارد
@@ -948,13 +959,14 @@ export class OnlineManager {
   // كشف نوع الغرفة (multi أو duo) قبل الانضمام
   // ══ وضع المشاهدة (قراءة فقط) ═══════════════════════════════
   // المشاهد لا يُسجَّل ضمن players (لا رقم لاعب، لا دور) بل تحت spectators
-  async joinAsSpectator(code) {
+  // 2أ: liveOnly (زر "شاهد" عند الصديق) — مباراة جارية فقط، لا غرفة تنتظر أو لوبي (مراجعة تصميم المرحلة 2)
+  async joinAsSpectator(code, { liveOnly = false } = {}) {
     code = (code || "").trim();
     const myUid = getCurrentUser()?.uid || ("guest_" + Date.now());
     const snap = await get(ref(db, `rooms/${code}`));
-    if (!snap.exists()) throw new Error("المباراة غير موجودة!");
-    const room = snap.val();
-    if (room.status === "finished") throw new Error("انتهت هذه المباراة!");
+    const room = snap.exists() ? snap.val() : null;
+    const why = spectateProblem(room, myUid, liveOnly);
+    if (why) throw new Error(why);
 
     this.roomCode   = code;
     this.playerNum  = null;      // مشاهد: بلا رقم لاعب
@@ -983,6 +995,23 @@ export class OnlineManager {
 
     return { cfg: room.cfg, players: room.players || {}, multi: !!room.multi, status: room.status,
              p1name: room.p1name || null, p2name: room.p2name || null };
+  }
+
+  // 2أ (مراجعة الدفعة L2): هل تصلح هذه المباراة للمشاهدة الآن؟ قبل أن يترك اللاعب ما هو فيه (زر "شاهد" عند الصديق) —
+  // لا قراءة إلا للغرفة. null = تصلح، أو نص السبب (كما يرميه joinAsSpectator)
+  async spectateCheck(code, { liveOnly = true } = {}) {
+    code = (code || "").trim();
+    if (!code) return "المباراة غير موجودة!";
+    try {
+      const snap = await get(ref(db, `rooms/${code}`));
+      return spectateProblem(snap.exists() ? snap.val() : null, getCurrentUser()?.uid || "", liveOnly);
+    } catch { return "تعذّر الوصول للمباراة — حاول مجدداً"; }
+  }
+  // 2أ (مراجعة الدفعة H1/M1): كود مباراتي الجارية فعلاً — لحضوري عند أصدقائي (زر "شاهد"). لا كود لغرفة تنتظر أو لوبي
+  // (الكود الخاص يبقى سراً حتى تبدأ: لا انضمام بعدها) ولا لمباراة لم أعد فيها
+  liveMatchCode() {
+    if (!this.roomCode) return null;
+    return (this.isSpectator ? this._gameStarted : this._inMatch()) ? this.roomCode : null;
   }
 
   // جلب سجل الحركات الكامل وتطبيقه (الدخول من منتصف المباراة يرى ما فات)
@@ -1045,6 +1074,7 @@ export class OnlineManager {
       try { remove(ref(db, `rooms/${code}/spectators/${uid}`)).catch(() => {}); } catch {}
     }
     this.roomCode = null; this.isSpectator = false; this._isMulti = false;
+    this._cbConnection = null;   // 2أ (مراجعة الدفعة H1): معالج اتصال مباراة سابقة لا يكتب حضوراً لما بعدها
     this._gameStarted = false; this._lastApplied = null;
     this._pendingMove = null; this._pendingMoves = [];
     this._lastClock = null; this._cbMove = null; this._cbClock = null;
@@ -2419,6 +2449,7 @@ export class OnlineManager {
     this._cbLeft = null;
     this._cbRestart = null;
     this._cbMove = null;
+    this._cbConnection = null;   // 2أ (مراجعة الدفعة H1): معالج اتصال مباراة سابقة كان يكتب "في مباراة" وكود الغرفة التالية
     this._leaving = false;
     this._rearmPending = false;
     this._turnPending = 0; this._turnChain = null; this._turnGen = (this._turnGen || 0) + 1;   // 3.6أ: حركات مباراة غادرناها (معلّقة بلا شبكة) لا تؤخّر حركات التالية

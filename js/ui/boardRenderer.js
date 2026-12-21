@@ -1,20 +1,20 @@
 // 📄 boardRenderer.js — v18.0 (Living Board — clean architecture)
 // طبقات منظمة + ticker مركزي + نظام جاهز للعناصر الخاصة
 
-import { state }                              from "../core/state.js?v=1797640308";
-import { makeKey }                            from "../utils.js?v=1797640308";
-import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1797640308";
-import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1797640308";
-import { endGame }                            from "./gameEnd.js?v=1797640308";
-import { audioManager }                       from "../audio/audioManager.js?v=1797640308";
-import { checkSquaresAround }                 from "../core/logic.js?v=1797640308";
-import { onlineManager }                      from "../firebase.js?v=1797640308";
-import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1797640308";
-import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower } from "../core/powers.js?v=1797640308";
-import { refreshInventory } from "./powersUI.js?v=1797640308";
-import { maybeShowTutorial } from "./powerTutorial.js?v=1797640308";
-import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank } from "./turnTimer.js?v=1797640308";
-import { resetMatchCoins, addMatchCoins } from "../core/wallet.js?v=1797640308";
+import { state }                              from "../core/state.js?v=1797754039";
+import { makeKey }                            from "../utils.js?v=1797754039";
+import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1797754039";
+import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1797754039";
+import { endGame }                            from "./gameEnd.js?v=1797754039";
+import { audioManager }                       from "../audio/audioManager.js?v=1797754039";
+import { checkSquaresAround }                 from "../core/logic.js?v=1797754039";
+import { onlineManager }                      from "../firebase.js?v=1797754039";
+import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1797754039";
+import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower } from "../core/powers.js?v=1797754039";
+import { refreshInventory } from "./powersUI.js?v=1797754039";
+import { maybeShowTutorial } from "./powerTutorial.js?v=1797754039";
+import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank } from "./turnTimer.js?v=1797754039";
+import { resetMatchCoins, addMatchCoins } from "../core/wallet.js?v=1797754039";
 
 // ═══════════════════════════════════════════════════════
 //  الحالة العامة
@@ -484,6 +484,7 @@ export function handleEdgeClick(obj, cfg, isOpponentMove=false, forcedPlayer=nul
       finalPush = onlineManager.pushTurn({ key: obj.key, nextTurn: player, bankLeft: myBank, final: { scores } });
     }
     state.gameFinished = true; // المباراة انتهت طبيعياً (الخروج بعدها ليس انسحاباً)
+    if (cfg.spectator) { try { refreshInventory(cfg); } catch {} }   // 2أ (قرار 2): انتهت — أدوات اللاعبين تُكشف للمشاهد
     if (isTimerEnabled()) stopTurnTimer();
     // 1.16: الغرفة الجماعية "منتهية" (المشاهدة بكودها ترفضها) — بعد إرسال الحركة الأخيرة
     if (cfg.aiMode === 'online') onlineManager.stopAgeRenewal();   // انتهت: لا تجديد لعمر غرفتها بعد اليوم (المراجعة L1)

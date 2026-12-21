@@ -483,6 +483,7 @@ export async function inviteDuringPendingOp(verbose = false) {
 // (كان "في مباراة" من دخول شاشة اللعب حتى الخروج منها، فيظهر الصديق مشغولاً وهو على شاشة النتيجة والدعوة تعمل)
 // ما يراه الأصدقاء فعلاً: حالة الحضور المخزّنة عند الخادم (يكتبها presence.js الحقيقي)
 const pres = c => c.world.server.getAt('users/' + c.uid + '/presence/state');
+const presC = c => c.world.server.getAt('users/' + c.uid + '/presence/c');   // 2أ: كود المباراة في الحضور
 export async function presenceFollowsMatch(verbose = false) {
   const r = suite('الحضور: "في مباراة" ما دامت المباراة جارية فقط — "متصل" لحظة انتهائها بأي شكل'); r.verbose = verbose;
   // (أ) ثنائي بدعوة: نهاية طبيعية والاثنان ما زالا على شاشة النتيجة
@@ -502,6 +503,7 @@ export async function presenceFollowsMatch(verbose = false) {
     await finishDuo(w, A);
     r.ok(A.onlineUI.activity() === 'done' && B.onlineUI.activity() === 'done', '(أ) انتهت والاثنان على شاشة النتيجة');
     r.ok(pres(A) === 'online' && pres(B) === 'online', `(أ) خلال ثانية: الاثنان "متصل" (${pres(A)}/${pres(B)})`);
+    r.ok(presC(A) == null && presC(B) == null, '(أ) وكود المباراة مُحي من حضورهما');
     const n = A.presence.length;
     await w.run(5000);
     r.ok(A.presence.length === n, '(أ) لا كتابات حضور متكررة وهو على شاشة النتيجة');
@@ -537,7 +539,8 @@ export async function presenceFollowsMatch(verbose = false) {
     r.ok(A.mods.state.gameFinished && pres(A) === 'online', `(ب) باسل انسحب → أحمد "متصل" على شاشة فوزه (${pres(A)})`);
     noErr(r, w); w.dispose();
   }
-  // (ج) جماعي: من خرج من مباراة ما زالت جارية "متصل"، والباقون "في مباراة"؛ وعودة اتصاله لا تعيده "في مباراة"
+  // (ج) جماعي: من خرج من مباراة ما زالت جارية ويتابعها "يشاهد" (2أ — قرار 10-ب، كانت "متصل")، والباقون "في مباراة"؛
+  //     وعودة اتصاله لا تعيده "في مباراة"
   {
     const w = new World(); w.quiet = true; w.startSampler(100);
     const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
@@ -551,17 +554,18 @@ export async function presenceFollowsMatch(verbose = false) {
     C.drop({ offlineMs: 45000, serverDetectMs: 1500 });
     await w.run(48000);    // خرج بعد المهلة (3.6ب: 30ث بعد علامة غيابه)، ثم عاد اتصاله
     r.ok(C.mods.og.isOutOfMatch() === true, '(ج) كريم خارج المباراة (يتابع)');
-    r.ok(pres(C) === 'online', `(ج) كريم "متصل" بعد خروجه وعودة اتصاله (${pres(C)})`);
+    r.ok(pres(C) === 'watching' && presC(C) === code, `(ج) كريم "يشاهد" مع كود المباراة بعد خروجه وعودة اتصاله (${pres(C)} ${presC(C) === code ? '+كود' : presC(C)})`);
+    r.ok(presC(A) === code && presC(B) === code, '(ج) وأحمد وباسل "في مباراة" مع كودها');
     r.ok(pres(A) === 'playing' && pres(B) === 'playing', '(ج) وأحمد وباسل ما زالا "في مباراة"');
     // انقطاع ثانٍ قصير وهو خارجها: عودة الاتصال لا تكتب "في مباراة" ولو لحظة
     const k = C.presence.length;
     C.drop({ offlineMs: 2000, serverDetectMs: 500 });
     await w.run(5000);
     const after = C.presence.slice(k).map(x => x.s);
-    r.ok(!after.includes('playing') && pres(C) === 'online', `(ج) انقطاع ثانٍ وهو خارجها: لا "في مباراة" ولو لحظة (${after.join('→') || '—'})`);
+    r.ok(!after.includes('playing') && pres(C) === 'watching', `(ج) انقطاع ثانٍ وهو خارجها: لا "في مباراة" ولو لحظة (${after.join('→') || '—'})`);
     noErr(r, w); w.dispose();
   }
-  // (د) المشاهد: "متصل" (متاح للدعوة — حالة "يشاهد" مخطّطة في 2.2)، واللاعبان "في مباراة"
+  // (د) المشاهد: "👁️ يشاهد" مع كود المباراة (2أ — 2.2؛ كانت "متصل")، واللاعبان "في مباراة" معه
   {
     const w = new World(); w.quiet = true; w.startSampler(100);
     const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
@@ -570,7 +574,11 @@ export async function presenceFollowsMatch(verbose = false) {
     C.el('spectate-btn').click();
     await w.run(8000);
     r.ok(C.mods.config.spectator === true && C.matches.length === 1, '(د) كريم يشاهد مباراتهما');
-    r.ok(pres(C) === 'online' && pres(A) === 'playing' && pres(B) === 'playing', `(د) المشاهد "متصل" واللاعبان "في مباراة" (${pres(C)}/${pres(A)}/${pres(B)})`);
+    r.ok(pres(C) === 'watching' && pres(A) === 'playing' && pres(B) === 'playing', `(د) المشاهد "يشاهد" واللاعبان "في مباراة" (${pres(C)}/${pres(A)}/${pres(B)})`);
+    const dcode = A.om.roomCode;
+    r.ok(presC(C) === dcode && presC(A) === dcode && presC(B) === dcode, '(د) والثلاثة مع كود المباراة نفسها في حضورهم');
+    C.exitToMenu(); await w.run(2500);
+    r.ok(pres(C) === 'online' && presC(C) == null, `(د) خرج المشاهد للقائمة: "متصل" والكود مُحي (${pres(C)} ${presC(C)})`);
     noErr(r, w); w.dispose();
   }
   return r;
