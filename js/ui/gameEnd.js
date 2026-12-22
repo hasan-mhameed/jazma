@@ -2,19 +2,19 @@
 // النهايات: اكتمال اللوحة، نفاد بنك الوقت، انسحاب/انقطاع الخصوم (نافذة النتيجة + التسجيل)،
 // والانسحاب بالزر (تسجيل الخسارة فقط — recordForfeit)، والخروج من مباراة جماعية جارية
 // (نفاد الوقت أو الانقطاع بلا عودة — recordElimination، v35.7).
-import { audioManager } from "../audio/audioManager.js?v=1797754039";
+import { audioManager } from "../audio/audioManager.js?v=1797898486";
 import { updateAIStats, updateLocalStats, updateOnlineStats,
-         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1797754039";
-import { saveMatch } from "../history.js?v=1797754039";
-import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1797754039";
-import { showNewAchievements } from "./achievementsUI.js?v=1797754039";
-import { calcXP, addXP } from "../xp.js?v=1797754039";
-import { showXPGain } from "./xpUI.js?v=1797754039";
-import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1797754039";
-import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1797754039";
-import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS } from "../core/matchResult.js?v=1797754039";
-import { esc } from "./safeText.js?v=1797754039";
-import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1797754039";
+         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1797898486";
+import { saveMatch } from "../history.js?v=1797898486";
+import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1797898486";
+import { showNewAchievements } from "./achievementsUI.js?v=1797898486";
+import { calcXP, addXP } from "../xp.js?v=1797898486";
+import { showXPGain } from "./xpUI.js?v=1797898486";
+import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1797898486";
+import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1797898486";
+import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS } from "../core/matchResult.js?v=1797898486";
+import { esc } from "./safeText.js?v=1797898486";
+import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1797898486";
 
 export let _matchStartTime = Date.now();
 // مرة واحدة لكل مباراة: نهايتان متزامنتان (مثلاً آخر حركة + خروج خصم) لا تسجّلان مرتين
@@ -303,6 +303,8 @@ function commitCoinsOnce(cfg = null) {
 
 // opts.title: عنوان النافذة لنهايات الخروج ("🏆 فزت! انسحب فلان") بدل "فلان فاز"
 // opts.displayIf: شرط العرض بعد التسجيل (لو غادر اللاعب قبل ظهور النافذة: تسجيل وعملات بلا عرض)
+// v39.1: نصّ زر نافذة النتيجة الأصلي (من الصفحة، قبل أي تغيير)
+const PLAY_AGAIN_DEFAULT = (typeof document !== "undefined" && document.getElementById("play-again")?.textContent) || "Play Again";
 export async function endGame(cfg, scores, forced = false, loserPlayer = null, exitInfo = null, opts = {}) {
   const totalSquares = (cfg.rows - 1) * (cfg.cols - 1);
   const filled = Object.values(scores).reduce((a, b) => (+a||0) + (+b||0), 0);
@@ -441,6 +443,11 @@ export async function endGame(cfg, scores, forced = false, loserPlayer = null, e
 
   // بطاقة "خرجت من المباراة" (v35.7) لا تبقى تحت نافذة النتيجة النهائية
   document.getElementById("out-card")?.remove();
+  // v39.1: المشاهد ليس لاعباً ليعيد — زرّها يُخرجه للقائمة؛ وغيره نصّه الأصلي في كل نافذة (لا يبقى "العودة" من مشاهدة خرج منها
+  // بغير الزر — مراجعة v39.1 V3). الثنائي: endSpectating قد يسبق فيطفئ spectator، فيكتبه هو قبل ظهورها
+  { const pa = document.getElementById("play-again");
+    // بلا مقعد = مشاهد (أو مشاهد أنهى endSpectating مشاهدته للتوّ: أونلاين بلا رقم لاعب) — كما يحكم getMyNum بلا تسجيل له
+    if (pa) pa.textContent = getMyNum(cfg) == null ? "🏠 العودة للقائمة" : PLAY_AGAIN_DEFAULT; }
   winnerScreen.classList.remove("hidden");
   setTimeout(() => audioManager.playWin(), 300);
 }

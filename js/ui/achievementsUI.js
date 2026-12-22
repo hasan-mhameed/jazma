@@ -1,7 +1,7 @@
 // 📄 ui/achievementsUI.js
-import { ACHIEVEMENTS, getUnlocked } from "../achievements.js?v=1797754039";
-import { getCurrentUser } from "../auth.js?v=1797754039";
-import { esc } from "./safeText.js?v=1797754039";
+import { ACHIEVEMENTS, getUnlocked } from "../achievements.js?v=1797898486";
+import { getCurrentUser } from "../auth.js?v=1797898486";
+import { esc } from "./safeText.js?v=1797898486";
 
 export function showAchievementPopup(key) {
   const def = ACHIEVEMENTS[key];

@@ -636,6 +636,10 @@ scenario('online-duo-spectator-presence', async () => {
     r.ok(room().status === 'finished' && presC().state === 'online' && presC().c == null, `انسحب باسل: المشاهد "متصل" بلا كود (${JSON.stringify(presC())})`);
     const inv2 = await pc.evaluate(() => document.getElementById('inventory-bar')?.textContent || '');
     r.ok(/👁️ أدوات اللاعبين/.test(inv2) && !/تُكشف/.test(inv2), `وأدوات اللاعبين تُكشف: "${inv2.slice(0, 50)}"`);
+    // v39.1: نهاية بلا نافذة نتيجة (انسحاب) — تنبيه "انتهت المباراة" وحده يبقى للمشاهد
+    const alertC = await pc.evaluate(() => ({ n: document.querySelectorAll('.end-alert').length, t: document.querySelector('.end-alert')?.textContent || '',
+      win: !document.getElementById('winner-screen')?.classList.contains('hidden') }));
+    r.ok(alertC.n === 1 && /العودة للقائمة/.test(alertC.t) && !alertC.win, `انسحاب: تنبيه واحد للمشاهد بلا نافذة نتيجة ${JSON.stringify(alertC)}`);
     await settleNoViolations(r, pc, C.log, 'كريم (المشاهد)');
     r.ok(C.log.console.length === 0, `console المشاهد بلا أخطاء (رفض قواعد أو غيره): ${C.log.console.slice(0, 3).join(' | ')}`);
     // (المنضمّ وحده يرى تحذير رفض عند انضمامه بذاكرة باردة: txnAsJoiner يعيدها دافئة — الخادم الوهمي يقيّم القواعد أولاً، 3.3ب-1)
@@ -645,7 +649,7 @@ scenario('online-duo-spectator-presence', async () => {
 
 // ── 2أ (قرار 2): مباراة تنتهي طبيعياً والمشاهد يتابع — أدوات اللاعبين تُكشف عنده مع آخر حركة، وحضوره "متصل" بلا كود ──
 scenario('online-duo-spectator-natural-end', async () => {
-  const r = suite('2أ متصفح: نهاية طبيعية والمشاهد يتابع — أدوات اللاعبين تُكشف مع آخر حركة، وحضوره "متصل" بلا كود');
+  const r = suite('2أ متصفح: نهاية طبيعية والمشاهد يتابع — أدوات اللاعبين تُكشف مع آخر حركة، وحضوره "متصل" بلا كود؛ ونافذة النتيجة وحدها (v39.1) وزرّها يُخرجه للقائمة');
   const W = await duoPages(browser);
   const { pa, pb, room, code, rtdb } = W;
   let C = null;
@@ -667,6 +671,22 @@ scenario('online-duo-spectator-natural-end', async () => {
     const inv = await pc.evaluate(() => document.getElementById('inventory-bar')?.textContent || '');
     r.ok(/👁️ أدوات اللاعبين/.test(inv) && !/تُكشف/.test(inv), `أدوات اللاعبين كُشفت للمشاهد: "${inv.slice(0, 50)}"`);
     r.ok(presC().state === 'online' && presC().c == null, `حضور المشاهد بعد النهاية "متصل" بلا كود: ${JSON.stringify(presC())}`);
+    // v39.1 (فحصك 2026-12-22): نافذة النتيجة وحدها — لا تنبيه "انتهت المباراة" فوقها، وزرّها "العودة للقائمة"
+    await sleep(4500);   // بعد مهلة انتظار النافذة (4 ثوانٍ) — لو كان التنبيه سيظهر لظهر
+    const endC = await pc.evaluate(() => ({ alerts: document.querySelectorAll('.end-alert').length,
+      win: !document.getElementById('winner-screen')?.classList.contains('hidden'),
+      msg: document.getElementById('winner-message')?.textContent || '', btn: document.getElementById('play-again')?.textContent || '' }));
+    r.ok(endC.win && endC.alerts === 0 && /فاز|تعادل/.test(endC.msg), `نافذة واحدة: النتيجة بلا تنبيه فوقها ${JSON.stringify(endC)}`);
+    r.ok(/العودة للقائمة/.test(endC.btn), `زر نافذة النتيجة عند المشاهد "العودة للقائمة": "${endC.btn}"`);
+    await pc.click('#play-again');
+    await sleep(800);
+    const outC = await pc.evaluate(() => { const vis = id => { const e = document.getElementById(id); return !!e && !e.classList.contains('hidden'); };
+      return { setup: vis('setup-screen'), win: vis('winner-screen'), board: vis('board'), mute: vis('spectator-mute'), cnt: vis('spectator-count'),
+        btn: document.getElementById('play-again')?.textContent || '', alerts: document.querySelectorAll('.end-alert').length }; });
+    r.ok(outC.setup && !outC.win && !outC.board && !outC.mute && !outC.cnt && outC.alerts === 0,
+      `نقر الزر: القائمة الرئيسية، بلا لوحة ولا زر كتم ولا عدّاد ${JSON.stringify(outC)}`);
+    r.ok(!/العودة للقائمة/.test(outC.btn), `ونصّ الزر عاد لأصله للمباريات التالية: "${outC.btn}"`);
+    r.ok(presC().state === 'online' && room().spectators?.userC == null, `بعد الخروج: "متصل" وخانته في الغرفة ممحوّة ${JSON.stringify({ p: presC().state, sp: room().spectators })}`);
     await settleNoViolations(r, pc, C.log, 'كريم (المشاهد)');
   } finally { if (C) await C.close(); await W.close(); }
 });

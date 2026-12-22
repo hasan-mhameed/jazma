@@ -2,10 +2,10 @@
 // الذكاء الاصطناعي للعب ضد الكمبيوتر
 // AI Player with different difficulty levels
 
-import { state } from "../core/state.js?v=1797754039";
-import { makeKey } from "../utils.js?v=1797754039";
-import { checkForSquare } from "../core/logic.js?v=1797754039";
-import { mulberry32, mixSeed } from "../core/rng.js?v=1797754039";
+import { state } from "../core/state.js?v=1797898486";
+import { makeKey } from "../utils.js?v=1797898486";
+import { checkForSquare } from "../core/logic.js?v=1797898486";
+import { mulberry32, mixSeed } from "../core/rng.js?v=1797898486";
 
 // دفعة الثغرات: عقد بحث "صعب" في تحدي اليوم (بدل حدّ الوقت — العمق نفسه على كل جهاز). نحو نصف ثانية إلى ثانية ونصف
 // على حاسوب عادي، وأبطأ على جوال ضعيف (في العامل — لا تتجمّد الواجهة). النسخة نفسها في aiWorker.js

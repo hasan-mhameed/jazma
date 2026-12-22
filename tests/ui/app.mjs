@@ -1540,9 +1540,100 @@ export async function outgoingInviteThenWatch() {
   return r;
 }
 
+// ── v39.1 (فحصك 2026-12-22): المشاهد في نهاية طبيعية — نافذة النتيجة وحدها وزرّها "العودة للقائمة" يُخرجه كاملاً
+// (جماعي: يبقى مشاهداً حتى النقر — كان فرع الزر بلا الحضور ولا إخفاء زر الكتم). الثنائي في Chromium (online-duo-spectator-natural-end) ──
+export async function spectatorResultWindow() {
+  const r = checker('v39.1: مشاهد جماعي ونهاية طبيعية — نافذة النتيجة وحدها (ولو مُحيت الغرفة بعدها)، زرّها "العودة للقائمة" يُخرجه (متصل، خانته ممحوّة، بلا زر كتم)، ونصّه يعود للعبة التالية');
+  const T = Date.now();
+  const data = {
+    'users/me': { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' } } },
+    'users/b': { uid: 'b', name: 'باسل', friends: { me: { uid: 'me', name: 'أنا' } }, presence: { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'M3Q4K7XP' } },
+    'users/x': { uid: 'x', name: 'خصم' }, 'users/y': { uid: 'y', name: 'ثالث' },
+    'rooms/M3Q4K7XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'b', playerCount: 3, turn: 1, createdAt: T - 60_000, pv: 37,
+      players: { b: { name: 'باسل', num: 1, active: true }, x: { name: 'خصم', num: 2, active: true }, y: { name: 'ثالث', num: 3, active: true } },
+      startedWith: { b: true, x: true, y: true }, move: { key: '', by: 0, seq: 0 } },
+  };
+  const H = await bootApp({ data });
+  try {
+    const shown = el => !!el && !el.classList.contains('hidden');
+    $(H, 'friends-btn').click(); await H.settle(0, 10);
+    cardOf(H, 'باسل')?.querySelector('.btn-watch')?.click();
+    await H.settle(100, 80);
+    const { config } = await H.import('js/config/config.js');
+    const dbg = { prep: H.doc.body.classList.contains('spectator-preparing'), load: shown($(H, 'spectator-loading')), info: shown($(H, 'info')), step: [...H.doc.querySelectorAll('[id^=online-step-]')].filter(shown).map(e => e.id), online: shown($(H, 'online-screen')) };
+    r.ok(config.spectator === true && shown($(H, "board")) && H.fb.get("rooms/M3Q4K7XP/spectators/me") != null, `أشاهد المباراة الجماعية ${JSON.stringify({ sp: config.spectator, board: shown($(H, "board")), slot: H.fb.get("rooms/M3Q4K7XP/spectators/me"), toast: H.doc.getElementById("shop-toast")?.textContent, ...dbg })}${errText(H)}`);
+    const label0 = $(H, 'play-again')?.textContent;
+    // آخر حركة: اللوحة اكتملت (4 مربعات) — endGame الحقيقي كما يستدعيه boardRenderer
+    const { endGame } = await H.import('js/ui/gameEnd.js');
+    const { state: gst } = await H.import('js/core/state.js');
+    gst.gameFinished = true;   // كـboardRenderer عند آخر حركة: يعلّمها منتهية ثم يستدعي endGame
+    await endGame(config, { 1: 2, 2: 1, 3: 1 });
+    await H.settle(50, 20);
+    const st = { win: shown($(H, 'winner-screen')), msg: $(H, 'winner-message')?.textContent, btn: $(H, 'play-again')?.textContent, alerts: H.doc.querySelectorAll('.end-alert').length };
+    r.ok(st.win && /باسل فاز/.test(st.msg || '') && st.alerts === 0, `نافذة النتيجة وحدها ${JSON.stringify(st)}`);
+    r.ok(/العودة للقائمة/.test(st.btn || ''), `زرّها عند المشاهد "العودة للقائمة": "${st.btn}"`);
+    // (مراجعة v39.1 V1) اللاعبون يغادرون نوافذهم فتُمحى الغرفة: نافذة النتيجة تبقى وحدها — لا تنبيه "غادر اللاعبون" فوقها
+    H.fb.set('rooms/M3Q4K7XP', null);
+    await H.settle(100, 40);
+    const st2 = { win: shown($(H, 'winner-screen')), alerts: H.doc.querySelectorAll('.end-alert').length, pres: (H.fb.get('users/me/presence') || {}).state };
+    r.ok(st2.win && st2.alerts === 0 && st2.pres === 'online', `مُحيت الغرفة: النافذة وحدها، وحضوري "متصل" ${JSON.stringify(st2)}`);
+    $(H, 'play-again').click();
+    await H.settle(50, 40);
+    const pres = H.fb.get('users/me/presence') || {};
+    const out = { setup: shown($(H, 'setup-screen')), win: shown($(H, 'winner-screen')), board: shown($(H, 'board')), mute: shown($(H, 'spectator-mute')),
+      spec: config.spectator, slot: H.fb.get('rooms/M3Q4K7XP/spectators/me'), pres: pres.state, c: pres.c ?? null };
+    r.ok(out.setup && !out.win && !out.board && !out.mute && out.spec === false && out.slot == null, `النقر: القائمة الرئيسية، خانتي ممحوّة، بلا زر كتم ${JSON.stringify(out)}`);
+    r.ok(out.pres === 'online' && out.c == null, `حضوري "متصل" بلا كود (${out.pres} ${out.c})`);
+    r.ok($(H, 'play-again')?.textContent === label0, `نصّ الزر عاد لأصله ("${$(H, 'play-again')?.textContent}")`);
+    // (مراجعة v39.1 V3) خرجت من نافذة المشاهد بغير زرّها ثم لعبت: نافذة اللاعب بنصّها الأصلي (لا "العودة" متبقية)
+    $(H, 'play-again').textContent = '🏠 العودة للقائمة';
+    Object.assign(config, { aiMode: 'ai', online: false, spectator: false, rows: 3, cols: 3, players: 2, multiPlayers: null });
+    await endGame(config, { 1: 3, 2: 1 });
+    await H.settle(50, 20);
+    r.ok(shown($(H, 'winner-screen')) && $(H, 'play-again')?.textContent === label0, `لعبة بعدها: نافذة النتيجة بنصّ زرّها الأصلي ("${$(H, 'play-again')?.textContent}")`);
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
+// ── (مراجعة v39.1 V2) ثنائي: النتيجة "طبيعية" وصلت ولوحة المشاهد لم تكتمل (فاتته آخر حركة) — لن تظهر نافذة نتيجة: التنبيه فوراً
+// (لا انتظار 4 ثوانٍ)، وخرج أثناء الانتظار في الحالة الأخرى: لا تنبيه فوق القائمة ──
+export async function spectatorNaturalNoBoard() {
+  const r = checker('v39.1 (مراجعة): مشاهد ثنائي — "طبيعية" ولوحته لم تكتمل: تنبيه "انتهت المباراة" فوراً بلا انتظار نافذة لن تظهر');
+  const T = Date.now();
+  const data = {
+    'users/me': { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' } } },
+    'users/b': { uid: 'b', name: 'باسل', friends: { me: { uid: 'me', name: 'أنا' } }, presence: { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' } },
+    'users/x': { uid: 'x', name: 'خصم' },
+    'rooms/K7Q4M3XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
+      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1,
+      clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } },
+  };
+  const H = await bootApp({ data });
+  try {
+    const shown = el => !!el && !el.classList.contains('hidden');
+    $(H, 'friends-btn').click(); await H.settle(0, 10);
+    cardOf(H, 'باسل')?.querySelector('.btn-watch')?.click();
+    await H.settle(100, 80);
+    r.ok(shown($(H, 'board')) && H.fb.get('rooms/K7Q4M3XP/spectators/me') != null, `أشاهد${errText(H)}`);
+    H.fb.set('rooms/K7Q4M3XP/result', { reason: 'natural', at: T, s: 'bpage001' });
+    H.fb.set('rooms/K7Q4M3XP/status', 'finished');
+    const t0 = Date.now();
+    let n = 0;
+    for (let i = 0; i < 30 && !(n = H.doc.querySelectorAll('.end-alert').length); i++) await H.settle(50, 2);
+    const dt = Date.now() - t0;
+    r.ok(n === 1 && !shown($(H, 'winner-screen')) && dt < 2500, `تنبيه واحد بعد ${dt}ms (لا انتظار 4 ثوانٍ) ولا نافذة نتيجة`);
+    r.ok((H.fb.get('users/me/presence') || {}).state === 'online', 'حضوري "متصل"');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
 export const APP_ALL = [friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
   repeatedSameAccountEvent, namesAndPhotosInDomUIs, friendsUnderRules, localStatsKeys, presenceSelfHeal, uiNotes115, privacyProfileSplit,
-  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio, friendWatch, inviteWhileWatchingUI, watchThenAcceptRace, outgoingInviteThenWatch];
+  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio, friendWatch, inviteWhileWatchingUI, watchThenAcceptRace, outgoingInviteThenWatch, spectatorResultWindow, spectatorNaturalNoBoard];
 
 // ── 3.3ج-5أ: الشكل في كل مكان — ما يكتبه الكود يمرّ فوق القواعد الجديدة (ملف اللاعب بحقوله وحدودها)، وما ضُمّ للدفعة:
 // أدوات تحدي اليوم من بذرة اليوم (1.17)، وتحدٍّ خرج منه اللاعب لا يأخذ نتيجة مباراة أخرى، وطلب صداقة ضاع ردّه ──
