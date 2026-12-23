@@ -1,5 +1,5 @@
 // 📄 notif.js — صوت إشعار
-import { audioManager } from "./audioManager.js?v=1797898486";
+import { audioManager } from "./audioManager.js?v=1797984088";
 
 let _unlocked = false;
 let _pending = false;
@@ -44,6 +44,7 @@ export function playNotifSound() {
   // نعمل resume لو suspended
   const play = () => {
     try {
+      ctx.__jzRan = true;
       const osc  = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.connect(gain);
@@ -56,9 +57,12 @@ export function playNotifSound() {
       osc.stop(ctx.currentTime + 0.4);
     } catch(e) {}
   };
-  if (ctx.state === "suspended") {
-    ctx.resume().then(play).catch(() => {});
-  } else {
-    play();
-  }
+  if (ctx.state === "running") { play(); return; }
+  if (ctx.state === "closed") return;
+  // v39.2: "interrupted" (Safari على iOS) كـ"suspended" — نوقظه ثم نعزف، وما تأخر (ينتظر لمسة) يُسقط
+  // (مراجعة v39.2 L1) كـplayTone: يُسقط فقط ما طُلب بلا لمسة بينما سياق عمل من قبل متوقف
+  const t0 = Date.now();
+  let inTap = false; try { inTap = !!(navigator.userActivation && navigator.userActivation.isActive); } catch {}
+  const ranBefore = !!ctx.__jzRan;
+  Promise.resolve(ctx.resume()).then(() => { if (ctx.state === "running" && (inTap || !ranBefore || Date.now() - t0 < 400)) play(); }).catch(() => {});
 }

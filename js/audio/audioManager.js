@@ -40,6 +40,25 @@ class AudioManager {
     // اللمس فتصل دائماً — فكانت الموسيقى تنتظر أول زر عادي بعد خطوات كثيرة. touchend يعدّه المتصفح إذناً، ورفع الإصبع بعد سحب
     // لا يُعدّ فلا يستهلك المحاولة (تُعاد عند الرفض)
     document.addEventListener("touchend", retryMusic);
+
+    // v39.2 (فحصك على الجوال 2026-12-23): أصوات النقر والنتيجة تختفي أحياناً والموسيقى شغّالة — Safari على iOS ينقل سياق
+    // المؤثرات إلى "interrupted" (قفل الشاشة، الخلفية، صوت إشعار أو مكالمة من تطبيق آخر)، والموسيقى عنصر <audio> يرجع وحده.
+    // مستمع أول لمسة يُزال بعد التهيئة، فلا شيء كان يوقظه: الآن كل لمسة حقيقية توقظ سياقاً غير شغّال (أو تنشئ غيره إن أُغلق)،
+    // ورجوع الصفحة للواجهة يحاول إيقاظه بلا لمسة (يسمح به المتصفح بعد تفاعل سابق)
+    const keepAlive = () => {
+      if (!this._initialized) return;                  // أول لمسة لـ_armGesture
+      try { if (navigator.userActivation && !navigator.userActivation.isActive) return; } catch {}
+      const c = this.audioContext;
+      if (!c) return;
+      if (c.state === "closed") { this.audioContext = null; this._initialized = false; this._initAudio(); return; }
+      if (c.state !== "running") Promise.resolve(c.resume()).catch(() => {});
+    };
+    ["mousedown", "touchend", "click", "keydown"].forEach(t => document.addEventListener(t, keepAlive));
+    document.addEventListener("visibilitychange", () => {
+      if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+      const c = this.audioContext;
+      if (this._initialized && c && c.state !== "running" && c.state !== "closed") Promise.resolve(c.resume()).catch(() => {});
+    });
   }
 
   _retryBlockedMusic() {
@@ -107,26 +126,35 @@ class AudioManager {
   // تشغيل صوت باستخدام frequency
   playTone(frequency, duration, type = 'sine', volume = null) {
     if (!this.enabled || !this.audioContext) return;
+    const ctx = this.audioContext;
 
     const play = () => {
-      const oscillator = this.audioContext.createOscillator();
-      const gainNode   = this.audioContext.createGain();
+      ctx.__jzRan = true;                              // عمل مرة على الأقل (لتمييز "مقاطَع" عن "يبدأ ببطء")
+      const oscillator = ctx.createOscillator();
+      const gainNode   = ctx.createGain();
       oscillator.connect(gainNode);
-      gainNode.connect(this.audioContext.destination);
+      gainNode.connect(ctx.destination);
       oscillator.frequency.value = frequency;
       oscillator.type = type;
       const vol = volume !== null ? volume : this.volume;
-      gainNode.gain.setValueAtTime(vol, this.audioContext.currentTime);
-      gainNode.gain.exponentialRampToValueAtTime(0.01, this.audioContext.currentTime + duration);
-      oscillator.start(this.audioContext.currentTime);
-      oscillator.stop(this.audioContext.currentTime + duration);
+      gainNode.gain.setValueAtTime(vol, ctx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + duration);
+      oscillator.start(ctx.currentTime);
+      oscillator.stop(ctx.currentTime + duration);
     };
 
-    if (this.audioContext.state === 'suspended') {
-      this.audioContext.resume().then(play).catch(() => {});      // (سياق أُغلق قبل أن يبدأ — لا خطأ في الـconsole)
-    } else {
-      play();
-    }
+    if (ctx.state === 'running') { play(); return; }
+    if (ctx.state === 'closed') return;                // اللمسة التالية تنشئ غيره (keepAlive)
+    // v39.2: "suspended" أو "interrupted" (Safari على iOS — كان يُعزف على ساعة متوقفة فلا يُسمع): نوقظه ثم نعزف، ونغمة تأخرت
+    // يقظتها (ينتظر لمسة) تُسقط — لا أصوات قديمة دفعة واحدة مع أول لمسة
+    // (مراجعة v39.2 L1) لا يُسقط: صوت لمسة الآن (صوت النقرة نفسها ليس "قديماً")، أو سياق لم يعمل بعد قط (Firefox وسماعات
+    // بلوتوث تفتح جهاز الصوت ببطء — كان يُعزف متأخراً قبل v39.2). يُسقط فقط ما طُلب بلا لمسة بينما سياق عمل من قبل متوقف
+    const t0 = Date.now();
+    let inTap = false; try { inTap = !!(navigator.userActivation && navigator.userActivation.isActive); } catch {}
+    const ranBefore = !!ctx.__jzRan;
+    Promise.resolve(ctx.resume()).then(() => {
+      if (this.audioContext === ctx && ctx.state === 'running' && (inTap || !ranBefore || Date.now() - t0 < 400)) play();
+    }).catch(() => {});      // (سياق أُغلق قبل أن يبدأ — لا خطأ في الـconsole)
   }
   
   // 🎵 بدء الموسيقى المصرية الخلفية

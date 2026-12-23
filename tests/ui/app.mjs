@@ -1166,7 +1166,7 @@ export async function resumeAndSessionLost() {
 //    والموسيقى لم تبدأ حتى آخر المباراة. المتصفح يمنع الصوت حتى أول لمسة: audioManager الحقيقي فوق متصفح وهمي يسمح أو يمنع،
 //    ولمسات يعدّها المتصفح إذناً وأخرى لا (touchstart وEscape)، وسياق صوت يبدأ متأخراً، وإغلاقٌ يرفض ما ينتظر ──
 export async function resumeAudio() {
-  const r = checker('3.6ب (فحصك 2026-12-18): الصوت بعد الرجوع بلا نقرة — حيث يسمح المتصفح (التطبيق المثبّت) يعمل فوراً (صوت الفوز والموسيقى)، وحيث يمنع: لا أصوات مكدّسة ولا تحذير ولا خطأ، والموسيقى تبدأ مع أول لمسة يعدّها المتصفح إذناً (لا تُستهلك بلمسة لا يعدّها)');
+  const r = checker('3.6ب + v39.2 (فحصك على الجوال: مقاطعة iOS): الصوت بعد الرجوع بلا نقرة — حيث يسمح المتصفح (التطبيق المثبّت) يعمل فوراً (صوت الفوز والموسيقى)، وحيث يمنع: لا أصوات مكدّسة ولا تحذير ولا خطأ، والموسيقى تبدأ مع أول لمسة يعدّها المتصفح إذناً (لا تُستهلك بلمسة لا يعدّها)');
   const saved = { document: globalThis.document, Audio: globalThis.Audio, window: globalThis.window, warn: console.warn,
     nav: Object.getOwnPropertyDescriptor(globalThis, 'navigator') };
   const file = path.join(PROJECT, 'js/audio/audioManager.js');
@@ -1183,7 +1183,7 @@ export async function resumeAudio() {
       for (const f of [...(env.listeners[t] || [])]) f({ type: t });
       env.transient = false;
     };
-    globalThis.document = { addEventListener(t, f) { (env.listeners[t] ||= []).push(f); }, removeEventListener(t, f) { env.listeners[t] = (env.listeners[t] || []).filter(x => x !== f); } };
+    globalThis.document = { visibilityState: 'visible', addEventListener(t, f) { (env.listeners[t] ||= []).push(f); }, removeEventListener(t, f) { env.listeners[t] = (env.listeners[t] || []).filter(x => x !== f); } };
     globalThis.Audio = class { constructor(src) { this.src = src; this.volume = 1; this.paused = true; }
       // (مراجعة v38.5) ios: كـWebKit — أول play() لكل عنصر يجب أن يكون داخل اللمسة نفسها (لا بعدها في then/مؤقت)، ثم يبقى مسموحاً له
       play() { env.plays.push(this.src);
@@ -1195,10 +1195,15 @@ export async function resumeAudio() {
         if (env.allowCtx && ctxDelay) setTimeout(() => { if (this.state === 'suspended') { this.state = 'running'; this._pending.splice(0).forEach(p => p.res()); } }, ctxDelay); }
       // كـChromium: resume بلا إذن ينتظر، وclose يرفض ما ينتظر
       resume() { if (this.state === 'closed') return Promise.reject(new Error('AudioContext is closed'));
+        // v39.2: كـSafari على iOS — "interrupted" (قفل الشاشة، إشعار): يعود داخل لمسة، أو بعد انتهاء المقاطعة، وإلا ينتظر
+        if (this.state === 'interrupted') {
+          if (env.transient || env.interruptionOver) { this.state = 'running'; this._pending.splice(0).forEach(p => p.res()); return Promise.resolve(); }
+          return new Promise((res, rej) => this._pending.push({ res, rej })); }
         if (env.allowCtx && (!ctxDelay || this.state === 'running')) { this.state = 'running'; return Promise.resolve(); }
         return new Promise((res, rej) => this._pending.push({ res, rej })); }
       close() { this.state = 'closed'; this._pending.splice(0).forEach(p => p.rej(new Error('InvalidStateError: AudioContext is closed'))); return Promise.resolve(); }
-      createOscillator() { return { connect() {}, frequency: {}, start() { env.tones++; }, stop() {} }; }
+      // نغمة تُسمع فقط إن كان السياق يعمل لحظتها (على ساعة متوقفة — "interrupted" — تُعزف بلا صوت: silent)
+      createOscillator() { const c = this; return { connect() {}, frequency: {}, start() { if (c.state === 'running') env.tones++; else env.silent = (env.silent || 0) + 1; }, stop() {} }; }
       createGain() { return { connect() {}, gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} } }; } }
     globalThis.window = { AudioContext: Ctx };
     Object.defineProperty(globalThis, 'navigator', { configurable: true, writable: true, value: {
@@ -1277,6 +1282,10 @@ export async function resumeAudio() {
       slow.am.tryUnlock(); await tick(800);
       slow.am.playWin(); await tick(700);
       r.ok(slow.ctxs.length === 1 && slow.ctxs[0].state === 'running' && slow.tones > 0, `(و) مسموح وجهاز الصوت بطيء (600ms): لا يُغلق، وصوت الفوز يُسمع بلا لمسة (${slow.ctxs.map(c => c.state)})`);
+      // (مراجعة v39.2 L1) صوت طُلب وجهاز الصوت ما زال يفتح (لم يعمل قط): يُعزف حين يبدأ — لا يُسقط كـ"قديم"
+      const slow2 = await world({ allowMedia: true, policy: 'allowed', ctxDelay: 700 });
+      slow2.am.tryUnlock(); slow2.am.playButtonClick(); await tick(900);
+      r.ok(slow2.ctxs[0]?.state === 'running' && slow2.tones === 1, `(و) نقرة أثناء فتح جهاز الصوت البطيء (700ms): تُسمع حين يبدأ (نغمات ${slow2.tones})`);
     }
     {   // (ح) متصفح بلا userActivation (Safari قديم): حدث قبل أن يُغلق السياق المعلّق يستهلك الانتظار — الإغلاق يعيده
       const e = await world({ allowMedia: true, allowCtx: false, noActivationApi: true });
@@ -1292,6 +1301,31 @@ export async function resumeAudio() {
       e.fire('touchend'); await tick(20);                       // نقرة على اللوحة: لمس بلا click
       e.am.playLineDraw(); await tick(300);
       r.ok(!e.am.egyptianMusic.paused && e.tones > 0, `(ط) آيفون: نقرة اللوحة وحدها تشغّل الموسيقى والأصوات معاً (محاولات الموسيقى ${e.music()}، نغمات ${e.tones})`);
+    }
+    {   // (ي) v39.2 (فحصك على الجوال 2026-12-23): iOS يقاطع سياق المؤثرات ("interrupted") بعد قفل الشاشة أو إشعار — النقر
+        //     والنتيجة بلا صوت والموسيقى شغّالة. لا عزف على ساعة متوقفة؛ أي لمسة توقظه (والمؤجَّل لا ينطلق دفعة واحدة)؛
+        //     رجوع الصفحة بعد انتهاء المقاطعة يوقظه بلا لمسة؛ وسياق أغلقه النظام تنشئ اللمسة غيره
+      const e = await world({ allowMedia: true, ios: true, withNotif: false });
+      e.am.tryUnlock(); e.am.startBackgroundMusic(); await tick(20);
+      e.fire('touchend'); await tick(20);
+      e.am.playButtonClick(); await tick(20);
+      const c = e.ctxs[0], t1 = e.tones;
+      r.ok(c && c.state === 'running' && t1 > 0 && !e.am.egyptianMusic.paused, `(ي) قبل المقاطعة: النقر يُسمع والموسيقى تعمل (نغمات ${t1})`);
+      c.state = 'interrupted';
+      e.am.playButtonClick(); e.am.playWin(); await tick(1300);   // آخر نغمة في لحن الفوز بعد 450ms — كلها "قديمة" عند اللمسة
+      r.ok(e.tones === t1 && !(e.silent > 0), `(ي) أثناء المقاطعة: لا نغمات على ساعة متوقفة (صامتة ${e.silent || 0})`);
+      e.fire('touchend'); await tick(10);
+      e.am.playButtonClick(); await tick(30);
+      r.ok(c.state === 'running' && e.tones === t1 + 1, `(ي) أول لمسة بعدها: السياق يعمل ونقرتها تُسمع، والمؤجَّل لم ينطلق دفعة واحدة (${c.state}، نغمات ${e.tones - t1})`);
+      c.state = 'interrupted'; e.interruptionOver = true;
+      e.fire('visibilitychange', { gesture: false }); await tick(10);
+      const t2 = e.tones; e.am.playWin(); await tick(800);
+      r.ok(c.state === 'running' && e.tones > t2, `(ي) رجوع الصفحة بعد انتهاء المقاطعة: يعود بلا لمسة وصوت النتيجة يُسمع (${c.state})`);
+      c.state = 'closed';
+      e.fire('touchend'); await tick(20);
+      const t3 = e.tones; e.am.playButtonClick(); await tick(30);
+      r.ok(e.ctxs.length === 2 && e.ctxs[1].state === 'running' && e.tones > t3 && !e.am.egyptianMusic.paused,
+        `(ي) سياق أغلقه النظام: اللمسة تنشئ غيره والنقر يُسمع، والموسيقى باقية (${e.ctxs.map(x => x.state)})`);
     }
     {   // (ز) الموسيقى أُوقفت قبل أول لمسة (انتهت المباراة): اللمسة لا تعيدها
       const e = await world({ allowMedia: false });
@@ -1631,9 +1665,53 @@ export async function spectatorNaturalNoBoard() {
   return r;
 }
 
+// ── v39.2 (فحصك 2026-12-23): نافذة "جارٍ فتح المباراة" الصغيرة عند "شاهد" — كانت تعرض بقايا مباراتي السابقة ("🟢 دورك!" ثم
+// "⏳ دور خصمك..." وأسماءها) قبل "👁️ وضع المشاهدة". الآن: نص محايد من أول لحظة، وشريط الأسماء مخفي حتى تصل أسماء هذه المباراة،
+// ولا "دورك/دور خصمك" للمشاهد أبداً (بل "👁️ دور فلان") ──
+export async function spectatePanelNoStale() {
+  const r = checker('v39.2: "شاهد" — النافذة الصغيرة قبل فتح المباراة بلا بقايا مباراتي السابقة (لا "دورك" ولا "دور خصمك" ولا أسماؤها)، وأسماء هذه المباراة فقط، والدور للمشاهد "👁️ دور فلان"');
+  const T = Date.now();
+  const data = {
+    'users/me': { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' } } },
+    'users/b': { uid: 'b', name: 'باسل', friends: { me: { uid: 'me', name: 'أنا' } }, presence: { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' } },
+    'users/x': { uid: 'x', name: 'خصم' },
+    'rooms/K7Q4M3XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
+      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1,
+      clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } },
+  };
+  const H = await bootApp({ data });
+  try {
+    const ind = $(H, 'online-turn-indicator'), my = $(H, 'online-my-name'), opp = $(H, 'online-opp-name'), bar = $(H, 'online-game-bar');
+    // بقايا مباراتي السابقة (كما تتركها مباراة لعبتها قبل المشاهدة)
+    ind.textContent = '🟢 دورك!'; my.textContent = 'أنا'; opp.textContent = 'كريم';
+    const seen = [];   // كل ما يظهر في النافذة الصغيرة ما دامت ظاهرة
+    const snap = () => { const st = $(H, 'online-step-playing'), scr = $(H, 'online-screen');
+      if (st && !st.classList.contains('hidden') && scr && !scr.classList.contains('hidden'))
+        seen.push({ t: ind.textContent, names: bar.style.visibility === 'hidden' ? '' : `${my.textContent}|${opp.textContent}` }); };
+    const MO = H.doc.defaultView.MutationObserver;
+    const mo = new MO(snap); [ind, my, opp, bar, $(H, 'online-step-playing'), $(H, 'online-screen')].forEach(n => mo.observe(n, { childList: true, characterData: true, subtree: true, attributes: true }));
+    $(H, 'friends-btn').click(); await H.settle(0, 10);
+    cardOf(H, 'باسل')?.querySelector('.btn-watch')?.click();
+    snap();
+    await H.settle(100, 80);
+    mo.disconnect();
+    const texts = [...new Set(seen.map(x => x.t))], names = [...new Set(seen.map(x => x.names).filter(Boolean))];
+    r.ok(seen.length > 0 && !texts.some(t => /دورك|دور خصمك/.test(t)), `النافذة الصغيرة بلا "دورك" ولا "دور خصمك": ${JSON.stringify(texts)}`);
+    r.ok(!names.some(n => /أنا|كريم/.test(n)) && names.every(n => n === 'باسل|خصم'), `أسماء هذه المباراة فقط (لا أسماء مباراتي السابقة): ${JSON.stringify(names)}`);
+    r.ok(H.fb.get('rooms/K7Q4M3XP/spectators/me') != null && !$(H, 'board').classList.contains('hidden'), `فُتحت المشاهدة${errText(H)}`);
+    const { updateOnlineTurnIndicator } = await H.import('js/ui/onlineGame.js');
+    updateOnlineTurnIndicator(ind);
+    r.ok(/^👁️ دور (باسل|خصم)$/.test(ind.textContent), `دور المشاهد "👁️ دور فلان" لا "دور خصمك": "${ind.textContent}"`);
+    r.ok(bar.style.visibility === '', 'شريط الأسماء ظاهر بعد الفتح (لا يبقى مخفياً لمباريات اللاعب)');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
 export const APP_ALL = [friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
   repeatedSameAccountEvent, namesAndPhotosInDomUIs, friendsUnderRules, localStatsKeys, presenceSelfHeal, uiNotes115, privacyProfileSplit,
-  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio, friendWatch, inviteWhileWatchingUI, watchThenAcceptRace, outgoingInviteThenWatch, spectatorResultWindow, spectatorNaturalNoBoard];
+  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio, friendWatch, inviteWhileWatchingUI, watchThenAcceptRace, outgoingInviteThenWatch, spectatorResultWindow, spectatorNaturalNoBoard, spectatePanelNoStale];
 
 // ── 3.3ج-5أ: الشكل في كل مكان — ما يكتبه الكود يمرّ فوق القواعد الجديدة (ملف اللاعب بحقوله وحدودها)، وما ضُمّ للدفعة:
 // أدوات تحدي اليوم من بذرة اليوم (1.17)، وتحدٍّ خرج منه اللاعب لا يأخذ نتيجة مباراة أخرى، وطلب صداقة ضاع ردّه ──

@@ -1,6 +1,6 @@
 // 📄 logic.js — v11.8
-import { makeKey } from "../utils.js?v=1797898486";
-import { state }   from "./state.js?v=1797898486";
+import { makeKey } from "../utils.js?v=1797984088";
+import { state }   from "./state.js?v=1797984088";
 
 // التحقق من اكتمال مربع واحد
 export function checkForSquare(r, c) {

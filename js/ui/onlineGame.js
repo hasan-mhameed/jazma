@@ -1,19 +1,19 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1797898486";
-import { setMyPresence, presenceNote } from "../presence.js?v=1797898486";
-import { updateScoreboard } from "./scoreboard.js?v=1797898486";
-import { config } from "../config/config.js?v=1797898486";
-import { onlineManager, matchHint } from "../firebase.js?v=1797898486";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797898486";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797898486";
-import { state } from "../core/state.js?v=1797898486";
-import { getCurrentUser } from "../auth.js?v=1797898486";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797898486";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797898486";
-import { renderTurnText } from "./turnManager.js?v=1797898486";
-import { esc } from "./safeText.js?v=1797898486";
-import { refreshInventory } from "./powersUI.js?v=1797898486";
+import { audioManager } from "../audio/audioManager.js?v=1797984088";
+import { setMyPresence, presenceNote } from "../presence.js?v=1797984088";
+import { updateScoreboard } from "./scoreboard.js?v=1797984088";
+import { config } from "../config/config.js?v=1797984088";
+import { onlineManager, matchHint } from "../firebase.js?v=1797984088";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797984088";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797984088";
+import { state } from "../core/state.js?v=1797984088";
+import { getCurrentUser } from "../auth.js?v=1797984088";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797984088";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797984088";
+import { renderTurnText } from "./turnManager.js?v=1797984088";
+import { esc } from "./safeText.js?v=1797984088";
+import { refreshInventory } from "./powersUI.js?v=1797984088";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) {
   const stepName        = document.getElementById("online-step-name");
@@ -219,6 +219,15 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
   // ── الانضمام لغرفة ───────────────────────────────────────────
   // 👁️ مشاهدة مباراة بالكود (الطبقة 1 — مدخل الاختبار)
   const spectateBtn = document.getElementById("spectate-btn");
+  // v39.2 (فحصك 2026-12-23): نافذة "جارٍ فتح المباراة" الصغيرة كانت تعرض بقايا مباراتي السابقة ("🟢 دورك!" وأسماءها) قبل
+  // أن تُفتح المشاهدة — نص محايد وشريط الأسماء مخفي حتى تصل أسماء المباراة (launchSpectator يكتبها ويُظهره)
+  function prepSpectatePanel() {
+    onlineMyName.textContent = ""; onlineOppName.textContent = "";
+    const bar = document.getElementById("online-game-bar"); if (bar) bar.style.visibility = "hidden";
+    onlineTurnInd.textContent = "👁️ جارٍ فتح المباراة..."; onlineTurnInd.style.color = "#60a5fa";
+  }
+  const unprepSpectatePanel = () => { const bar = document.getElementById("online-game-bar"); if (bar) bar.style.visibility = ""; };
+
   spectateBtn?.addEventListener("click", async () => {
     if (_opBusy > 0) return;
     const code = normalizeRoomCode(roomCodeInput?.value);   // 3.3ج-6: بأي حالة حروف، بالشرطة أو بدونها
@@ -227,11 +236,13 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     spectateBtn.disabled = true;
     _spectateLoading = true;
     try {
+      prepSpectatePanel();
       showStep("playing");   // من داخل النطاق الصحيح
       await launchSpectator(code, onlineTurnInd, onGameStart);
     } catch (e) {
       // 3.6أ: نعود لخطوة الكود والرسالة فيها — كانت "lobby" (انتظار المنشئ: "🏠 غرفتك جاهزة!") فتختفي الرسالة معها
       _spectateLoading = false;
+      unprepSpectatePanel();
       showStep("name");
       showError(e.message || "تعذّرت المشاهدة");
       syncPresence();
@@ -1143,6 +1154,9 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     config.multiPlayers = players;
     // الدور يبدأ عند أصغر رقم حاضر فعلاً
     state.currentPlayer = nums.length ? Math.min(...nums) : 1;
+    // (مراجعة v39.2 L2) أسماء هذه المباراة في شريط النافذة الصغيرة — لا أسماء مباراة سابقة (أو مشاهدة) لحظة التحميل
+    onlineMyName.textContent = names[myNum] || "";
+    onlineOppName.textContent = Object.keys(names).map(Number).filter(n => n !== myNum).sort((a, b) => a - b).map(n => names[n]).join("، ");
     showStep("playing");
     // نستخدم مسار اللعب الأونلاين المتعدد
     launchOnlineMultiGame(myNum, onlineTurnInd, onGameStart);
@@ -1372,10 +1386,12 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     if (onlineManager.roomCode && !onlineManager.isSpectator) throw new Error("أنت في غرفة أو مباراة الآن");
     _spectateLoading = true;
     try {
+      prepSpectatePanel();
       showStep("playing");
       await launchSpectator(code, onlineTurnInd, onGameStart, { liveOnly: true });
     } catch (e) {
       _spectateLoading = false;
+      unprepSpectatePanel();
       showStep("name");
       syncPresence();    // لا يبقى "يشاهد" لحظة عند أصدقائي بعد الفشل
       throw e;
@@ -1764,6 +1780,12 @@ export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {
     onlineTurnInd.textContent = "👁️ وضع المشاهدة";
     onlineTurnInd.style.color = "#60a5fa";
   }
+  // v39.2: أسماء هذه المباراة في شريط النافذة الصغيرة (لا أسماء مباراتي السابقة)، ثم يظهر
+  { const nm = Object.keys(names).map(Number).sort((a, b) => a - b).map(n => names[n]).filter(Boolean);
+    const a = document.getElementById("online-my-name"), b = document.getElementById("online-opp-name");
+    if (a) a.textContent = nm[0] || "";
+    if (b) b.textContent = nm.slice(1).join("، ");
+    const bar = document.getElementById("online-game-bar"); if (bar) bar.style.visibility = ""; }
 
   // نجلب خريطة العناصر ليطابق توزيع الأدوات ما يراه اللاعبون
   config._sharedElementMap = null;
@@ -2477,6 +2499,12 @@ export function updateOnlineTurnIndicator(el) {
   if (isOutOfMatch()) {                     // خرجتُ وأتابع الباقين (لا "دور خصمك" بلا معنى)
     el.textContent = "👁️ تشاهد — خرجت من المباراة";
     el.style.color = "#94a3b8";
+    return;
+  }
+  if (config.spectator) {                   // v39.2: المشاهد لا "دور" له ولا "خصم" — دور من؟
+    const who = config.onlinePlayerNames?.[state.currentPlayer];
+    el.textContent = `👁️ دور ${who || `اللاعب ${state.currentPlayer || 1}`}`;
+    el.style.color = "#60a5fa";
     return;
   }
   const isMyTurn = state.currentPlayer === config.onlinePlayerNum;
