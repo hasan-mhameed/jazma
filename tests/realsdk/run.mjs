@@ -882,7 +882,14 @@ function latencyProxy(targetPort, oneWayMs, setupMs = 0) {
     c.on('error', () => {}); s.on('error', () => {});
     c.on('close', () => s.destroy()); s.on('close', () => c.destroy());
   });
-  return new Promise(r => srv.listen(0, () => r({ port: srv.address().port, close: () => srv.close() })));
+  // (2ب) منفذ الوسيط كمنفذ الخادم: لا يُعاد استعماله، والعميل الذي يتصل عبره يحمل اسم قاعدة بمنفذه — يُعرّف للخادم
+  const once = () => new Promise(r => srv.listen(0, () => r(srv.address().port)));
+  return (async () => {
+    let port = await once();
+    for (let i = 0; i < 50 && FakeRTDB.usedPorts.has(port); i++) { await new Promise(r => srv.close(() => r())); port = await once(); }
+    FakeRTDB.usedPorts.add(port); FakeRTDB.aliases.set(port, targetPort);
+    return { port, close: () => srv.close() };
+  })();
 }
 
 // v36.0 (الخطوة 1.11، مراجعة 1.11 الثالثة): التسجيل بإيميل بـ auth.js الحقيقي والحزمة الحقيقية على شبكات بأزمنة مختلفة.
@@ -1478,9 +1485,13 @@ async function roomIndexReal() {
     const old = Date.now() - 2 * 3600 * 1000;
     S.setAt('rooms/777777', { cfg: { rows: 4, cols: 4 }, status: 'playing', p1name: 'س', p1uid: 'uX', p2name: 'ص', p2uid: 'uY', createdAt: old, move: { key: '', by: 0, seq: 0 } });
     seedAgeReal(S, '777777', old); seedAgeReal(S, '888888', old);
+    // 2ب: ونبضها ومدخلها في فهرس المباريات الجارية (صفحات لاعبيها ماتت والغرفة بقيت "جارية") — يُمحيان معها
+    S.setAt('live/777777', { 1: { t: old, s: 'sx1' }, 2: { t: old, s: 'sx2' } });
+    S.setAt('watch/777777', { t: old, k: 'd', rows: 4, cols: 4, p: { uX: { n: 'س', s: 1 }, uY: { n: 'ص', s: 2 } }, w: 0 });
     const liveTok = S.getAt(`roomAge/${code}/k`);
     await devs.A.cleanupOldRooms(); await wait(300);
     r.ok(S.getAt('rooms/777777') == null && ageGoneReal(S, '777777') && ageGoneReal(S, '888888'), 'القديم مُسح مع عمره وتذكرته (5ج)');
+    r.ok(S.getAt('live/777777') == null && S.getAt('watch/777777') == null, `(2ب) ونبضها ومدخلها في فهرس المباريات الجارية مُحيا معها (${JSON.stringify({ live: !!S.getAt('live/777777'), watch: !!S.getAt('watch/777777') })})`);
     r.ok(room(code) && ageBoundReal(S, code), 'الغرفة الحديثة وعمرها وتذكرتها باقية');
     const ga = gets.find(g => g.p === 'ageList');
     r.ok(ga && ga.q && ga.q.i === '.value' && ga.q.l === 20 && typeof ga.q.ep === 'number' && ga.q.ep <= Date.now() - 3600 * 1000,
@@ -1490,6 +1501,55 @@ async function roomIndexReal() {
     // الرفض الوحيد المتوقَّع: محاولة الانضمام الأولى بذاكرة باردة (txnAsJoiner — قبل الإعادة الدافئة، ترتيب القواعد أولاً)
     const unexpected = S.denied.filter(d => !(d.a === 'p' && d.p === `/rooms/${code}` && d.uid === 'uB'));
     r.ok(unexpected.length === 0, 'لا رفض من القواعد للفهرس أو الأعمار أو الإنشاء' + (unexpected[0] ? `: ${JSON.stringify(unexpected[0])}` : ''));
+  } finally { for (const d of Object.values(devs)) { try { d.__off(); } catch {} } S.close(); }
+}
+
+// ── 2ب: فهرس المباريات الجارية بالحزمة الحقيقية — الإدراج "إن لم يوجد" (معاملة بذاكرة باردة)، والاستعلام على السلك أحدث 30
+// مرتّبة بالوقت، وعدد المشاهدين من لاعب، والمحو مع النهاية، والشاشة تمحو مدخل مباراة منتهية — بلا رفض ──
+async function liveIndexReal() {
+  const r = suite('2ب: فهرس المباريات الجارية بالحزمة الحقيقية — إدراج مرة واحدة من اللاعبين، استعلام أحدث 30 بالوقت على السلك، عدد المشاهدين، محو مع النهاية — بلا رفض');
+  const W = await duoWorld(['A', 'B', 'C']);
+  const { S, M, devs, room, until } = W;
+  try {
+    S.setAt('profiles/uA', { name: 'أحمد', photo: '', xp: 0 }); S.setAt('profiles/uB', { name: 'باسل', photo: '', xp: 0 });
+    const host = await M.A.findRandomMatch(CFG, 'أحمد');
+    const code = host.code;
+    await M.B.findRandomMatch(CFG, 'باسل');
+    await until(() => room(code)?.status === 'playing');
+    const d0 = S.denied.length;
+    M.A.startMatchLive(); M.B.startMatchLive();      // كما تفعل الواجهة مع اللوحة: نبض كل مقعد بجلسة صاحبه (يُثبت المقعد للفهرس)
+    await M.A.initClock({ 1: 180, 2: 180 }, 1);
+    await until(() => typeof room(code)?.clock?.startedAt === 'number');
+    const t0 = room(code).clock.startedAt;
+    // مستمع الساعة عند كلٍّ منهما يُدرجها (كاتب الساعة يرى أولاً تقديراً محلياً لوقت البدء — يُقرأ من الخادم بعد لحظة)
+    await until(() => !!S.getAt('watch/' + code) && M.A._watchListed === code && M.B._watchListed === code, 6000);
+    const e = S.getAt('watch/' + code) || {};
+    r.ok(e.t === t0 && e.k === 'd' && e.rows === 4 && e.cols === 4 && e.p?.uA?.n === 'أحمد' && e.p?.uA?.s === 1 && e.p?.uB?.n === 'باسل' && e.p?.uB?.s === 2,
+      `المدخل كما في الغرفة والملفات العامة (${JSON.stringify(e)})`);
+    r.ok(M.A._watchListed === code && M.B._watchListed === code, 'اللاعبان كلاهما يعرفان أنها مُدرجة (الثاني وجدها فلم يكتب فوقها)');
+    // الشاشة (حساب ثالث): أحدث 30 مرتّبة بالوقت على السلك، والمباراة فيها
+    S.gets = [];
+    const list = await devs.C.listLiveMatches();
+    const q = (S.gets || []).find(g => g.p === 'watch');
+    r.ok(list.some(x => x.code === code) && q && q.q && q.q.i === 't' && q.q.l === 30 && q.q.vf === 'r',
+      `استعلام الشاشة على السلك: بالوقت، أحدث 30 (${JSON.stringify(q && q.q)})`);
+    r.ok(!(S.gets || []).some(g => g.p === 'watch' && !g.q), 'لا قراءة للفهرس كله');
+    // عدد المشاهدين من لاعب (بعد هدوء ثانية ونصف)
+    S.setAt(`rooms/${code}/spectators/uC`, { name: 'كريم', at: Date.now() });
+    M.A._lastSpecCount = 1; M.A._syncWatchW(code);
+    await until(() => S.getAt(`watch/${code}/w`) === 1, 4000);
+    r.ok(S.getAt(`watch/${code}/w`) === 1, `عدد المشاهدين في الفهرس 1 (${S.getAt(`watch/${code}/w`)})`);
+    // انتهت: يُمحى المدخل (مستمع حالة الغرفة عند اللاعبين)
+    S.setAt(`rooms/${code}/status`, 'finished'); S.broadcast(`rooms/${code}/status`);
+    await until(() => S.getAt('watch/' + code) == null, 4000);
+    r.ok(S.getAt('watch/' + code) == null, 'انتهت: مُحي المدخل');
+    // مدخل مباراة منتهية بقي (لاعبوها أُغلقت صفحاتهم): الشاشة تمحوه — بلا رفض
+    S.setAt('watch/' + code, e); S.setAt(`live/${code}`, null);
+    const st = await devs.C.liveMatchState(code);
+    await until(() => S.getAt('watch/' + code) == null, 3000);
+    r.ok(st === 'gone' && S.getAt('watch/' + code) == null, `الشاشة: منتهية → "gone" ومُحي مدخلها (${st})`);
+    const denied = S.denied.slice(d0);
+    r.ok(denied.length === 0, 'لا رفض' + (denied[0] ? `: ${JSON.stringify(denied[0])}` : ''));
   } finally { for (const d of Object.values(devs)) { try { d.__off(); } catch {} } S.close(); }
 }
 
@@ -1714,7 +1774,11 @@ async function sessionTakeoverReal() {
     await wait(200);
     r.ok(denied && !S.getAt(`rooms/${code}/moves/0003`) && S.getAt(`live/${code}/1`)?.s === s2 && S.denied.length - d0 >= 2, 'كتابة القديمة بمعرّفها (حركة ونبض) رُفضت');
     devs.A.__off();
-    const unexpected = S.denied.slice(pre, d0).filter(d => !(d.uid === 'uA' && String(d.p).includes(`live/${code}/1`)));
+    // 2ب (حدّ مقبول): الخصم يُدرج المباراة في الفهرس ونبض مقعدي ما زال بجلسة الصفحة القديمة (انتقلتُ للتوّ) — القواعد ترفض
+    // (المقعد يُثبته نبض صاحبه بجلسته الحالية) ويُعاد الإدراج بعد مهلة بنبض الجديدة؛ رفض واحد على مدخل الفهرس متوقَّع هنا
+    const watchDenied = S.denied.slice(pre, d0).filter(d => d.uid === 'uB' && String(d.p) === `/watch/${code}`);
+    r.ok(watchDenied.length <= 1, `رفض الفهرس في لحظة الانتقال مرة واحدة على الأكثر (${watchDenied.length})`);
+    const unexpected = S.denied.slice(pre, d0).filter(d => !(d.uid === 'uA' && String(d.p).includes(`live/${code}/1`)) && !watchDenied.includes(d));
     r.ok(unexpected.length === 0, 'لا رفض غير متوقّع' + (unexpected[0] ? `: ${JSON.stringify(unexpected[0])}` : ''));
   } finally { for (const d of Object.values(devs)) { try { d.__off(); } catch {} } S.close(); }
   // (ب) لوبي جماعي: صفحة أخرى أخذت الحساب — القديمة تغادر مقعدها (لا مقعد شبح ينتظره الباقون)
@@ -1793,7 +1857,7 @@ const all = [offlineExitThenReconnect, blipDuringWithdraw, onlineExit, creatorSt
   duoCancelThenClose, duoJoinAckLost, duoCodeJoinAckLost, duoCreateBlip, duoAbortRetried, duoCancelDuringReopen,
   duoHostBlipRestores, duoRestoreKeepsGuestOut, duoEvictedGuestOp, duoOrphanNodeRestores, duoCancelStrayFinished,
   inviteConditionalRemovals, registrationProfile, friendsRealRules, presenceHealsReal, mixedVersions, twoTabAccept,
-  chatRealRules, chatLastReadReal, roomCodeCollisionReal, lobbyRacesReal, friendsCodeFirstReal, friendsClockSkewReal, gameplayWritesReal, presenceWritesReal, beatDeniedNoLoop, ownResultUnconfirmed, sessionTakeoverReal, numbersRealC4, profileSyncRaceReal, dailyLostAckReal, friendLostAckReal, roomIndexReal, roomCleanSkewReal, presenceCodeReal];
+  chatRealRules, chatLastReadReal, roomCodeCollisionReal, lobbyRacesReal, friendsCodeFirstReal, friendsClockSkewReal, gameplayWritesReal, presenceWritesReal, beatDeniedNoLoop, ownResultUnconfirmed, sessionTakeoverReal, numbersRealC4, profileSyncRaceReal, dailyLostAckReal, friendLostAckReal, roomIndexReal, roomCleanSkewReal, presenceCodeReal, liveIndexReal];
 // ONLY=اسم1,اسم2 npm test — تشغيل فحوص بعينها (للتطوير وفحص الطفرات)
 const pick = process.env.ONLY ? all.filter(f => process.env.ONLY.split(',').includes(f.name)) : all;
 console.log('\n🔬 firebase.js بحزمة Firebase الحقيقية');

@@ -23,7 +23,7 @@ export function gen(dev, port, { uid = null } = {}) {
   s = s.replace(/from "\.\/core\/presenceRules\.js(\?v=\d+)?"/, `from "${pathToFileURL(path.join(PROJECT, 'js/core/presenceRules.js')).href}"`);
   rep(/const app = initializeApp\(firebaseConfig\);/,
     `import { connectDatabaseEmulator, goOffline as __gOff, goOnline as __gOn } from "firebase/database";\n` +
-    `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam" }, "${dev}_${port}");`);
+    `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam_${process.pid}_${port}" }, "${dev}_${port}");`);
   rep(/const db\s+= getDatabase\(app\);/,
     `const db = getDatabase(app); connectDatabaseEmulator(db, "localhost", ${port}, { mockUserToken: { sub: "${UID}" } });\n` +
     `export const __db = db; export const __off = () => __gOff(db); export const __on = () => __gOn(db);`);
@@ -46,7 +46,7 @@ export function genInvite(dev, port) {
   rep(/from "\.\/auth\.js(\?v=\d+)?"/, `from "./auth_${dev}.mjs"`);
   rep(/const app = getApps\(\)\.length \? getApps\(\)\[0\] : initializeApp\(firebaseConfig\);/,
     `import { connectDatabaseEmulator, goOffline as __gOff, goOnline as __gOn } from "firebase/database";\n` +
-    `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam" }, "inv_${dev}_${port}");`);
+    `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam_${process.pid}_${port}" }, "inv_${dev}_${port}");`);
   rep(/const db\s+= getDatabase\(app\);/,
     `const db = getDatabase(app); connectDatabaseEmulator(db, "localhost", ${port}, { mockUserToken: { sub: "u${dev}" } });\n` +
     `export const __off = () => __gOff(db); export const __on = () => __gOn(db);`);
@@ -68,7 +68,7 @@ export function genAuth(dev, port, uid = 'u' + dev) {
   rep(/from "https:\/\/www\.gstatic\.com\/firebasejs\/[\d.]+\/firebase-database\.js"/, 'from "firebase/database"');
   rep(/const app\s+= getApps\(\)\.length \? getApps\(\)\[0\] : initializeApp\(firebaseConfig\);/,
     `import { connectDatabaseEmulator } from "firebase/database";\n` +
-    `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam" }, "auth_${dev}_${port}");`);
+    `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam_${process.pid}_${port}" }, "auth_${dev}_${port}");`);
   rep(/const db\s+= getDatabase\(app\);/, `const db = getDatabase(app); connectDatabaseEmulator(db, "localhost", ${port}, { mockUserToken: { sub: ${JSON.stringify(uid)} } });`);
   // v36.1 (1.12): مفتاح الإحصائيات من ملف المشروع نفسه (وحدة نقية بلا استيرادات) — النسخ القديمة بلا هذا الاستيراد
   s = s.replace(/from "\.\/core\/statsKey\.js(\?v=\d+)?"/, `from "${pathToFileURL(path.join(PROJECT, 'js/core/statsKey.js')).href}"`);
@@ -117,7 +117,7 @@ export function genFriends(dev, port, { uid = 'u' + dev, src = null } = {}) {
   rep(/from "\.\/auth\.js(\?v=\d+)?"/, `from "./${authMod}"`);
   rep(/const app = getApps\(\)\.length \? getApps\(\)\[0\] : initializeApp\(firebaseConfig\);/,
     `import { connectDatabaseEmulator, goOffline as __gOff, goOnline as __gOn } from "firebase/database";\n` +
-    `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam" }, "fr_${dev}_${port}");`);
+    `const app = initializeApp({ ...firebaseConfig, databaseURL: "http://localhost:${port}?ns=jazam_${process.pid}_${port}" }, "fr_${dev}_${port}");`);
   s = s.replace(/from "\.\/core\/textLimits\.js(\?v=\d+)?"/, `from "${pathToFileURL(path.join(PROJECT, 'js/core/textLimits.js')).href}"`);   // 3.3ج-5أ
   rep(/const db\s+= getDatabase\(app\);/,
     `const db = getDatabase(app); connectDatabaseEmulator(db, "localhost", ${port}, { mockUserToken: { sub: ${JSON.stringify(uid)} } });\n` +
@@ -149,7 +149,7 @@ export function genPresence(dev, port, uid, { src = null } = {}) {
     `import { initializeApp as __initApp } from "firebase/app";\n` +
     `import { connectDatabaseEmulator, goOffline as __gOff, goOnline as __gOn } from "firebase/database";\n` +
     `export { __setUser } from "./${authMod}";\n` +
-    `const __app = __initApp({ apiKey: "fake", projectId: "jazam", databaseURL: "http://localhost:${port}?ns=jazam" }, "pr_${dev}_${port}");\n` +
+    `const __app = __initApp({ apiKey: "fake", projectId: "jazam", databaseURL: "http://localhost:${port}?ns=jazam_${process.pid}_${port}" }, "pr_${dev}_${port}");\n` +
     `const db = getDatabase(__app); connectDatabaseEmulator(db, "localhost", ${port}, { mockUserToken: { sub: ${JSON.stringify(uid)} } });\n` +
     `export const __db = db; export const __off = () => __gOff(db); export const __on = () => __gOn(db);`);
   const out = path.join(dir, `pr_${dev}_${port}.mjs`);
@@ -168,7 +168,7 @@ export function genNumbers(dev, port, uid = 'u' + dev) {
   fs.writeFileSync(path.join(dir, appMod),
     `import { initializeApp } from "firebase/app";\n` +
     `import { getDatabase, connectDatabaseEmulator, goOffline, goOnline } from "firebase/database";\n` +
-    `const app = initializeApp({ apiKey: "fake", projectId: "jazam", databaseURL: "http://localhost:${port}?ns=jazam" }, "num_${tag}");\n` +
+    `const app = initializeApp({ apiKey: "fake", projectId: "jazam", databaseURL: "http://localhost:${port}?ns=jazam_${process.pid}_${port}" }, "num_${tag}");\n` +
     `export const __db = getDatabase(app); connectDatabaseEmulator(__db, "localhost", ${port}, { mockUserToken: { sub: ${JSON.stringify(uid)} } });\n` +
     `export const __off = () => goOffline(__db); export const __on = () => goOnline(__db);\n`);
   fs.writeFileSync(path.join(dir, authMod),

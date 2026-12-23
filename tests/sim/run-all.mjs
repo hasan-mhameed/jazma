@@ -11,6 +11,7 @@ import { PRESENCE36_ALL } from './presence36.mjs';
 import { REVIEW36_ALL } from './review36.mjs';
 import { RESUME36B_ALL } from './resume36b.mjs';
 import { PHASE2A_ALL } from './phase2a.mjs';
+import { PHASE2B_ALL } from './phase2b.mjs';
 
 const N = Number(process.argv.find(a => /^\d+$/.test(a)) || 100);
 const verbose = process.argv.includes('-v');
@@ -54,6 +55,7 @@ const sections = [
   ['🔎 3.6أ (المراجعة): سباقات العودة والحركة والنتيجة', REVIEW36_ALL(verbose)],
   ['↩️ 3.6ب: العودة من صفحة جديدة، والجلسة الواحدة، والخسارة المؤقتة', RESUME36B_ALL(verbose)],
   ['👁️ 2أ: المشاهدة من قائمة الأصدقاء — "يشاهد" وكود المباراة في الحضور', PHASE2A_ALL.map(f => () => f(verbose))],
+  ['👁️ 2ب: فهرس المباريات الجارية — يُدرجه لاعبوها ويُمحى بالنهاية', PHASE2B_ALL.map(f => () => f(verbose))],
 ];
 
 for (const [title, runs] of sections) {

@@ -162,6 +162,8 @@ class Server {
   write(client, writes, op = 'write') {
     // 3.6أ: نبض المباراة (كل 3 ثوانٍ) لا يُعدّ في "كتابات الهدوء" — يُعدّ وحده
     if (writes.length === 1 && String(writes[0][0]).startsWith('live/')) client.liveWrites = (client.liveWrites || 0) + 1;
+    // 2ب: فهرس المباريات الجارية (إدراج مرة وعدد المشاهدين ومحو بالنهاية) يُعدّ وحده — ليس "كتابات هدوء" ولا بحثاً
+    else if (writes.every(([p]) => String(p).startsWith('watch/'))) client.watchWrites = (client.watchWrites || 0) + 1;
     else client.writes = (client.writes || 0) + 1;
     return new Promise((res, rej) => {
       const send = () => clock.setTimeout(() => {
@@ -175,7 +177,8 @@ class Server {
     });
   }
   transaction(client, path, fn) {
-    client.writes = (client.writes || 0) + 1;
+    if (String(path).startsWith('watch/')) client.watchWrites = (client.watchWrites || 0) + 1;   // 2ب: يُعدّ وحده
+    else client.writes = (client.writes || 0) + 1;
     return new Promise((res, rej) => {
       clock.setTimeout(() => {
         if (client.dead) return;
@@ -417,7 +420,7 @@ const STUBS = {
   // 2أ (قرار 2): نهاية المشاهدة تكشف أدوات اللاعبين (شريط الأدوات — عرض فقط)
   'powersUI.js': `export const __inv = []; export function refreshInventory(cfg) { __inv.push(!!(cfg && cfg.spectator)); } export function initPowersUI() {}`,
   'firebase-app.js': `export function initializeApp() { return {}; } export function getApps() { return []; }`,
-  'firebase-database.js': `const F = globalThis.__fdb; export const { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, query, orderByChild, orderByValue, limitToFirst, startAt, endAt, goOffline } = F;`,
+  'firebase-database.js': `const F = globalThis.__fdb; export const { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, query, orderByChild, orderByValue, limitToFirst, limitToLast, startAt, endAt, goOffline } = F;`,
 };
 const REAL = { 'firebase.js': '/js/firebase.js', 'onlineGame.js': '/js/ui/onlineGame.js', 'matchResult.js': '/js/core/matchResult.js',
   'turnManager.js': '/js/ui/turnManager.js',    // النص الظاهر فوق اللوحة (فحص v35.7)
@@ -559,6 +562,8 @@ class Client {
       gameSetupApi: { startAIGame: (size, diff) => client.event('AI', `لعب ضد الكمبيوتر (${diff})`) },
       // كما في main.js (3.6ب): صفحة أخرى أخذت الحساب — دعوة تنتظر تُلغى قبل قطع الاتصال
       onDormant: (why) => { client.event('DORMANT', why); return client.mods.inv.resetInvites(); },
+      // 2ب (قرار 10-و): كود مباراة بدأت في خانة الانضمام — "بدأت — تشاهدها؟" (watchAnswer: الجواب، والافتراضي نعم)
+      confirmWatch: (msg) => { client.watchAsked = (client.watchAsked || 0) + 1; client.event('ASK', `${msg} — ${client.watchAnswer === false ? 'لا' : 'نعم'}`); return client.watchAnswer !== false; },
     });
     // 3.6ب: كما يفعل main.js بعد الدخول — تأخذ الصفحة الحساب (checkResume: بعد التحقق من مباراة تركتها)
     // (وقبلها كما في main.js — قرار 2026-12-16: غطاء "جاري الرجوع" لحظة فتح الصفحة إن كان على الجهاز تلميح مباراة، ويُرفع
@@ -731,6 +736,8 @@ class Client {
   duoCodeShown() { return this.el('room-code-display').textContent.replace(/-/g, ''); }
   duoCodeText() { return this.el('room-code-display').textContent; }
   cancelDuoRoom() { this.event('act', 'إلغاء الغرفة الثنائية'); this.el('cancel-room-btn').click(); }
+  // 2ب (2.5): المشاهدة بالكود صارت عبر خانة الانضمام ("بدأت — تشاهدها؟" ← نعم)
+  watchCode(code) { this.event('act', `مشاهدة بالكود ${code}`); this.joinCode(code); }
   joinCode(code) {
     this.el('player-name-input').value = this.name;
     this.el('room-code-input').value = code;

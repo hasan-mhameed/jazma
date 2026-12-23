@@ -1,21 +1,23 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1797984088";
-import { setMyPresence, presenceNote } from "../presence.js?v=1797984088";
-import { updateScoreboard } from "./scoreboard.js?v=1797984088";
-import { config } from "../config/config.js?v=1797984088";
-import { onlineManager, matchHint } from "../firebase.js?v=1797984088";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1797984088";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1797984088";
-import { state } from "../core/state.js?v=1797984088";
-import { getCurrentUser } from "../auth.js?v=1797984088";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1797984088";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1797984088";
-import { renderTurnText } from "./turnManager.js?v=1797984088";
-import { esc } from "./safeText.js?v=1797984088";
-import { refreshInventory } from "./powersUI.js?v=1797984088";
+import { audioManager } from "../audio/audioManager.js?v=1798031415";
+import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798031415";
+import { updateScoreboard } from "./scoreboard.js?v=1798031415";
+import { config } from "../config/config.js?v=1798031415";
+import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798031415";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798031415";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1798031415";
+import { state } from "../core/state.js?v=1798031415";
+import { getCurrentUser } from "../auth.js?v=1798031415";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798031415";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1798031415";
+import { renderTurnText } from "./turnManager.js?v=1798031415";
+import { esc } from "./safeText.js?v=1798031415";
+import { refreshInventory } from "./powersUI.js?v=1798031415";
 
-export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) {
+export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
+                                 // 2ب: "بدأت — تشاهدها؟" (المحاكي يمرّر جوابه)
+                                 confirmWatch = (msg) => (typeof window !== "undefined" && typeof window.confirm === "function" ? window.confirm(msg) : false) }) {
   const stepName        = document.getElementById("online-step-name");
   const stepLobby       = document.getElementById("online-step-lobby");
   const stepPlaying     = document.getElementById("online-step-playing");
@@ -133,6 +135,8 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     stepMultiCount?.classList.add("hidden");
     stepMultiLobby?.classList.add("hidden");
     stepRandCount?.classList.add("hidden");
+    stepLive?.classList.add("hidden");
+    if (step !== "live") stopLiveRefresh();
     onlineError.classList.add("hidden");
     if (step === "name" || step === "lobby") {
       if (getCurrentUser()?.displayName) playerNameInput.value = getCurrentUser().displayName;
@@ -147,6 +151,7 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     if (step === "multiCount")  stepMultiCount?.classList.remove("hidden");
     if (step === "multiLobby")  stepMultiLobby?.classList.remove("hidden");
     if (step === "randomCount") stepRandCount?.classList.remove("hidden");
+    if (step === "live")        stepLive?.classList.remove("hidden");
   }
 
   function showError(msg) { onlineError.textContent = msg; onlineError.classList.remove("hidden"); }
@@ -217,8 +222,15 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
   });
 
   // ── الانضمام لغرفة ───────────────────────────────────────────
-  // 👁️ مشاهدة مباراة بالكود (الطبقة 1 — مدخل الاختبار)
-  const spectateBtn = document.getElementById("spectate-btn");
+  // 2ب (2.5): زر "شاهد بالكود" أُزيل — المشاهدة من شاشة المباريات الجارية ومن قائمة الأصدقاء، وكود مباراة بدأت في خانة
+  // الانضمام يعرض مشاهدتها ("بدأت — تشاهدها؟")
+  const stepLive    = document.getElementById("online-step-live");
+  const liveBtn     = document.getElementById("live-matches-btn");
+  const liveList    = document.getElementById("live-list");
+  const liveEmpty   = document.getElementById("live-empty");
+  const liveLoading = document.getElementById("live-loading");
+  const liveError   = document.getElementById("live-error");
+  const liveBack    = document.getElementById("live-back-btn");
   // v39.2 (فحصك 2026-12-23): نافذة "جارٍ فتح المباراة" الصغيرة كانت تعرض بقايا مباراتي السابقة ("🟢 دورك!" وأسماءها) قبل
   // أن تُفتح المشاهدة — نص محايد وشريط الأسماء مخفي حتى تصل أسماء المباراة (launchSpectator يكتبها ويُظهره)
   function prepSpectatePanel() {
@@ -228,26 +240,142 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
   }
   const unprepSpectatePanel = () => { const bar = document.getElementById("online-game-bar"); if (bar) bar.style.visibility = ""; };
 
-  spectateBtn?.addEventListener("click", async () => {
-    if (_opBusy > 0) return;
-    const code = normalizeRoomCode(roomCodeInput?.value);   // 3.3ج-6: بأي حالة حروف، بالشرطة أو بدونها
-    if (!code) { showError("أدخل كود المباراة أولاً"); return; }
-    if (!isJoinableRoomCode(code)) { showError(BAD_CODE); return; }
-    spectateBtn.disabled = true;
+  // مشاهدة مباراة جارية بكودها (من الشاشة أو من "بدأت — تشاهدها؟")؛ الخطأ يعود للخطوة التي جاء منها
+  async function spectateCode(code, backStep = "name") {
+    if (_opBusy > 0 || _spectateLoading) return false;
     _spectateLoading = true;
     try {
       prepSpectatePanel();
       showStep("playing");   // من داخل النطاق الصحيح
-      await launchSpectator(code, onlineTurnInd, onGameStart);
+      await launchSpectator(code, onlineTurnInd, onGameStart, { liveOnly: true });
+      return true;
     } catch (e) {
-      // 3.6أ: نعود لخطوة الكود والرسالة فيها — كانت "lobby" (انتظار المنشئ: "🏠 غرفتك جاهزة!") فتختفي الرسالة معها
+      // 3.6أ: نعود للخطوة والرسالة فيها — كانت "lobby" (انتظار المنشئ: "🏠 غرفتك جاهزة!") فتختفي الرسالة معها
       _spectateLoading = false;
       unprepSpectatePanel();
-      showStep("name");
-      showError(e.message || "تعذّرت المشاهدة");
+      if (backStep === "live") { openLive(); showLiveError(e.message || "تعذّرت المشاهدة"); }
+      else if (backStep === "menu") {      // رجوع بعد التحديث تعذّر: القائمة الرئيسية وإشعار
+        showStep("name"); onlineScreen.classList.add("hidden"); setupScreen.classList.remove("hidden");
+        showLeaveToast(/انتهت/.test(e.message || "") ? "👁️ انتهت المباراة التي كنت تشاهدها" : `👁️ تعذّر الرجوع للمشاهدة: ${e.message || "حاول مجدداً"}`);
+      }
+      else { showStep("name"); showError(e.message || "تعذّرت المشاهدة"); }
       syncPresence();
-    } finally { spectateBtn.disabled = false; _spectateLoading = false; }
-  });
+      return false;
+    } finally { _spectateLoading = false; }
+  }
+  // كود مباراة بدأت في خانة الانضمام (الانضمام رُفض): نعرض مشاهدتها — إن كانت جارية وليست مباراتي
+  async function offerWatchStarted(code) {
+    let prob = "x";
+    try { prob = await onlineManager.spectateCheck(code, { liveOnly: true }); } catch {}
+    if (prob) return false;
+    if (!confirmWatch("⚔️ هذه المباراة بدأت — تشاهدها؟")) { onlineError.classList.add("hidden"); return true; }   // لا خطأ: اختار ألا يشاهد
+    await spectateCode(code, "name");
+    return true;
+  }
+
+  // ── 2ب (2.4): شاشة المباريات الجارية ──
+  let _liveTimer = null, _liveSeq = 0;
+  function stopLiveRefresh() { if (_liveTimer) { clearInterval(_liveTimer); _liveTimer = null; } _liveSeq++; }
+  function showLiveError(msg) { if (!liveError) return; liveError.textContent = msg; liveError.classList.remove("hidden"); }
+  function openLive() {
+    showStep("live");
+    liveError?.classList.add("hidden");
+    refreshLive(true);
+    stopLiveTimerOnly();
+    _liveTimer = setInterval(() => refreshLive(false), 20_000);
+  }
+  function stopLiveTimerOnly() { if (_liveTimer) { clearInterval(_liveTimer); _liveTimer = null; } }
+  liveBtn?.addEventListener("click", (e) => { e.currentTarget.blur(); if (_opBusy > 0) return; openLive(); });
+  liveBack?.addEventListener("click", () => { stopLiveRefresh(); showStep("name"); });
+
+  // مباريات أصدقائي من حضورهم (يلعبون أو يشاهدون — بكود مباراة جارية): تُضاف أولاً ولو كانت أقدم من الثلاثين
+  async function friendsLive() {
+    const fr = await readMyFriends();
+    const out = [];
+    await Promise.all(Object.entries(fr).map(async ([uid, f]) => {
+      if (!f || typeof f !== "object") return;
+      const p = await readPresenceOnce(uid);
+      const code = presenceCode(p);
+      if (code) out.push({ uid, name: typeof f.name === "string" ? f.name : "صديق", state: p.state, code });
+    }));
+    return out;
+  }
+  const minutesAgo = (t) => {
+    const m = Math.max(0, Math.floor((onlineManager.serverNow() - t) / 60_000));
+    return m < 1 ? "بدأت للتوّ" : m === 1 ? "منذ دقيقة" : m === 2 ? "منذ دقيقتين" : m <= 10 ? `منذ ${m} دقائق` : `منذ ${m} دقيقة`;
+  };
+  const clip = (s, n = 16) => { s = typeof s === "string" ? s : ""; return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+  async function refreshLive(first) {
+    // (مراجعة 2ب L2) الشاشة لم تعد ظاهرة (خرج منها بغير "رجوع" — تحدي اليوم يخفي شاشة الأونلاين مباشرة): يتوقف التحديث
+    if (!stepLive || stepLive.classList.contains("hidden") || onlineScreen.classList.contains("hidden")) { stopLiveRefresh(); return; }
+    const seq = ++_liveSeq;
+    if (first) { liveLoading?.classList.remove("hidden"); liveEmpty?.classList.add("hidden"); if (liveList) liveList.innerHTML = ""; }
+    let entries = [], friends = [];
+    try { [entries, friends] = await Promise.all([listLiveMatches(LIVE_LIMIT).catch(() => []), friendsLive().catch(() => [])]); } catch {}
+    if (seq !== _liveSeq) return;
+    const byCode = new Map(entries.map(e => [e.code, e]));
+    // مباريات أصدقائي الأقدم من الثلاثين: مدخلها وحده
+    const missing = [...new Set(friends.map(f => f.code))].filter(c => !byCode.has(c));
+    const extra = await Promise.all(missing.map(c => getLiveEntry(c)));
+    if (seq !== _liveSeq) return;
+    extra.forEach(e => { if (e) byCode.set(e.code, e); });
+    const all = [...byCode.values()];
+    // حيّة؟ (نبض حديث، وإلا حالة الغرفة — المنتهية يُمحى مدخلها) — بالتوازي
+    const states = await Promise.all(all.map(e => liveMatchState(e.code).catch(() => "stale")));
+    if (seq !== _liveSeq) return;
+    const alive = all.filter((e, i) => states[i] === "alive");
+    const friendOf = new Map();
+    friends.forEach(f => { const a = friendOf.get(f.code) || []; a.push(f); friendOf.set(f.code, a); });
+    // الترتيب (قرار 5): مباريات أصدقائي أولاً، ثم الأحدث — عدد المشاهدين معروض لا مرتِّب (لا يُتحقّق منه)
+    alive.sort((a, b) => (friendOf.has(b.code) - friendOf.has(a.code)) || ((b.t || 0) - (a.t || 0)));
+    liveLoading?.classList.add("hidden");
+    renderLive(alive.slice(0, LIVE_LIMIT + friendOf.size), friendOf);
+  }
+  function renderLive(list, friendOf) {
+    if (!liveList) return;
+    liveList.innerHTML = "";
+    liveEmpty?.classList.toggle("hidden", list.length > 0);
+    for (const e of list) {
+      const seats = Object.values(e.p || {}).filter(x => x && typeof x === "object").sort((a, b) => (a.s || 0) - (b.s || 0));
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "live-card" + (friendOf.has(e.code) ? " friend" : "");
+      card.dataset.code = e.code;
+      const left = document.createElement("div");
+      const names = document.createElement("div");
+      names.className = "live-names";
+      seats.forEach((x, i) => {
+        if (i) { const vs = document.createElement("span"); vs.className = "vs"; vs.textContent = seats.length > 2 ? "·" : "ضد"; names.appendChild(vs); }
+        const sp = document.createElement("span"); sp.textContent = clip(x.n);
+        const col = Array.isArray(config.colors) ? config.colors[(x.s || 1) - 1] : null;   // بلون مقعده كما على اللوحة
+        if (typeof col === "string") sp.style.color = col;
+        names.appendChild(sp);
+      });
+      const meta = document.createElement("div");
+      meta.className = "live-meta";
+      const kind = e.k === "m" ? `جماعي ${seats.length}` : "ثنائي";
+      meta.textContent = `${kind} · ${e.rows}×${e.cols} · ${typeof e.t === "number" ? minutesAgo(e.t) : ""}${typeof e.w === "number" && e.w > 0 ? ` · 👁️ ${e.w}` : ""}`;
+      left.appendChild(names); left.appendChild(meta);
+      const fr = friendOf.get(e.code);
+      if (fr) {
+        const fl = document.createElement("div");
+        fl.className = "live-friend";
+        fl.textContent = "⭐ " + fr.map(f => `${clip(f.name, 12)} ${f.state === "watching" ? "يشاهد" : "يلعب"}`).join("، ");
+        left.appendChild(fl);
+      }
+      const go = document.createElement("span");
+      go.className = "live-watch";
+      go.textContent = "👁️ شاهد";
+      card.appendChild(left); card.appendChild(go);
+      card.addEventListener("click", async (ev) => {
+        ev.currentTarget.blur();
+        if (_opBusy > 0 || _spectateLoading) return;
+        stopLiveRefresh();
+        await spectateCode(e.code, "live");
+      });
+      liveList.appendChild(card);
+    }
+  }
 
   joinRoomBtn?.addEventListener("click", async () => {
     if (_opBusy > 0) return;
@@ -256,6 +384,7 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     if (!isJoinableRoomCode(code)) { showError(BAD_CODE); return; }
     joinRoomBtn.disabled = true;
     _opBusy++;
+    let offer = null;
     try {
       // نكشف نوع الغرفة أولاً (ثنائية أو جماعية)
       const roomType = await onlineManager.getRoomType(code);
@@ -278,8 +407,10 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
         showStep("playing");
         launchOnlineGame(2, onlineTurnInd, onGameStart);
       }
-    } catch (e) { showError(e.message); }
+    } catch (e) { offer = { code, msg: e.message }; }
     finally { joinRoomBtn.disabled = false; _opBusy--; }
+    // 2ب (قرار 10-و): كود مباراة بدأت — نعرض مشاهدتها؛ وإلا رسالة الانضمام كما كانت
+    if (offer && !(await offerWatchStarted(offer.code))) showError(offer.msg);
   });
 
   // ── مطابقة عشوائية (زي السنوكر) ─────────────────────────────
@@ -1293,6 +1424,13 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
   async function checkResume() {
     if (_resumeChecked) return;
     _resumeChecked = true;
+    // 2ب (مراجعة L3): "كنت أشاهد" يُستهلك مرة واحدة في كل تحميل — مسار آخر (رجوع لمباراتي، صفحة متوقفة) لا يُبقيه لتحميل لاحق
+    let watchCode = null;
+    try {
+      const raw = sessionStorage.getItem(WATCH_KEY); sessionStorage.removeItem(WATCH_KEY);
+      const v = raw && raw[0] === "{" ? JSON.parse(raw) : null;
+      if (v && typeof v.c === "string" && typeof v.t === "number" && Date.now() - v.t < WATCH_RESUME_MAX_MS) watchCode = v.c;
+    } catch {}
     let pk = { kind: "none" };
     try { pk = await onlineManager.peekMyMatch(); } catch {}
     if (pk.kind !== "running") hideResumeCover();     // (مراجعة) لا نبقيه حتى تُكتب الجلسة — لا مباراة يُرجع لها
@@ -1316,7 +1454,16 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null }) 
     if (_resumeAborted) return abortedResume(pk);
     if (pk.kind === "running") return resumeMatch(pk);
     hideResumeCover();
-    return settleOld(pk);
+    await settleOld(pk);
+    return resumeWatching(watchCode);
+  }
+  // 2ب (قرار 10-ج): المشاهد حدّث الصفحة — يرجع يشاهد كما يرجع اللاعب (إن ما زالت جارية؛ وإلا إشعار وتبقى القائمة)
+  async function resumeWatching(code) {
+    if (!code || !isJoinableRoomCode(code) || onlineManager.roomCode || _opBusy > 0 || _spectateLoading) return;
+    if (setupScreen.classList.contains("hidden")) return;      // ليس في القائمة (بدأ شيئاً آخر في الأثناء)
+    setupScreen.classList.add("hidden");
+    onlineScreen.classList.remove("hidden");
+    await spectateCode(code, "menu");
   }
   // ضغط "القائمة" فوق غطاء علق (اتصال بطيء): الصفحة تعمل من القائمة — مباراة جارية تبقى (التحديث يعيدها)، وغيرها يُسوّى كالعادة
   async function abortedResume(pk) {
@@ -1721,18 +1868,54 @@ function replayMoves(moves, me) {
 // ═══ إطلاق اللعب الجماعي (3-4 لاعبين) ═══════════════════════
 // ══ وضع المشاهدة: عرض المباراة للقراءة فقط ═══════════════════
 // 👁️ عرض عدّاد المشاهدين — يظهر عند وجود مشاهد واحد فأكثر
+// 2ب (قرارك 2026-12-23): "👁️ 5 · منهم 2 من صحابك" — بنقرة أسماؤهم. يُحسب هنا من قائمة المشاهدين (في الغرفة، يقرؤها من يعرف
+// كودها) وقائمة أصدقائي — لا شيء جديد يُكشف، ولا قواعد جديدة
+let _friendsMap = null, _friendsFor = null;
 function bindSpectatorCount() {
   const el = document.getElementById("spectator-count");
+  const list = document.getElementById("spectator-friends");
   if (!el) return;
-  onlineManager.onSpectatorsChange((count) => {
+  const code = onlineManager.roomCode;
+  let last = { count: 0, map: {} };
+  const paint = () => {
+    const { count, map } = last;
+    const me = getCurrentUser()?.uid;
+    const fr = _friendsFor === code && _friendsMap ? Object.keys(map).filter(u => u !== me && _friendsMap[u]) : [];
+    const names = fr.map(u => {
+      const f = _friendsMap[u];
+      return (f && typeof f.name === "string" && f.name) || (map[u] && typeof map[u].name === "string" && map[u].name) || "صديق";
+    });
     if (count > 0) {
-      el.textContent = `👁️ ${count}`;
+      el.textContent = names.length ? `👁️ ${count} · منهم ${names.length} من صحابك` : `👁️ ${count}`;
       el.classList.remove("hidden");
-      el.title = count === 1 ? "مشاهد واحد" : `${count} مشاهدين`;
+      el.classList.toggle("has-friends", names.length > 0);
+      el.title = names.length ? "اضغط لترى أسماءهم" : (count === 1 ? "مشاهد واحد" : `${count} مشاهدين`);
+      el.dataset.friends = names.join("، ");
+      if (list && !list.classList.contains("hidden")) {
+        if (names.length) list.textContent = "👁️ " + names.join("، "); else list.classList.add("hidden");
+      }
     } else {
-      el.classList.add("hidden");
+      el.classList.add("hidden"); el.classList.remove("has-friends"); el.dataset.friends = "";
+      list?.classList.add("hidden");
     }
-  });
+  };
+  list?.classList.add("hidden");
+  if (_friendsFor !== code) {
+    _friendsFor = code; _friendsMap = null;
+    readMyFriends().then(m => { if (_friendsFor === code) { _friendsMap = m; paint(); } }).catch(() => {});
+  }
+  if (el.dataset.boundFriends !== "1") {
+    el.dataset.boundFriends = "1";
+    const toggle = () => {
+      const lst = document.getElementById("spectator-friends");
+      if (!lst || !el.dataset.friends) return;
+      if (lst.classList.contains("hidden")) { lst.textContent = "👁️ " + el.dataset.friends; lst.classList.remove("hidden"); }
+      else lst.classList.add("hidden");
+    };
+    el.addEventListener("click", toggle);
+    el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  }
+  onlineManager.onSpectatorsChange((count, map) => { last = { count, map: map || {} }; paint(); });
 }
 
 // 🔊 زر كتم سريع (للمشاهد خاصة — قد يتابع في مكان عام)
@@ -1750,8 +1933,12 @@ function bindSpectatorMute(show) {
   });
 }
 
+// 2ب (قرار 10-ج): المباراة التي أشاهدها في هذا التبويب — يرجع لها بعد تحديث الصفحة (تُمحى بالخروج: leaveSpectator)
+export const WATCH_KEY = "jazam.watch";
+const WATCH_RESUME_MAX_MS = 3 * 3600_000;   // "كنت أشاهد" أقدم من هذا لا يُعاد (مباراة طويلة جداً أو تبويب منسي)
 export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {}) {
   const info = await onlineManager.joinAsSpectator(code, opts);
+  try { sessionStorage.setItem(WATCH_KEY, JSON.stringify({ c: code, t: Date.now() })); } catch {}
 
   config.aiMode = "online";
   config.online = true;

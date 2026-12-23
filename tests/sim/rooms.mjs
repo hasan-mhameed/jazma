@@ -173,9 +173,9 @@ export async function codeFormatJoin(verbose = false) {
     B.joinCode(code);
     await waitFor(w, () => A.matches.length && B.matches.length);
     w.server.reads = [];
-    C.el('room-code-input').value = 'O0I1L23A'; C.el('spectate-btn').click(); await w.run(300);
+    C.watchCode('O0I1L23A'); await w.run(300);
     r.ok(/8 خانات/.test(C.errorText()) && roomReads(w, C.name).length === 0, '(ج) مشاهدة برقم خاطئ: رسالة واضحة ولا قراءة');
-    C.el('room-code-input').value = messy(code); C.el('spectate-btn').click(); await w.run(1500);
+    C.watchCode(messy(code)); await w.run(1500);
     r.ok(roomReads(w, C.name).some(x => x.path === 'rooms/' + code) && C.om.isSpectator === true && C.om.roomCode === code,
       '(ج) المشاهدة بالرقم بحروف صغيرة وشرطة دخلت المباراة');
     noErr(r, w); w.dispose();

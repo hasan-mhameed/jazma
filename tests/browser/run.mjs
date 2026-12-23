@@ -615,9 +615,13 @@ scenario('online-duo-spectator-presence', async () => {
     const pc = await C.context.newPage();
     await guestLogin(pc, C.log);
     await pc.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
-    await pc.waitForSelector('#room-code-input', { state: 'visible', timeout: 8000 });
-    await pc.fill('#room-code-input', code);
-    await pc.click('#spectate-btn');
+    // 2ب (2.4): من شاشة "👁️ مباريات جارية" (الفهرس الذي أدرجه اللاعبان حين بدأت ساعتهما)
+    await pc.waitForSelector('#live-matches-btn', { state: 'visible', timeout: 8000 });
+    await pc.click('#live-matches-btn');
+    await pc.waitForSelector(`.live-card[data-code="${code}"]`, { state: 'visible', timeout: 15000 });
+    const card = await pc.evaluate((c) => document.querySelector(`.live-card[data-code="${c}"]`)?.textContent || '', code);
+    r.ok(/ثنائي/.test(card) && /3×3|4×4|5×5|\d×\d/.test(card), `بطاقة المباراة في الشاشة: "${card}"`);
+    await pc.click(`.live-card[data-code="${code}"]`);
     await pc.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
     const presC = () => (rtdb.root.users && rtdb.root.users.userC && rtdb.root.users.userC.presence) || {};
     for (let i = 0; i < 40 && presC().state !== 'watching'; i++) await sleep(150);
@@ -659,9 +663,14 @@ scenario('online-duo-spectator-natural-end', async () => {
     await guestLogin(pc, C.log);
     await pc.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
     await pc.waitForSelector('#room-code-input', { state: 'visible', timeout: 8000 });
+    // 2ب (قرار 10-و): كود مباراة بدأت في خانة الانضمام — "بدأت — تشاهدها؟" ← نعم
+    let asked = '';
+    pc.once('dialog', d => { asked = d.message(); d.accept().catch(() => {}); });
+    await pc.fill('#player-name-input', 'كريم');
     await pc.fill('#room-code-input', code);
-    await pc.click('#spectate-btn');
+    await pc.click('#join-room-btn');
     await pc.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    r.ok(/بدأت/.test(asked), `سُئل "بدأت — تشاهدها؟": "${asked}"`);
     await sleep(2000);
     let ok = true;
     for (let i = 0; i < LINES3.length && room().status === 'playing' && ok; i++) ok = await playOne(room, { 1: pa, 2: pb });

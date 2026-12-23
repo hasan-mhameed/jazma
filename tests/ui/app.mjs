@@ -947,26 +947,49 @@ export async function privacyProfileSplit() {
   return r;
 }
 
-// ── 3.6أ: زر المشاهدة حين تُرفض — رسالة الخطأ تبقى ظاهرة في خطوة الكود (كانت شاشة "🏠 غرفتك جاهزة!" تخفيها) ──
+// ── 3.6أ: المشاهدة حين تُرفض — الرسالة تبقى ظاهرة في خطوة الكود (كانت شاشة "🏠 غرفتك جاهزة!" تخفيها). 2ب (2.5): "شاهد بالكود"
+// أُزيل — الكود للانضمام؛ كود مباراة منتهية أو غير موجودة: رسالة الانضمام كما هي بلا سؤال؛ ومباراة بدأت: "بدأت — تشاهدها؟" ──
 export async function spectateErrorScreen() {
-  const r = checker('3.6أ: مشاهدة بكود مباراة انتهت أو غير موجود — خطوة الكود ظاهرة والرسالة فيها، لا شاشة انتظار المنشئ');
+  const r = checker('3.6أ + 2ب: الانضمام بكود مباراة انتهت أو غير موجود — الرسالة في خطوة الكود بلا سؤال مشاهدة؛ ومباراة بدأت: "بدأت — تشاهدها؟" (لا: تبقى بلا خطأ، نعم: تشاهد)، ولا زر "شاهد بالكود"');
+  const T = Date.now();
   const H = await bootApp({ data: {
     'users/me': { uid: 'me', name: 'أنا' },
+    'users/x': { uid: 'x', name: 'خصم' }, 'users/y': { uid: 'y', name: 'ثان' },
     'rooms/K7Q4M3XP': { multi: true, status: 'finished', hostUid: 'x', maxPlayers: 3, createdAt: 1, cfg: { rows: 4, cols: 4 } },
+    'rooms/M3Q4K7XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'خصم', p1uid: 'x', p2name: 'ثان', p2uid: 'y', createdAt: T - 60_000, public: false,
+      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1,
+      clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } },
   } });
   try {
-    const shown = id => !$(H, id).classList.contains('hidden');
-    for (const [code, want] of [['K7Q4-M3XP', 'انتهت هذه المباراة!'], ['ZZZZ-ZZZZ', 'المباراة غير موجودة!']]) {
+    const shown = id => !!$(H, id) && !$(H, id).classList.contains('hidden');
+    r.ok(!$(H, 'spectate-btn') && !!$(H, 'live-matches-btn'), 'زر "شاهد بالكود" ما زال موجوداً، أو لا زر "مباريات جارية"');
+    $(H, 'player-name-input').value = 'أنا';
+    let asked = 0;
+    H.win.confirm = () => { asked++; return false; };
+    for (const code of ['K7Q4-M3XP', 'ZZZZ-ZZZZ']) {
+      asked = 0;
       $(H, 'room-code-input').value = code;
-      $(H, 'spectate-btn').click();
+      $(H, 'join-room-btn').click();
       await H.settle(0, 30);
       const err = $(H, 'online-error');
-      r.ok(shown('online-error') && err.textContent === want, `${code}: الرسالة ("${err.textContent}"، ظاهرة ${shown('online-error')}، المطلوب "${want}")`);
-      r.ok(shown('online-step-name'), `${code}: خطوة الكود مخفية`);
-      r.ok(!shown('online-step-lobby') && !shown('online-step-playing'), `${code}: ظهرت شاشة الانتظار (${shown('online-step-lobby')}) أو اللعب (${shown('online-step-playing')})`);
-      r.ok(!$(H, 'spectate-btn').disabled, `${code}: الزر بقي معطّلاً`);
+      r.ok(shown('online-error') && err.textContent.length > 0 && asked === 0, `${code}: رسالة الانضمام ("${err.textContent}"، ظاهرة ${shown('online-error')}) بلا سؤال مشاهدة (سُئل ${asked})`);
+      r.ok(shown('online-step-name') && !shown('online-step-lobby') && !shown('online-step-playing'), `${code}: خطوة الكود مخفية أو ظهرت شاشة انتظار/لعب`);
+      r.ok(!$(H, 'join-room-btn').disabled, `${code}: الزر بقي معطّلاً`);
     }
     r.ok(H.fb.get('rooms/ZZZZZZZZ') == null, 'كود غير موجود أنشأ غرفة');
+    // مباراة بدأت: السؤال — "لا" تبقى بلا خطأ ولا مشاهدة
+    asked = 0;
+    $(H, 'room-code-input').value = 'M3Q4K7XP';
+    $(H, 'join-room-btn').click();
+    await H.settle(0, 30);
+    r.ok(asked === 1 && !shown('online-error') && shown('online-step-name') && H.fb.get('rooms/M3Q4K7XP/spectators/me') == null,
+      `مباراة بدأت و"لا": سُئل مرة (${asked})، بلا خطأ (${shown('online-error')})، ولا مشاهدة`);
+    // "نعم": تشاهدها
+    H.win.confirm = () => { asked++; return true; };
+    $(H, 'join-room-btn').click();
+    await H.settle(100, 80);
+    r.ok(H.fb.get('rooms/M3Q4K7XP/spectators/me') != null && shown('board') && (H.fb.get('rooms/M3Q4K7XP') || {}).p2uid === 'y',
+      `مباراة بدأت و"نعم": أشاهدها (خانتي ${!!H.fb.get('rooms/M3Q4K7XP/spectators/me')}، اللوحة ${shown('board')}) ولم أدخلها لاعباً`);
     r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
   } catch (e) { r.ok(false, 'خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
   H.close();
@@ -1083,7 +1106,7 @@ export async function resumeAndSessionLost() {
   const data = Object.fromEntries([
     ['users/me', { uid: 'me', name: 'أنا', match: { c: 'R1', s: 1, m: false, h: String(T - 60_000), k: 'o', o: 'opp', t: T - 60_000 },
       stats: { online: { opp: { name: 'خصم', history: { [T - 60_000]: { r: 'l' } } } } } }],
-    ['users/opp', { uid: 'opp', name: 'خصم' }],
+    ['users/opp', { uid: 'opp', name: 'خصم', session: { id: 'opppage01', t: T - 120_000 } }],   // نبض الخصم بجلسته (كما يكتبه)
     ['rooms/R1', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'أنا', p1uid: 'me', p2name: 'خصم', p2uid: 'opp', createdAt: T - 60_000, public: false,
       pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: {},
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
@@ -1709,9 +1732,182 @@ export async function spectatePanelNoStale() {
   return r;
 }
 
+// ── 2ب (2.4): شاشة "👁️ مباريات جارية" — مباريات أصدقائي أولاً (من حضورهم، ولو لم تكن في الأحدث)، ثم الأحدث؛ الجارية بلا نبض
+// تُخفى، والمنتهية يُمحى مدخلها؛ بطاقة بأسماء الملف العام ونوعها وحجمها وعدد مشاهديها؛ والنقر يشاهد ──
+const liveRoom = (T, p1, p2, extra = {}) => ({ cfg: { rows: 4, cols: 4 }, status: 'playing', p1name: p1, p1uid: p1, p2name: p2, p2uid: p2, createdAt: T - 300_000, public: false,
+  pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1,
+  clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 200_000, budget: { 1: 90000, 2: 90000 } }, ...extra });
+export async function liveMatchesScreen() {
+  const r = checker('2ب: شاشة المباريات الجارية — أصدقائي أولاً ثم الأحدث، الجارية بلا نبض مخفية والمنتهية يُمحى مدخلها، والبطاقة بأسماء الملف العام وحجمها ومشاهديها، والنقر يشاهد');
+  const T = Date.now();
+  const beat = (t) => ({ 1: { t, s: 'sx1' }, 2: { t, s: 'sx2' } });
+  const ent = (t, a, an, b, bn, w = 0) => ({ t, k: 'd', rows: 4, cols: 4, p: { [a]: { n: an, s: 1 }, [b]: { n: bn, s: 2 } }, w });
+  const data = {
+    'users/me': { uid: 'me', name: 'أنا', friends: { f: { uid: 'f', name: 'فرح' } } },
+    'users/f': { uid: 'f', name: 'فرح', friends: { me: { uid: 'me', name: 'أنا' } }, presence: { state: 'playing', lastSeen: T, by: 'pf:playing', c: 'FFFF2222' } },
+    'users/a': { uid: 'a', name: 'علي' }, 'users/b': { uid: 'b', name: 'بشير' }, 'users/c': { uid: 'c', name: 'سامي' }, 'users/d': { uid: 'd', name: 'دانة' },
+    'users/x': { uid: 'x', name: 'خصم' }, 'users/g': { uid: 'g', name: 'غائب' }, 'users/h': { uid: 'h', name: 'هاني' },
+    'rooms/FFFF2222': liveRoom(T, 'f', 'x', { clock: { ...liveRoom(T).clock, startedAt: T - 900_000 } }),
+    'rooms/AAAA2222': liveRoom(T, 'a', 'b'), 'rooms/CCCC2222': liveRoom(T, 'c', 'd', { clock: { ...liveRoom(T).clock, startedAt: T - 100_000 } }),
+    'rooms/GGGG2222': liveRoom(T, 'g', 'h', { clock: { ...liveRoom(T).clock, startedAt: T - 50_000 } }),
+    'rooms/EEEE2222': liveRoom(T, 'a', 'c', { status: 'finished' }),
+    'watch/FFFF2222': ent(T - 900_000, 'f', 'فرح', 'x', 'خصم'),
+    'watch/AAAA2222': ent(T - 200_000, 'a', 'علي', 'b', 'بشير', 3),
+    'watch/CCCC2222': ent(T - 100_000, 'c', 'سامي', 'd', 'دانة'),
+    'watch/GGGG2222': ent(T - 50_000, 'g', 'غائب', 'h', 'هاني'),
+    'watch/EEEE2222': ent(T - 20_000, 'a', 'علي', 'c', 'سامي'),
+    'live/FFFF2222': beat(T - 1000), 'live/AAAA2222': beat(T - 2000), 'live/CCCC2222': beat(T - 1500), 'live/GGGG2222': beat(T - 120_000),
+  };
+  const H = await bootApp({ data });
+  try {
+    const shown = id => !!$(H, id) && !$(H, id).classList.contains('hidden');
+    // مدخل فرح أقدم من الثلاثين؟ نضيف 30 مباراة أحدث منها كي لا تظهر إلا من حضورها
+    for (let i = 0; i < 30; i++) {
+      const c = 'Z' + String(i).padStart(2, '0') + 'ZZZZZ';
+      H.fb.set('rooms/' + c, liveRoom(T, 'a', 'b', { status: 'finished' }));
+      H.fb.set('watch/' + c, ent(T - 800_000 + i * 1000, 'a', 'علي', 'b', 'بشير'));
+    }
+    // شاشة الأونلاين ظاهرة (كما بعد اختيار "أونلاين" من القائمة) ثم زر المباريات الجارية
+    [...H.doc.querySelectorAll('#mode-cards .mode-card')].find(c => /أونلاين/.test(c.textContent))?.click(); await H.settle(0, 10);
+    $(H, 'online-screen').classList.remove('hidden'); $(H, 'setup-screen').classList.add('hidden');
+    $(H, 'live-matches-btn').click();
+    await H.settle(100, 80);
+    r.ok(shown('online-step-live'), 'شاشة المباريات الجارية لم تظهر');
+    const cards = [...H.doc.querySelectorAll('#live-list .live-card')];
+    const codes = cards.map(c => c.dataset.code);
+    r.ok(codes[0] === 'FFFF2222' && cards[0].classList.contains('friend') && /فرح يلعب/.test(cards[0].textContent),
+      `مباراة صديقتي أولاً بـ⭐ (ولو كانت أقدم من الثلاثين): ${JSON.stringify(codes)}`);
+    r.ok(JSON.stringify(codes.slice(1)) === JSON.stringify(['CCCC2222', 'AAAA2222']), `ثم الأحدث (لا بعدد المشاهدين): ${JSON.stringify(codes)}`);
+    r.ok(!codes.includes('GGGG2222') && H.fb.get('watch/GGGG2222') != null, 'جارية بلا نبض: مخفية ولا يُمحى مدخلها');
+    r.ok(!codes.includes('EEEE2222') && H.fb.get('watch/EEEE2222') == null && H.fb.get('watch/Z29ZZZZZ') == null && H.fb.get('watch/Z00ZZZZZ') != null,
+      'منتهية (من الثلاثين المقروءة): مخفية ويُمحى مدخلها — وما خارج الثلاثين لا يُقرأ أصلاً');
+    const a = cards.find(c => c.dataset.code === 'AAAA2222');
+    r.ok(a && /علي/.test(a.textContent) && /بشير/.test(a.textContent) && /4×4/.test(a.textContent) && /👁️ 3/.test(a.textContent) && /ثنائي/.test(a.textContent),
+      `البطاقة: الأسماء والنوع والحجم والمشاهدون ("${a?.textContent}")`);
+    r.ok(!shown('live-empty'), 'رسالة "لا مباريات" ظاهرة مع مباريات');
+    a.click();
+    await H.settle(100, 80);
+    r.ok(H.fb.get('rooms/AAAA2222/spectators/me') != null && shown('board'), 'النقر على البطاقة: أشاهدها');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  // فارغة: "لا مباريات جارية الآن — ابدأ واحدة!"
+  // (مراجعة L2) مؤقّت التحديث (كل 20 ثانية) يُلتقط لننبّهه يدوياً
+  const ticks = [], cleared = new Set();
+  const H2 = await bootApp({ data: { 'users/me': { uid: 'me', name: 'أنا' } }, beforeMain: (h) => {
+    const si = h.win.setInterval.bind(h.win), ci = h.win.clearInterval.bind(h.win);
+    h.win.setInterval = (fn, ms, ...a) => { const id = si(fn, ms, ...a); if (ms === 20_000) ticks.push({ id, fn }); return id; };
+    h.win.clearInterval = (id) => { cleared.add(id); return ci(id); };
+  } });
+  try {
+    H2.doc.getElementById('online-screen').classList.remove('hidden');
+    const t0 = ticks.length;
+    H2.doc.getElementById('live-matches-btn').click();
+    await H2.settle(100, 40);
+    r.ok(!H2.doc.getElementById('live-empty').classList.contains('hidden') && H2.doc.querySelectorAll('#live-list .live-card').length === 0, 'بلا مباريات: "لا مباريات جارية الآن" لم تظهر');
+    // خرج من الشاشة بغير "رجوع" (تحدي اليوم يخفي شاشة الأونلاين مباشرة): التنبيه التالي يوقف التحديث، لا قراءة كل 20 ثانية بلا نهاية
+    const tk = ticks[t0];
+    H2.doc.getElementById('online-screen').classList.add('hidden');
+    if (tk) { tk.fn(); await H2.settle(50, 10); }
+    r.ok(!!tk && cleared.has(tk.id), `(L2) الشاشة لم تعد ظاهرة: التحديث كل 20 ثانية توقف (${tk ? (cleared.has(tk.id) ? 'توقف' : 'ما زال يعمل') : 'لا مؤقّت'})`);
+    H2.doc.getElementById('online-screen').classList.remove('hidden');
+    H2.doc.getElementById('live-back-btn').click(); await H2.settle(0, 10);
+    r.ok(!H2.doc.getElementById('online-step-name').classList.contains('hidden'), 'رجوع: خطوة الاسم والكود');
+    r.ok(H2.errors.length === 0, '(فارغة) أخطاء' + errText(H2));
+  } catch (err) { r.ok(false, '(فارغة) خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H2.close();
+  return r;
+}
+
+// ── 2ب (قرارك 2026-12-23): العدّاد "👁️ 3 · منهم 2 من صحابك" — وبنقرة أسماؤهم؛ وبلا أصدقاء "👁️ 1" كما كان ──
+export async function spectatorFriendsCounter() {
+  const r = checker('2ب: عدّاد المشاهدين "👁️ 3 · منهم 2 من صحابك" وبنقرة أسماؤهم (من قائمة المشاهدين وقائمة أصدقائي، بلا قواعد جديدة)');
+  const T = Date.now();
+  const data = {
+    'users/me': { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' }, f: { uid: 'f', name: 'فرح' }, k: { uid: 'k', name: 'كريم' } } },
+    'users/b': { uid: 'b', name: 'باسل', friends: { me: { uid: 'me', name: 'أنا' } }, presence: { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' } },
+    'users/f': { uid: 'f', name: 'فرح' }, 'users/k': { uid: 'k', name: 'كريم' }, 'users/s': { uid: 's', name: 'غريب' }, 'users/x': { uid: 'x', name: 'خصم' },
+    'rooms/K7Q4M3XP': { ...liveRoom(T, 'b', 'x'), spectators: { s: { name: 'غريب', at: T - 1000 } } },
+  };
+  const H = await bootApp({ data });
+  try {
+    $(H, 'friends-btn').click(); await H.settle(0, 10);
+    cardOf(H, 'باسل')?.querySelector('.btn-watch')?.click();
+    await H.settle(100, 80);
+    const cnt = $(H, 'spectator-count'), lst = $(H, 'spectator-friends');
+    r.ok(/👁️ 2/.test(cnt.textContent) && !/صحابك/.test(cnt.textContent), `أنا وغريب (لست صديق نفسي): "👁️ 2" بلا أصدقاء ("${cnt.textContent}")`);
+    H.fb.set('rooms/K7Q4M3XP/spectators/f', { name: 'فرح', at: T });
+    H.fb.set('rooms/K7Q4M3XP/spectators/k', { name: 'كريم', at: T });
+    await H.settle(50, 20);
+    r.ok(cnt.textContent === '👁️ 4 · منهم 2 من صحابك' && cnt.classList.contains('has-friends'), `"👁️ 4 · منهم 2 من صحابك" ("${cnt.textContent}")`);
+    r.ok(lst.classList.contains('hidden'), 'الأسماء ظاهرة قبل النقر');
+    cnt.click(); await H.settle(0, 5);
+    r.ok(!lst.classList.contains('hidden') && /فرح/.test(lst.textContent) && /كريم/.test(lst.textContent) && !/غريب/.test(lst.textContent),
+      `بنقرة: أسماء أصدقائي فقط ("${lst.textContent}")`);
+    H.fb.set('rooms/K7Q4M3XP/spectators/k', null); await H.settle(50, 20);
+    r.ok(cnt.textContent === '👁️ 3 · منهم 1 من صحابك' && /فرح/.test(lst.textContent) && !/كريم/.test(lst.textContent), `خرج كريم: العدّاد والأسماء يتحدّثان ("${cnt.textContent}" / "${lst.textContent}")`);
+    cnt.click(); await H.settle(0, 5);
+    r.ok(lst.classList.contains('hidden'), 'نقرة ثانية لا تخفي الأسماء');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
+// ── 2ب (قرار 10-ج): المشاهد يحدّث الصفحة فيرجع يشاهد؛ مباراة انتهت في الأثناء: إشعار والقائمة؛ والخروج يمحو "أشاهد" ──
+export async function spectatorResume() {
+  const r = checker('2ب: المشاهد يحدّث الصفحة — يرجع يشاهد المباراة نفسها؛ انتهت في الأثناء: "انتهت المباراة التي كنت تشاهدها" والقائمة؛ والخروج لا يعيدها بعد التحديث');
+  const T = Date.now();
+  const data = {
+    'users/me': { uid: 'me', name: 'أنا' }, 'users/b': { uid: 'b', name: 'باسل' }, 'users/x': { uid: 'x', name: 'خصم' },
+    'rooms/K7Q4M3XP': liveRoom(T, 'b', 'x'),
+    'rooms/M3Q4K7XP': liveRoom(T, 'b', 'x', { status: 'finished' }),
+  };
+  const shownIn = (H, id) => !!H.doc.getElementById(id) && !H.doc.getElementById(id).classList.contains('hidden');
+  const key = (c, t = Date.now()) => JSON.stringify({ c, t });
+  const H = await bootApp({ data, beforeMain: (h) => h.win.sessionStorage.setItem('jazam.watch', key('K7Q4M3XP')) });
+  try {
+    await H.settle(100, 80);
+    r.ok(H.fb.get('rooms/K7Q4M3XP/spectators/me') != null && shownIn(H, 'board') && /K7Q4M3XP/.test(H.win.sessionStorage.getItem('jazam.watch') || ''),
+      `بعد التحديث: رجع يشاهد (خانته ${!!H.fb.get('rooms/K7Q4M3XP/spectators/me')}، اللوحة ${shownIn(H, 'board')})`);
+    r.ok((H.fb.get('users/me/presence') || {}).state === 'watching', 'حضوره "يشاهد"');
+    H.doc.getElementById('restart')?.click();
+    await H.settle(50, 40);
+    r.ok(H.win.sessionStorage.getItem('jazam.watch') == null, 'خرج من المشاهدة: بقي "أشاهد" فيعيدها التحديث');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  const seen = [];
+  const H2 = await bootApp({ data, beforeMain: (h) => {
+    h.win.sessionStorage.setItem('jazam.watch', key('M3Q4K7XP'));
+    new h.win.MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => seen.push(n.textContent || '')))).observe(h.doc.body, { childList: true });
+  } });
+  try {
+    await H2.settle(100, 60);
+    const toast = seen.find(t => /انتهت المباراة التي كنت تشاهدها/.test(t));
+    r.ok(!!toast && shownIn(H2, 'setup-screen') && !shownIn(H2, 'board') && H2.fb.get('rooms/M3Q4K7XP/spectators/me') == null,
+      `انتهت في الأثناء: إشعار (${!!toast}) والقائمة (${shownIn(H2, 'setup-screen')}) ولا مشاهدة`);
+    r.ok(H2.win.sessionStorage.getItem('jazam.watch') == null, 'المباراة المنتهية بقيت "أشاهد"');
+    r.ok(H2.errors.length === 0, '(منتهية) أخطاء' + errText(H2));
+  } catch (err) { r.ok(false, '(منتهية) خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+  H2.close();
+  // (مراجعة L3) "كنت أشاهد" قديم (أكثر من 3 ساعات) أو بالصيغة القديمة: لا يُعاد، ويُستهلك
+  for (const [label, v] of [['قديم', key('K7Q4M3XP', Date.now() - 4 * 3600_000)], ['صيغة قديمة', 'K7Q4M3XP']]) {
+    const H3 = await bootApp({ data, beforeMain: (h) => h.win.sessionStorage.setItem('jazam.watch', v) });
+    try {
+      await H3.settle(100, 40);
+      r.ok(H3.fb.get('rooms/K7Q4M3XP/spectators/me') == null && !shownIn(H3, 'board') && H3.win.sessionStorage.getItem('jazam.watch') == null,
+        `(${label}) لا رجوع للمشاهدة، ويُستهلك`);
+      r.ok(H3.errors.length === 0, `(${label}) أخطاء` + errText(H3));
+    } catch (err) { r.ok(false, `(${label}) خطأ: ` + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
+    H3.close();
+  }
+  return r;
+}
+
 export const APP_ALL = [friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
   repeatedSameAccountEvent, namesAndPhotosInDomUIs, friendsUnderRules, localStatsKeys, presenceSelfHeal, uiNotes115, privacyProfileSplit,
-  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio, friendWatch, inviteWhileWatchingUI, watchThenAcceptRace, outgoingInviteThenWatch, spectatorResultWindow, spectatorNaturalNoBoard, spectatePanelNoStale];
+  chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio, friendWatch, inviteWhileWatchingUI, watchThenAcceptRace, outgoingInviteThenWatch, spectatorResultWindow, spectatorNaturalNoBoard, spectatePanelNoStale, liveMatchesScreen, spectatorFriendsCounter, spectatorResume];
 
 // ── 3.3ج-5أ: الشكل في كل مكان — ما يكتبه الكود يمرّ فوق القواعد الجديدة (ملف اللاعب بحقوله وحدودها)، وما ضُمّ للدفعة:
 // أدوات تحدي اليوم من بذرة اليوم (1.17)، وتحدٍّ خرج منه اللاعب لا يأخذ نتيجة مباراة أخرى، وطلب صداقة ضاع ردّه ──

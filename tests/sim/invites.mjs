@@ -570,8 +570,7 @@ export async function presenceFollowsMatch(verbose = false) {
     const w = new World(); w.quiet = true; w.startSampler(100);
     const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
     await duoMatch(w, A, B);
-    C.el('room-code-input').value = A.om.roomCode;
-    C.el('spectate-btn').click();
+    C.watchCode(A.om.roomCode);
     await w.run(8000);
     r.ok(C.mods.config.spectator === true && C.matches.length === 1, '(د) كريم يشاهد مباراتهما');
     r.ok(pres(C) === 'watching' && pres(A) === 'playing' && pres(B) === 'playing', `(د) المشاهد "يشاهد" واللاعبان "في مباراة" (${pres(C)}/${pres(A)}/${pres(B)})`);

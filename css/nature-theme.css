@@ -1219,3 +1219,18 @@ body.spectator-preparing #scores { visibility: hidden !important; }
 }
 .spectator-mute.hidden { display: none !important; }
 .spectator-mute.muted { color: #f87171; border-color: #f8717155; }
+
+/* 2ب: "منهم X من صحابك" — بنقرة أسماؤهم */
+.spectator-count.has-friends { cursor: pointer; direction: rtl; }
+.spectator-friends { font-size: 0.75rem; color: #a5f3fc; background: #0c3b4fcc; border-radius: 8px; padding: 2px 8px; margin-inline-start: 6px; max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spectator-friends.hidden { display: none !important; }
+/* 2ب (2.4): شاشة المباريات الجارية */
+.live-list { display: flex; flex-direction: column; gap: 8px; max-height: 55vh; overflow-y: auto; margin: 8px 0; }
+.live-card { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: start; background: #10202bcc; border: 1px solid #1f4a5e; border-radius: 10px; padding: 8px 10px; color: #e2e8f0; cursor: pointer; font: inherit; width: 100%; }
+.live-card:hover, .live-card:focus-visible { border-color: #67e8f9; }
+.live-card.friend { border-color: #facc15aa; }
+.live-names { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 62vw; }
+.live-names .vs { color: #94a3b8; font-weight: 400; margin: 0 4px; }
+.live-meta { font-size: 0.75rem; color: #94a3b8; }
+.live-watch { flex-shrink: 0; color: #67e8f9; font-size: 0.85rem; }
+.live-friend { color: #facc15; font-size: 0.75rem; }

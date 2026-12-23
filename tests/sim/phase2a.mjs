@@ -143,8 +143,7 @@ export async function inviteWhileWatching(verbose = false) {
   {
     const E = await w.client('عمر'), F = await w.client('فادي'), G = await w.client('غسان');
     const codeEF = await duoMatch(w, E, F);
-    G.el('room-code-input').value = codeEF;
-    G.el('spectate-btn').click();
+    G.watchCode(codeEF);
     D.invite(G);
     await w.run(3000);
     r.ok(!D.inviteEnds.includes('playing') && !!G.invitePopup(), `دعوة وصلت أثناء تحميل المشاهدة: ظهرت ولم تُرفض "في مباراة" (${D.inviteEnds.join() || '—'})`);
@@ -199,14 +198,15 @@ export async function waitingCodeNeverPublished(verbose = false) {
   C.drop({ offlineMs: 2000, serverDetectMs: 300 });
   await w.run(8000);
   r.ok(st(C) !== 'playing' && pc(C) == null, `بعد انقطاع قصير وهو ينتظر: كذلك (${st(C)} ${pc(C)})`);
-  // مشاهدة غرفة تنتظر بالكود (الزر القديم — يُزال في 2ب): "يشاهد" بلا كود
+  // 2ب (2.5): زر "شاهد بالكود" أُزيل — لا مدخل يشاهد غرفة تنتظر (كل المداخل لمباراة جارية فقط)، فكودها لا يُنشر بالمشاهدة
   const E = await w.client('عمر'), F = await w.client('فادي');
   E.createDuoRoom(); await w.run(1200);
   const waitCode = E.om.roomCode;
-  F.el('room-code-input').value = waitCode;
-  F.el('spectate-btn').click();
-  await w.run(5000);
-  r.ok(F.mods.config.spectator === true && w.server.getAt(`rooms/${waitCode}/status`) === 'waiting', 'فادي يشاهد غرفة تنتظر بالكود');
+  let err = null;
+  F.om.joinAsSpectator(waitCode, { liveOnly: true }).then(() => { err = 'دخل'; }, (e) => { err = e.message; });
+  await w.run(3000);
+  r.ok(/لم تبدأ/.test(err || '') && F.mods.config.spectator !== true && w.server.getAt(`rooms/${waitCode}/spectators/${F.uid}`) == null,
+    `مشاهدة غرفة تنتظر (مدخل المشاهدة لمباراة جارية فقط): رُفضت (${err})`);
   r.ok(pc(F) == null, `كود الغرفة المنتظرة لا يُنشر في حضوره (${st(F)} ${pc(F) === waitCode ? 'الكود!' : pc(F)})`);
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;

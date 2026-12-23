@@ -270,9 +270,14 @@ export function rulesMatrix() {
   // وقت الإنشاء لا يُبعَد للمستقبل (غرفة لا يحذفها التنظيف أبداً) — بسماحٍ لفرق ساعة الجهاز (10 دقائق)
   r.ok(RW('A', [['rooms/444444', { ...duoWaiting, createdAt: T0 + 60_000 + 300_000 }]], rooms0) && !RW('A', [['rooms/444444', { ...duoWaiting, createdAt: T0 + 86_400_000 }]], rooms0),
     'وقت إنشاء بعيد في المستقبل قُبل (أو فرق ساعة معقول رُفض)');
-  // التنظيف (أي مسجّل): المنتهية، والأقدم من ساعة (بوقت الخادم)، واللوبي الفارغ، والبقايا — لا غيرها
+  // التنظيف (أي مسجّل): الأقدم من ساعة (بوقت الخادم)، واللوبي الفارغ، والبقايا — لا غيرها. 2ب (تصحيح قبل القائمة العامة):
+  // المنتهية للتوّ لا يمحوها غريب — يمحوها لاعبوها، أو المنظّف بعد ساعة (كان أي من يعرف كودها يمحوها لحظة انتهائها، فيرجع
+  // لاعب غائب لا يجد نتيجته وتبقى خسارته المؤقتة ولو فاز)
   const fin = withRooms({ '666666': { ...duoPlaying, status: 'finished' }, '777777': { ...lobby, players: null } });
-  r.ok(RW('V', [['rooms/666666', null]], fin) && RW('V', [['rooms/777777', null]], fin), 'تنظيف غرفة منتهية أو لوبي فارغ مرفوض');
+  r.ok(RW('V', [['rooms/777777', null]], fin), 'تنظيف لوبي فارغ مرفوض');
+  r.ok(!RW('V', [['rooms/666666', null]], fin) && RW('A', [['rooms/666666', null]], fin) && RW('B', [['rooms/666666', null]], fin),
+    '2ب: غريب محا غرفة انتهت للتوّ (أو رُفض لاعبوها)');
+  r.ok(RW('V', [['rooms/666666', null]], fin, T0 + 2 * 3600_000), '2ب: المنظّف لا يمحو غرفة منتهية بعد ساعة من آخر تجديد لعمرها');
   r.ok(RW('V', [['rooms/222222', null]], rooms0, T0 + 3_700_000) && !RW('V', [['rooms/222222', null]], rooms0, T0 + 3_500_000),
     'حدّ الساعة في التنظيف خاطئ (أقدم من ساعة يُحذف، والأحدث لا)');
   // دفعة الثغرات (2026-12-02): عمر الغرفة يتجدّد عند البدء وكل 30 دقيقة — غرفة أُنشئت قبل ساعة وعمرها جُدّد للتوّ مباراةٌ
@@ -1098,7 +1103,10 @@ export function rules36() {
     && !T('A', [['live/R1/1', { t: NOW, s: 'x'.repeat(33) }]], base), 'نبض بوقت ليس وقت الخادم أو بحقل غريب أو معرّف طويل قُبل');
   r.ok(T('A', [['live/R1/1', null]], base) && !T('V', [['live/R1', null]], base) && !T('V', [['live/R1/2', null]], base), 'محو نبضي رُفض، أو غريب محا نبض غرفة قائمة');
   const finished = mk({ status: 'finished' });
-  r.ok(T('V', [['rooms/R1', null], ['live/R1', null]], finished), 'التنظيف لا يمحو نبض غرفة مع غرفتها');
+  // 2ب: لاعبها يمحوها مع نبضها، والمنظّف بعد ساعة؛ وغريب لا يمحو المنتهية للتوّ
+  r.ok(T('A', [['rooms/R1', null], ['live/R1', null]], finished) && T('V', [['rooms/R1', null], ['live/R1', null]], finished, NOW + 2 * 3600_000),
+    'التنظيف (أو لاعبها) لا يمحو نبض غرفة مع غرفتها');
+  r.ok(!T('V', [['rooms/R1', null], ['live/R1', null]], finished), '2ب: غريب محا غرفة انتهت للتوّ مع نبضها');
   r.ok(canRead(NEW, 'live/R1', { uid: 'V', root: base, now: NOW }) && !canRead(NEW, 'live', { uid: 'V', root: base, now: NOW }), 'النبض يُقرأ بالكود وحده (لا القائمة كلها — لا تُكشف أرقام الغرف)');
   // ── علامة الغياب ──
   const gone2 = mk({ live: { 1: { t: NOW - 1000, s: 'a' } } }), stale2 = mk({ live: { 1: { t: NOW - 1000, s: 'a' }, 2: { t: NOW - 10_000, s: 'b' } } });
@@ -1398,4 +1406,91 @@ export function rules2a() {
   return r;
 }
 
-export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics, rules36, rules36Review, rules36b, rules2a];
+// ── 2ب: الفهرس العام watch/<الكود> (يكتبه لاعبوها وحدهم لمباراة جارية: وقت بدء الساعة، والأسماء من الملف العام والمقاعد من
+// الغرفة؛ يُحدّث عدد المشاهدين وحده؛ يمحوه لاعبوها أو أي أحد بعد انتهائها؛ يُقرأ أحدث 30 مرتّبة بالوقت)، وتصحيحا الغرف قبل
+// القائمة: المنتهية للتوّ لا يمحوها غريب، واسم اللاعب 2 ثابت وهي جارية ──
+export function rules2b() {
+  const r = checker('2ب: الفهرس العام للمباريات الجارية — لا يكتبه إلا لاعبوها (أسماء الملف العام، مقاعد الغرفة، وقت بدء الساعة)، وعدد المشاهدين وحده يتغيّر، ويُمحى بعد النهاية من أي أحد، ويُقرأ أحدث 30 فقط؛ والغرفة المنتهية للتوّ لا يمحوها غريب، واسم اللاعب 2 ثابت وهي جارية');
+  let NEW;
+  try { NEW = load(RULES_FILE); } catch (e) { r.ok(false, 'database.rules.json: ' + e.message); return r; }
+  const NOW = 1_900_000_000_000, ST = NOW - 120_000;
+  const T = (uid, writes, root, now = NOW) => checkWrite(NEW, writes, { uid, root, now }).ok;
+  const R = (uid, p, root, query = null) => canRead(NEW, p, { uid, root, now: NOW, query });
+  const users = { A: { name: 'أ', session: sessOf('A') }, B: { name: 'ب', session: sessOf('B') }, C: { name: 'ج', session: sessOf('C') }, V: { name: 'غ', session: sessOf('V') } };
+  const profiles = { A: { name: 'أحمد', photo: '', xp: 0 }, B: { name: 'باسل', photo: '', xp: 0 }, C: { name: 'جود', photo: '', xp: 0 }, V: { name: 'غريب', photo: '', xp: 0 } };
+  const clock = { banks: { 1: 180, 2: 180 }, currentPlayer: 1, turnStartAt: NOW - 5000, startedAt: ST, budget: { 1: 90000, 2: 90000 } };
+  const duo = (extra = {}) => ({ cfg: { rows: 4, cols: 5 }, status: 'playing', p1name: 'أ', p1uid: 'A', p2name: 'ب', p2uid: 'B', createdAt: NOW - 300_000, public: false,
+    pv: PV, p2pv: PV, move: { key: '', by: 0, seq: 0 }, turn: 1, clock, ...extra });
+  const multi = (extra = {}) => ({ cfg: { rows: 5, cols: 5 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'A', pv: PV, createdAt: NOW - 300_000, turn: 1,
+    move: { key: '', by: 0, seq: 0 }, playerCount: 2, startedWith: { A: 1, B: 2, C: 3 },
+    players: { A: { name: 'a', num: 1, active: true }, B: { name: 'b', num: 2, active: true, pv: PV } }, clock: { ...clock, banks: { 1: 180, 2: 180, 3: 180 } }, ...extra });
+  // نبض كل مقعد بجلسة صاحبه (مراجعة 2ب H1: المقعد المُدرج يُثبته نبض صاحبه — لا يكتبه غيره)
+  const beats = { 1: { t: NOW - 1000, s: SID.A }, 2: { t: NOW - 1000, s: SID.B }, 3: { t: NOW - 1000, s: SID.C } };
+  const world = (rooms, watch = {}, live = null) => ({ users, profiles, rooms, watch,
+    live: live || Object.fromEntries(Object.keys(rooms).map(c => [c, beats])),
+    roomAge: Object.fromEntries(Object.keys(rooms).map(c => [c, { t: NOW - 60_000, k: 'k' + c }])) });
+  const base = world({ D1: duo(), M1: multi(), W1: duo({ status: 'waiting', p2name: '', p2uid: '', clock: null }), F1: duo({ status: 'finished' }) });
+  const E = (o = {}) => ({ t: ST, k: 'd', rows: 4, cols: 5, p: { A: { n: 'أحمد', s: 1 }, B: { n: 'باسل', s: 2 } }, w: 0, ...o });
+  const EM = (o = {}) => ({ t: ST, k: 'm', rows: 5, cols: 5, p: { A: { n: 'أحمد', s: 1 }, B: { n: 'باسل', s: 2 }, C: { n: 'جود', s: 3 } }, w: 0, ...o });
+  // ── الإنشاء ──
+  r.ok(T('A', [['watch/D1', E()]], base) && T('B', [['watch/D1', E()]], base), 'لاعب يُدرج مباراته الجارية رُفض');
+  r.ok(T('A', [['watch/M1', EM()]], base) && T('C', [['watch/M1', EM()]], base), 'لاعب جماعي (أو بدأها وخرج — startedWith) يُدرجها رُفض');
+  r.ok(!T('V', [['watch/D1', E()]], base) && !T(null, [['watch/D1', E()]], base), 'غريب أو زائر أدرج مباراة غيره');
+  r.ok(!T('A', [['watch/D1', E({ p: { A: { n: 'أحمد', s: 1 }, B: { n: 'ملك الشتائم', s: 2 } } })]], base) && !T('A', [['watch/D1', E({ p: { A: { n: 'باسل', s: 1 } } })]], base),
+    'اسم لا يطابق الملف العام لصاحبه قُبل (اسم مسيء يُنسب لغيره)');
+  r.ok(!T('A', [['watch/D1', E({ p: { A: { n: 'أحمد', s: 2 }, B: { n: 'باسل', s: 1 } } })]], base) && !T('A', [['watch/D1', E({ p: { A: { n: 'أحمد', s: 1 }, V: { n: 'غريب', s: 2 } } })]], base)
+    && !T('A', [['watch/M1', EM({ p: { A: { n: 'أحمد', s: 1 }, V: { n: 'غريب', s: 2 } } })]], base) && !T('A', [['watch/M1', EM({ p: { A: { n: 'أحمد', s: 3 } } })]], base),
+    'مقعد مزوّر أو معرّف ليس لاعباً فيها قُبل');
+  r.ok(!T('A', [['watch/D1', E({ t: NOW })]], base) && !T('A', [['watch/D1', E({ t: ST + 1 })]], base), 'وقت بدء مزوّر (يقفز للأعلى) قُبل');
+  r.ok(!T('A', [['watch/D1', E({ k: 'm' })]], base) && !T('A', [['watch/M1', EM({ k: 'd' })]], base) && !T('A', [['watch/D1', E({ rows: 9 })]], base) && !T('A', [['watch/D1', E({ cols: 4 })]], base),
+    'نوع أو حجم لا يطابق الغرفة قُبل');
+  r.ok(!T('A', [['watch/D1', E({ junk: 'x'.repeat(500) })]], base) && !T('A', [['watch/D1', { t: ST, k: 'd', rows: 4, cols: 5 }]], base)
+    && !T('A', [['watch/D1', E({ p: { A: { n: 'أحمد', s: 1, x: 1 } } })]], base) && !T('A', [['watch/D1', E({ w: -1 })]], base) && !T('A', [['watch/D1', E({ w: '5' })]], base),
+    'حقل غريب، أو بلا لاعبين، أو عدد مشاهدين سالب أو نص — قُبل');
+  r.ok(!T('A', [['watch/W1', E()]], base) && !T('A', [['watch/F1', E()]], base) && !T('A', [['watch/X9', E()]], base), 'إدراج غرفة تنتظر أو منتهية أو غير موجودة قُبل');
+  // (مراجعة 2ب H1) مقعد لإنسان حقيقي لم يدخلها (المضيف كتب معرّفه في p2uid، أو لاعب جماعي أضافه في players → startedWith):
+  // بلا نبضه بجلسته لا يُدرج — ولا بنبض جلسة غيره
+  const fake = world({ D1: duo({ p2uid: 'V', p2name: 'غريب' }), M1: multi({ startedWith: { A: 1, B: 2, V: 3 } }) }, {},
+    { D1: { 1: { t: NOW - 1000, s: SID.A } }, M1: { 1: { t: NOW - 1000, s: SID.A }, 2: { t: NOW - 1000, s: SID.B } } });
+  r.ok(!T('A', [['watch/D1', E({ p: { A: { n: 'أحمد', s: 1 }, V: { n: 'غريب', s: 2 } } })]], fake)
+    && !T('A', [['watch/M1', EM({ p: { A: { n: 'أحمد', s: 1 }, B: { n: 'باسل', s: 2 }, V: { n: 'غريب', s: 3 } } })]], fake),
+    'H1: مقعد مزروع لإنسان حقيقي بلا نبضه أُدرج (يُنشر اسمه في القائمة العامة وهو لم يلعب)');
+  const forged = JSON.parse(JSON.stringify(fake)); forged.live.D1['2'] = { t: NOW - 1000, s: SID.A };
+  r.ok(!T('A', [['watch/D1', E({ p: { A: { n: 'أحمد', s: 1 }, V: { n: 'غريب', s: 2 } } })]], forged), 'H1: نبض المقعد بجلسة غير صاحبه قُبل');
+  r.ok(T('A', [['watch/M1', EM({ p: { A: { n: 'أحمد', s: 1 }, B: { n: 'باسل', s: 2 } } })]], fake), 'الحاضرون بنبضهم (بلا المزروع) رُفضوا');
+  // ضيف بلا ملف عام: اسمه "لاعب" فقط
+  const noProf = JSON.parse(JSON.stringify(base)); delete noProf.profiles.B;
+  r.ok(T('A', [['watch/D1', E({ p: { A: { n: 'أحمد', s: 1 }, B: { n: 'لاعب', s: 2 } } })]], noProf) && !T('A', [['watch/D1', E({ p: { A: { n: 'أحمد', s: 1 }, B: { n: 'بطل', s: 2 } } })]], noProf),
+    'لاعب بلا ملف عام: "لاعب" رُفض أو اسم آخر قُبل');
+  // ── التحديث: عدد المشاهدين وحده، من لاعب ──
+  const listed = world({ D1: duo(), F1: duo({ status: 'finished' }), M1: multi() }, { D1: E({ w: 1 }), F1: E({ w: 2 }) });
+  r.ok(T('A', [['watch/D1/w', 3]], listed) && T('B', [['watch/D1/w', 0]], listed), 'لاعب يحدّث عدد المشاهدين رُفض');
+  r.ok(!T('V', [['watch/D1/w', 99]], listed) && !T('A', [['watch/D1/w', 10_000]], listed), 'غريب يغيّر العدد، أو عدد ضخم — قُبل');
+  r.ok(!T('A', [['watch/D1/t', NOW]], listed) && !T('A', [['watch/D1/k', 'm']], listed) && !T('A', [['watch/D1/p/B/n', 'غيره']], listed) && !T('A', [['watch/F1/w', 5]], listed),
+    'تغيير الوقت أو النوع أو اسم لاعب، أو كتابة في مباراة منتهية — قُبل');
+  r.ok(T('A', [['watch/D1', E({ w: 1 })]], listed), 'إعادة كتابة المدخل نفسه (اللاعب الثاني يُدرجه أيضاً) رُفضت');
+  // ── المحو ──
+  r.ok(T('A', [['watch/D1', null]], listed) && !T('V', [['watch/D1', null]], listed), 'لاعب يمحو مدخل مباراته رُفض، أو غريب محا مدخل مباراة جارية');
+  r.ok(T('V', [['watch/F1', null]], listed) && T('V', [['watch/Z9', null]], listed), 'محو مدخل مباراة منتهية أو غرفة غير موجودة (أو مدخل غير موجود) رُفض');
+  r.ok(T('A', [['rooms/D1/result', { reason: 'resign', by: 1, loser: 1, winner: 2, at: NOW, s: SID.A }], ['rooms/D1/status', 'finished']], listed)
+    && T('A', [['rooms/D1/result', { reason: 'resign', by: 1, loser: 1, winner: 2, at: NOW, s: SID.A }], ['rooms/D1/status', 'finished'], ['watch/D1', null]], listed),
+    'المحو في الكتابة نفسها التي تُنهي المباراة رُفض');
+  r.ok(T('V', [['rooms/D1', null], ['roomAge/D1', null], ['live/D1', null], ['watch/D1', null]], listed, NOW + 2 * 3600_000),
+    'المنظّف يمحو الغرفة القديمة ومدخلها معاً — رُفض');
+  // ── القراءة: أحدث 30 مرتّبة بالوقت فقط، والمدخل الواحد ──
+  r.ok(R('V', 'watch', listed, { orderByChild: 't', limitToLast: 30 }) && R('V', 'watch', listed, { orderByChild: 't', limitToLast: 10 }), 'قراءة أحدث 30 مرتّبة بالوقت رُفضت');
+  r.ok(!R('V', 'watch', listed) && !R('V', 'watch', listed, { orderByChild: 't', limitToLast: 31 }) && !R('V', 'watch', listed, { orderByChild: 'w', limitToLast: 30 })
+    && !R('V', 'watch', listed, { orderByChild: 't', limitToFirst: 30 }) && !R(null, 'watch', listed, { orderByChild: 't', limitToLast: 30 }),
+    'قراءة الفهرس كله، أو بحدّ أكبر، أو بترتيب آخر، أو من زائر — قُبلت');
+  r.ok(R('V', 'watch/D1', listed) && !R(null, 'watch/D1', listed), 'قراءة مدخل واحد (مباراة صديق) رُفضت، أو زائر قرأه');
+  // ── تصحيحا الغرف ──
+  r.ok(!T('V', [['rooms/F1', null]], listed) && T('A', [['rooms/F1', null]], listed) && T('V', [['rooms/F1', null]], listed, NOW + 2 * 3600_000),
+    'غريب محا غرفة انتهت للتوّ، أو رُفض لاعبها، أو رُفض المنظّف بعد ساعة');
+  r.ok(!T('B', [['rooms/D1/p2name', 'اسم آخر']], listed) && !T('A', [['rooms/D1/p2name', 'خاسر']], listed), 'اسم اللاعب 2 تغيّر والمباراة جارية');
+  r.ok(T('B', [['rooms/D1/p2name', 'ب']], listed), 'كتابة اسم اللاعب 2 كما هو (كتابة الغرفة كلها) رُفضت');
+  const wait = world({ W1: duo({ status: 'waiting', p2name: '', p2uid: '', clock: null }) });
+  r.ok(T('B', [['rooms/W1', { ...duo({ clock: null }), p2name: 'بطل', p2uid: 'B' }]], wait), 'الانضمام (الاسم يُكتب أول مرة) رُفض');
+  return r;
+}
+
+export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics, rules36, rules36Review, rules36b, rules2a, rules2b];

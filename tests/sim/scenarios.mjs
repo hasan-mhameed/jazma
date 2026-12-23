@@ -91,6 +91,7 @@ export async function noSearchDuringMatch(verbose = false) {
   await waitFor(w, () => A.matches.length && B.matches.length, 15000);
   const code = A.om.roomCode;
   const before = (A.writes || 0) + (B.writes || 0);
+  const wBefore = (A.watchWrites || 0) + (B.watchWrites || 0);
   for (let i = 0; i < 30; i++) {
     const key = w.server.genKey();
     w.server.setAt(`rooms/${code}/moves/${key}`, { key: 'h' + i, by: (i % 2) + 1, seq: clock.now, nextTurn: ((i + 1) % 2) + 1 });
@@ -100,6 +101,10 @@ export async function noSearchDuringMatch(verbose = false) {
   }
   const room = w.server.getAt(`rooms/${code}`) || {};
   r.ok(((A.writes || 0) + (B.writes || 0)) - before === 0, `كتابات العملاء خلال 30 حركة: ${((A.writes || 0) + (B.writes || 0)) - before}`);
+  // 2ب (مراجعة جولة 3، ن3): كتابات فهرس المباريات الجارية تُعدّ وحدها — إدراج واحد على الأكثر (والثاني يجد المدخل)، وعدد
+  // المشاهدين لا يُكتب بلا مشاهدين؛ حلقة إعادة أو كتابة مع كل حدث تظهر هنا
+  const ww = ((A.watchWrites || 0) + (B.watchWrites || 0)) - wBefore;
+  r.ok(ww <= 2, `كتابات فهرس المباريات خلال 30 حركة: ${ww} (الحدّ 2)`);
   r.ok(room.waitStartedAt == null && room.approval == null, 'لا ختم تجميع ولا جولة تصويت داخل المباراة');
   r.ok(w.errors.length === 0, 'بلا أخطاء JS');
   w.dispose(); return r;
@@ -218,8 +223,10 @@ export async function codeStartTwoAndLimits(verbose = false) {
   A.startCode();
   r.ok(await waitFor(w, () => A.matches.length && B.matches.length, 8000), 'بدأت بلاعبَين من 3');
   r.ok(A.matches[0]?.nums.join() === '1,2' && B.matches[0]?.nums.join() === '1,2', `اللاعبون [${A.matches[0]?.nums}]`);
+  // 2ب (قرار 10-و): المتأخّر لا يدخل لاعباً — يُسأل "بدأت — تشاهدها؟" (لا: يبقى مكانه بلا مباراة)
+  C.watchAnswer = false;
   C.joinCode(code); await w.run(800);
-  r.ok(/بدأت/.test(C.errorText()) && C.matches.length === 0, `المتأخّر يُمنع: "${C.errorText()}"`);
+  r.ok(C.watchAsked === 1 && C.matches.length === 0 && C.mods.config.spectator !== true, `المتأخّر يُمنع ويُعرض عليه المشاهدة (سُئل ${C.watchAsked || 0}، "${C.errorText()}")`);
   // غرفة ممتلئة (حدّها 2)
   const D = await w.client('داني'), E = await w.client('إياد'), F = await w.client('فادي');
   const code2 = await makeCodeRoom(w, D, 2);
@@ -701,12 +708,15 @@ export async function duoCodeRaces(verbose = false) {
     A.createDuoRoom(); await w.run(500);
     const code = A.duoCodeShown();
     r.ok(isRoomCodeShape(code), 'أُنشئت الغرفة وظهر كودها');
+    B.watchAnswer = false; C.watchAnswer = false;               // 2ب: الخاسر يُسأل "بدأت — تشاهدها؟" — لا
     B.joinCode(code); C.joinCode(code);                        // نفس اللحظة
     await w.run(6000);
     const inRoom = [B, C].filter(c => c.matches.some(m => m.room === code));
     const other = [B, C].find(c => !inRoom.includes(c));
     r.ok(A.matches.length === 1 && inRoom.length === 1, `واحد فقط دخل (${inRoom.map(c => c.name).join('،') || '—'})`);
-    r.ok(other && other.matches.length === 0 && /الغرفة ممتلئة أو انتهت/.test(other.errorText()), `والآخر يرى "الغرفة ممتلئة أو انتهت!" (${other?.errorText() || '—'})`);
+    r.ok(other && other.matches.length === 0 && other.mods.config.spectator !== true
+      && (/الغرفة ممتلئة أو انتهت/.test(other.errorText()) || other.watchAsked === 1),
+      `والآخر لم يدخل: "الغرفة ممتلئة أو انتهت!" أو "بدأت — تشاهدها؟" (${other?.errorText() || '—'}، سُئل ${other?.watchAsked || 0})`);
     const rm = w.server.getAt('rooms/' + code) || {};
     r.ok(inRoom[0] && rm.p2uid === inRoom[0].uid && rm.p2name === inRoom[0].name, 'الغرفة تحمل خصماً واحداً متّسقاً');
     noErr(r, w); w.dispose();

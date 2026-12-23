@@ -62,11 +62,27 @@ export class FakeRTDB {
     if (this.root && typeof this.root === 'object' && !Object.keys(this.root).length) this.root = null;
   }
   hash(p) { return __nodeFromJSON(clone(this.getAt(p))).hash(); }
-  listen(port = 0) {
-    this.srv = http.createServer();
-    this.srv.on('upgrade', (req, sock, body) => { if (Websocket.isWebSocket(req)) this.accept(new Websocket(req, sock, body)); });
-    return new Promise(r => this.srv.listen(port, () => { this.port = this.srv.address().port; r(this.port); }));
+  // 2ب (2026-12-23): منفذ لا يُعاد استعماله داخل العملية — عميلٌ بقي من فحص سابق يعيد الاتصال بمنفذه القديم، فإن أعطاه النظام
+  // لخادم فحص لاحق (تحت حمل) دخل عليه بنبض غرفة لا وجود لها هناك فأربك الفحص (رُصد مرة: 3.6ب علِق مع نبض مرفوض كل 3 ثوانٍ)
+  async listen(port = 0) {
+    for (let i = 0; ; i++) {
+      this.srv = http.createServer();
+      this.srv.on('upgrade', (req, sock, body) => {
+        // (مراجعة 2ب جولة 3) اسم القاعدة jazam_<العملية>_<المنفذ> (gen.mjs): اتصال باسم خادم آخر — عميل بقي من فحص سابق أو من
+        // عملية فحص أخرى أعطاها النظام هذا المنفذ قبلنا — يُرفض. (اسم بغير هذه الصيغة يُقبل: المتصفح والحزمة لهما أسماؤهما)
+        const m = /^jazam_(\d+)_(\d+)$/.exec(new URL(req.url || '/', 'http://x').searchParams.get('ns') || '');
+        if (m && (Number(m[1]) !== process.pid || (FakeRTDB.aliases.get(Number(m[2])) ?? Number(m[2])) !== this.port)) { this.foreign = (this.foreign || 0) + 1; try { sock.destroy(); } catch {} return; }
+        if (Websocket.isWebSocket(req)) this.accept(new Websocket(req, sock, body));
+      });
+      await new Promise(r => this.srv.listen(port, () => { this.port = this.srv.address().port; r(); }));
+      if (port || !FakeRTDB.usedPorts.has(this.port) || i >= 50) break;
+      await new Promise(r => this.srv.close(() => r()));
+    }
+    FakeRTDB.usedPorts.add(this.port);
+    return this.port;
   }
+  static usedPorts = new Set();
+  static aliases = new Map();   // منفذ وسيط (latencyProxy) ← منفذ الخادم خلفه
   send(conn, msg, ms = null) { if (!conn.closed) setTimeout(() => { if (!conn.closed) conn.ws.send(JSON.stringify(msg)); }, typeof ms === 'number' ? ms : this.delay); }
   accept(ws) {
     const conn = { ws, listens: new Set(), ondisc: [], closed: false, id: Math.random().toString(36).slice(2, 7), paused: false, queue: [], uid: null };
@@ -124,10 +140,11 @@ export class FakeRTDB {
       this.log.push(`put ${parts(b.p).join('/')} datastale (hash-first)`); return this.reply(conn, r, 'datastale', 'hash mismatch', rd);
     }
     if (this.rules) {
-      const deny = () => { this.denied.push({ conn: conn.id, uid: conn.uid, a, p: b && b.p }); this.log.push(`DENIED ${a} ${b && b.p} (${conn.uid})`); return this.reply(conn, r, 'permission_denied', 'Permission denied', rd); };
+      const deny = () => { this.denied.push({ conn: conn.id, uid: conn.uid, a, p: b && b.p, d: (() => { try { return JSON.stringify(b && b.d).slice(0, 400); } catch { return ''; } })() }); this.log.push(`DENIED ${a} ${b && b.p} (${conn.uid})`); return this.reply(conn, r, 'permission_denied', 'Permission denied', rd); };
       if ((a === 'q' || a === 'g') && !canRead(this.rules, b.p, { uid: conn.uid, root: this.root, now, query: queryForRules(wireQuery(b.q)) })) return deny();
       if (a === 'p' || a === 'o') {
-        if (!checkWrite(this.rules, [[b.p, resolveSV(b.d, now)]], { uid: conn.uid, root: this.root, now }).ok) return deny();
+        const cw = checkWrite(this.rules, [[b.p, resolveSV(b.d, now)]], { uid: conn.uid, root: this.root, now });
+        if (!cw.ok) { this._why = { path: cw.path, validate: !!cw.validate }; const x = deny(); this.denied[this.denied.length - 1].why = this._why; return x; }
       }
       if (a === 'm' || a === 'om') {
         const writes = Object.entries(b.d || {}).map(([k, v]) => [parts(b.p).concat(parts(k)).join('/'), resolveSV(v, now)]);

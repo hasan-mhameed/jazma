@@ -15,11 +15,11 @@
     <link rel="manifest" href="manifest.json"/>
     <link rel="apple-touch-icon" href="images/icon-192.png"/>
     <title>جزمة — Dots & Boxes v11.7</title>
-    <link rel="stylesheet" href="css/style.css?v=1797984088" />
-    <link rel="stylesheet" href="./css/animations.css?v=1797984088" />
-    <link rel="stylesheet" href="./css/nature-theme.css?v=1797984088" />
+    <link rel="stylesheet" href="css/style.css?v=1798031415" />
+    <link rel="stylesheet" href="./css/animations.css?v=1798031415" />
+    <link rel="stylesheet" href="./css/nature-theme.css?v=1798031415" />
     <!-- 3.6ب: كنتُ في مباراة على هذا الجهاز — لا تُرسم شاشة الدخول ولا القائمة قبل غطاء "جاري الرجوع" -->
-    <script src="js/bootHint.js?v=1797984088"></script>
+    <script src="js/bootHint.js?v=1798031415"></script>
 
     <!-- 🆕 حل مشكلة favicon.ico -->
     <link rel="icon" href="data:," />
@@ -274,7 +274,8 @@
       <div id="nat-turn-indicator" class="hidden">
         <span class="nat-turn-pulse"></span>
         <span id="nat-turn-text">دورك — ارسم خطاً</span>
-        <span id="spectator-count" class="spectator-count hidden">👁️ 0</span>
+        <span id="spectator-count" class="spectator-count hidden" role="button" tabindex="0">👁️ 0</span>
+        <span id="spectator-friends" class="spectator-friends hidden"></span>
         <button id="spectator-mute" class="spectator-mute hidden" title="كتم الصوت">🔊</button>
       </div>
 
@@ -388,10 +389,21 @@
                   autocapitalize="characters" autocorrect="off" spellcheck="false" dir="ltr" />
                 <button id="join-room-btn" class="btn-primary btn-online">🚪 انضم</button>
               </div>
-              <button id="spectate-btn" class="btn-primary btn-online btn-spectate">👁️ شاهد مباراة (بالكود)</button>
+              <!-- 2ب (2.5): "شاهد بالكود" أُزيل — الكود للانضمام كلاعب؛ ومباراة بدأت تُعرض مشاهدتها. والمشاهدة من شاشة المباريات -->
+              <button id="live-matches-btn" class="btn-primary btn-online btn-spectate">👁️ مباريات جارية</button>
             </div>
             <div id="online-error" class="online-error hidden"></div>
             <button id="online-back-btn" class="btn-back">↩ رجوع</button>
+          </div>
+
+          <!-- 2ب (2.4): شاشة المباريات الجارية — أصدقاؤك أولاً ثم الأحدث، وتتحدّث وحدها -->
+          <div id="online-step-live" class="hidden">
+            <h3 class="online-title">👁️ مباريات جارية</h3>
+            <div id="live-list" class="live-list"></div>
+            <p id="live-empty" class="online-hint hidden">لا مباريات جارية الآن — ابدأ واحدة!</p>
+            <p id="live-loading" class="online-hint hidden">⏳ جارٍ التحميل...</p>
+            <div id="live-error" class="online-error hidden"></div>
+            <button id="live-back-btn" class="btn-back">↩ رجوع</button>
           </div>
 
           <!-- اختيار عدد اللاعبين للغرفة الجماعية -->
@@ -502,6 +514,6 @@
     <!-- 3.3د: pixi من ملفات اللعبة نفسها (لا من موقع آخر). الثاني يجعله يعمل بلا eval (تمنعه CSP) -->
     <script src="lib/pixi.min.js?v=8.1.0"></script>
     <script src="lib/pixi-unsafe-eval.min.js?v=8.1.0"></script>
-    <script type="module" src="js/main.js?v=1797984088" defer></script>
+    <script type="module" src="js/main.js?v=1798031415" defer></script>
   </body>
 </html>

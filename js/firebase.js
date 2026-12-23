@@ -1,12 +1,12 @@
 // 📄 firebase.js — v11.8
 import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, goOffline,
-         query, orderByChild, orderByValue, limitToFirst, startAt, endAt }
+         query, orderByChild, orderByValue, limitToFirst, limitToLast, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1797984088";
-import { genRoomCode }      from "./core/roomCode.js?v=1797984088";
+import { getCurrentUser }   from "./auth.js?v=1798031415";
+import { genRoomCode }      from "./core/roomCode.js?v=1798031415";
 import { BEAT_MS, ABSENT_MS, seatAbsent, graceTimes, budgetAfterReturn, bankAtPause, BUDGET_MS }
-                            from "./core/presenceRules.js?v=1797984088";
+                            from "./core/presenceRules.js?v=1798031415";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -258,11 +258,56 @@ async function cleanAgeTok({ tok, t }) {
   let born = null;
   try { born = (await get(ref(db, `rooms/${code}/createdAt`))).val(); } catch {}
   // 3.6أ: ونبض لاعبيها (live/<الكود>) — القواعد تسمح بمحوه مع غرفته
-  const full = { [`rooms/${code}`]: null, [`roomAge/${code}`]: null, [`live/${code}`]: null, ...pair };
+  // 2ب: ومدخلها في فهرس المباريات الجارية (القواعد تسمح بمحوه مع غرفته)
+  const full = { [`rooms/${code}`]: null, [`roomAge/${code}`]: null, [`live/${code}`]: null, [`watch/${code}`]: null, ...pair };
   for (const w of (typeof born === "number" && born > t ? [pair, full] : [full, pair])) {
     try { await update(ref(db), w); return true; } catch (e) { if (!isDenied(e)) return false; }
   }
   return false;
+}
+
+// ══ 2ب: فهرس المباريات الجارية watch/<الكود> ══════════════════════
+// يكتبه لاعبو المباراة الجارية وحدهم ("إن لم يوجد") حين تبدأ ساعتها، وعند الرجوع إليها: وقت بدء الساعة (ثابت طول المباراة —
+// لا يقفز أحد للأعلى)، والنوع والحجم، والأسماء من الملف العام والمقاعد من الغرفة (القواعد تطابقها)، وعدد المشاهدين (يُعرض
+// ولا يُرتَّب به — لا يُتحقّق منه). يُمحى حين تنتهي أو تُمحى (لاعبوها، أو أي أحد بعدها، والمنظّف مع الغرفة). الشاشة تقرأ
+// أحدث 30 مرتّبة بالوقت (القواعد لا تسمح بالفهرس كله)، ونبض كل مباراة مرة: بلا نبض حديث تُقرأ حالتها — منتهية: يُمحى مدخلها
+export const LIVE_LIMIT = 30;
+const WATCH_SETTLE_MS = 1500;    // وقت البدء يستقرّ عند الخادم (تأكيد serverTimestamp) قبل قراءته للإدراج
+const WATCH_RETRY_MS  = 5000;    // إدراج لم ينجح: يُعاد مع حدث الساعة التالي بعد هذه المهلة
+const WATCH_MAX_TRIES = 24;      // نحو دقيقتين من المحاولات لكل مباراة
+const LIVE_FRESH_MS = 30_000;     // نبض أحدث من هذا = المباراة حيّة (النبض كل بضع ثوانٍ، والغياب يُحكم بعد 9)
+export async function listLiveMatches(limit = LIVE_LIMIT) {
+  const snap = await get(query(ref(db, "watch"), orderByChild("t"), limitToLast(Math.min(limit, LIVE_LIMIT))));
+  const out = [];
+  snap.forEach(ch => { const v = ch.val(); if (v && typeof v === "object") out.push({ code: ch.key, ...v }); });
+  return out;
+}
+export async function getLiveEntry(code) {
+  try { const s = await get(ref(db, `watch/${code}`)); return s.exists() ? { code, ...s.val() } : null; } catch { return null; }
+}
+// حيّة؟ نبض حديث لأي مقعد — وإلا حالة الغرفة: منتهية أو ممسوحة → مدخلها يُمحى (القواعد تسمح لأي أحد) و"gone"؛ جارية بلا نبض
+// (صفحات لاعبيها أُغلقت) → "stale": تُخفى ولا تُمحى (لا يمحو غريب مدخل مباراة جارية)
+export async function liveMatchState(code) {
+  try {
+    const lv = (await get(ref(db, `live/${code}`))).val();
+    const now = srvNow();
+    if (lv && typeof lv === "object" && Object.values(lv).some(b => b && typeof b.t === "number" && now - b.t < LIVE_FRESH_MS)) return "alive";
+  } catch {}
+  let st = null;
+  try { st = (await get(ref(db, `rooms/${code}/status`))).val(); } catch { return "stale"; }
+  if (st === "playing") return "stale";
+  try { remove(ref(db, `watch/${code}`)).catch(() => {}); } catch {}
+  return "gone";
+}
+
+// 2ب: قائمة أصدقائي (معرّف → اسم) — "منهم X من صحابك" ومباريات أصدقائي في الشاشة؛ وحضور صديق (لكوده)
+export async function readMyFriends() {
+  const me = getCurrentUser()?.uid;
+  if (!me) return {};
+  try { const v = (await get(ref(db, `users/${me}/friends`))).val(); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
+export async function readPresenceOnce(uid) {
+  try { return (await get(ref(db, `users/${uid}/presence`))).val(); } catch { return null; }
 }
 
 export class OnlineManager {
@@ -1053,15 +1098,120 @@ export class OnlineManager {
   // 👁️ متابعة عدد المشاهدين (للاعبين والمشاهدين معاً)
   _listenSpectators(code) {
     const unsub = onValue(ref(db, `rooms/${code}/spectators`), (snap) => {
-      const count = snap.exists() ? Object.keys(snap.val() || {}).length : 0;
+      const map = snap.exists() ? (snap.val() || {}) : {};
+      const count = Object.keys(map).length;
       this._lastSpecCount = count;
-      this._cbSpectators && this._cbSpectators(count);
+      this._lastSpecMap = map;     // 2ب: من يشاهد (المعرّفات والأسماء) — "منهم X من صحابك"
+      this._cbSpectators && this._cbSpectators(count, map);
+      this._syncWatchW(code);      // 2ب: عدد المشاهدين في الفهرس (من لاعب)
     });
     this._unsubs.push(unsub);
   }
   onSpectatorsChange(cb) {
     this._cbSpectators = cb;
-    if (typeof this._lastSpecCount === 'number') cb(this._lastSpecCount);
+    if (typeof this._lastSpecCount === 'number') cb(this._lastSpecCount, this._lastSpecMap || {});
+  }
+
+  // ── 2ب: إدراج مباراتي الجارية في الفهرس — مرة لكل مباراة، "إن لم يوجد" (اللاعب الآخر ربما أدرجها؛ معاملة لا تكتب فوقه) ──
+  // (الحزمة الحقيقية) وقت البدء من الخادم لا من الحدث: كاتب الساعة يرى أولاً تقديراً محلياً لوقت الخادم (serverTimestamp قبل
+  // تأكيده) يختلف ببضع أجزاء من الثانية — فتُرفض الكتابة (القواعد: الوقت = clock/startedAt). ننتظر لحظة ثم نقرأه من الخادم،
+  // ومحاولة لم تنجح تُعاد مع حدث الساعة التالي (كل حركة) بعد مهلة
+  _ensureWatchEntry(code) {
+    if (this.isSpectator || this._dormant || !code || this._watchListing === code || this._watchListed === code) return;
+    if (this._watchRetryAt && this._watchRetryCode === code && Date.now() < this._watchRetryAt) return;
+    if (this._watchTriesCode !== code) { this._watchTriesCode = code; this._watchTries = 0; }
+    if (++this._watchTries > WATCH_MAX_TRIES) return;      // لا محاولات بلا نهاية (خصم بصفحة قديمة بلا نبض، أو قواعد قديمة)
+    this._watchListing = code;
+    (async () => {
+      let ok = false, retry = true;
+      try {
+        await new Promise(res => setTimeout(res, WATCH_SETTLE_MS));
+        // (مراجعة 2ب N3) أدرجها اللاعب الآخر: انتهينا (لا حاجة لنبض الجميع الآن)
+        const have = await getLiveEntry(code);
+        if (have && this.roomCode === code && !this.isSpectator) {
+          this._watchListed = code; ok = true;
+          this._watchW = typeof have.w === "number" ? have.w : null;
+          this._armWatchDrop(code); this._syncWatchW(code);
+          return;
+        }
+        const g = (p) => get(ref(db, `rooms/${code}/${p}`)).then(s => s.val(), () => null);
+        const [status, multi, p1uid, p2uid, startedWith, cfg, startedAt, lv] = await Promise.all([g("status"), g("multi"), g("p1uid"), g("p2uid"), g("startedWith"), g("cfg"), g("clock/startedAt"),
+          get(ref(db, `live/${code}`)).then(s => s.val(), () => null)]);
+        // (مراجعة 2ب N2) لم تعد جارية (أو غادرتُها): لا محاولة أخرى
+        if (this.roomCode !== code || this.isSpectator || status !== "playing") { retry = false; return; }
+        if (!cfg || typeof cfg.rows !== "number" || typeof cfg.cols !== "number" || typeof startedAt !== "number") return;
+        // (مراجعة 2ب H1) مقعد يُدرج بنبض صاحبه فقط: المضيف يستطيع كتابة معرّف أي إنسان في مقعد غرفته (p2uid، أو players
+        // في الجماعي) — فالقواعد تطلب لكل مقعد نبضه بجلسة صاحبه (لا يكتبه غيره). مقعد بلا نبض بعد: لا يُدرج، ولا نُدرج بأقل من لاعبَين
+        // نبض حديث فقط: نبضٌ بقي من صفحة أُغلقت قد يحمل جلسة قديمة (صاحبه فتح اللعبة في مكان آخر) فتُرفض الكتابة كلها
+        const nowS = this.serverNow();
+        const beat = (s) => { const b = lv && typeof lv === "object" ? lv[String(s)] : null;
+          return !!(b && typeof b.s === "string" && typeof b.t === "number" && nowS - b.t < LIVE_FRESH_MS); };
+        const seats = (multi === true
+          ? Object.entries(startedWith || {}).filter(([u, s]) => u && typeof s === "number")
+          : [[p1uid, 1], [p2uid, 2]].filter(([u]) => typeof u === "string" && u)).filter(([, s]) => beat(s));
+        if (seats.length < 2) return;
+        // مقعدي بنبض هذه الصفحة (أخذتُ الجلسة للتوّ من صفحة أخرى ونبضها القديم ما زال حديثاً: القواعد ترفضه — ننتظر نبضي)
+        const me = getCurrentUser()?.uid;
+        const mine = seats.find(([u]) => u === me);
+        if (!mine || lv[String(mine[1])].s !== SESSION) return;
+        // وجلستي ما زالت لي (صفحة أخرى أخذت الحساب في الأثناء: هذه تتوقف — لا تكتب، والقواعد كانت سترفض نبضها القديم)
+        let sid = null;
+        try { sid = (await get(ref(db, `users/${me}/session/id`))).val(); } catch {}
+        if (sid !== SESSION || this._dormant) { retry = false; return; }
+        const p = {};
+        await Promise.all(seats.map(async ([uid, s]) => {
+          let n = null;
+          try { n = (await get(ref(db, `profiles/${uid}/name`))).val(); } catch {}
+          p[uid] = { n: typeof n === "string" ? n : "لاعب", s };   // القواعد: اسم الملف العام، أو "لاعب" لمن لا ملف له
+        }));
+        const entry = { t: startedAt, k: multi === true ? "m" : "d", rows: cfg.rows, cols: cfg.cols, p, w: Math.min(9999, this._lastSpecCount || 0) };
+        if (this.roomCode !== code) return;
+        const res = await runTransaction(ref(db, `watch/${code}`), (cur) => (cur ? undefined : entry), { applyLocally: false });
+        if (this.roomCode !== code) return;
+        this._watchListed = code; ok = true;
+        const cur = res && res.snapshot ? res.snapshot.val() : null;
+        this._watchW = cur && typeof cur.w === "number" ? cur.w : null;
+        this._armWatchDrop(code);
+        this._syncWatchW(code);
+      } catch { /* يُعاد مع حدث الساعة التالي */ }
+      finally {
+        if (this._watchListing === code) this._watchListing = null;
+        if (!ok && retry) {
+          this._watchRetryCode = code; this._watchRetryAt = Date.now() + WATCH_RETRY_MS;
+          // ومحاولة بعد المهلة ولو لم تأتِ حركة (لاعب لم يبدأ نبضه بعد)
+          clearTimeout(this._watchRetryTimer);
+          this._watchRetryTimer = setTimeout(() => {
+            if (this.roomCode === code && !this.isSpectator && this._watchListed !== code && this._gameStarted && !this._matchResult) this._ensureWatchEntry(code);
+          }, WATCH_RETRY_MS + 200);
+        }
+      }
+    })();
+  }
+  // يُمحى مدخلها حين تنتهي أو تُمحى غرفتها — يبقى يراقب ولو غادرتُها (جماعي يكمل بغيري) حتى تنتهي فعلاً
+  _armWatchDrop(code) {
+    if (this._watchDropUnsub) { try { this._watchDropUnsub(); } catch {} this._watchDropUnsub = null; }
+    let un = null, done = false;
+    const stop = () => { if (un) { try { un(); } catch {} if (this._watchDropUnsub === un) this._watchDropUnsub = null; } };
+    un = onValue(ref(db, `rooms/${code}/status`), (snap) => {
+      if (done || snap.val() === "playing") return;
+      done = true;
+      stop();
+      if (this._watchListed === code) this._watchListed = null;
+      try { remove(ref(db, `watch/${code}`)).catch(() => {}); } catch {}
+    }, () => {});
+    if (done) stop(); else this._watchDropUnsub = un;
+  }
+  // عدد المشاهدين في الفهرس: من لاعب ما زال فيها، بعد هدوء ثانية ونصف (دخول وخروج متتاليان كتابة واحدة)
+  _syncWatchW(code) {
+    if (this.isSpectator || this._watchListed !== code || this.roomCode !== code) return;
+    clearTimeout(this._watchWTimer);
+    this._watchWTimer = setTimeout(() => {
+      if (this.isSpectator || this._watchListed !== code || this.roomCode !== code || this._matchResult) return;
+      const w = Math.min(9999, this._lastSpecCount || 0);
+      if (this._watchW === w) return;
+      this._watchW = w;
+      try { set(ref(db, `watch/${code}/w`), w).catch(() => { this._watchW = null; }); } catch {}
+    }, 1500);
   }
 
   // مغادرة وضع المشاهدة
@@ -1074,6 +1224,7 @@ export class OnlineManager {
       try { remove(ref(db, `rooms/${code}/spectators/${uid}`)).catch(() => {}); } catch {}
     }
     this.roomCode = null; this.isSpectator = false; this._isMulti = false;
+    try { sessionStorage.removeItem("jazam.watch"); } catch {}   // 2ب: خرجتُ من المشاهدة — التحديث لا يعيدها
     this._cbConnection = null;   // 2أ (مراجعة الدفعة H1): معالج اتصال مباراة سابقة لا يكتب حضوراً لما بعدها
     this._gameStarted = false; this._lastApplied = null;
     this._pendingMove = null; this._pendingMoves = [];
@@ -1734,6 +1885,8 @@ export class OnlineManager {
       if (!snap.exists()) return;
       const clk = snap.val();
       this._lastClock = clk; // نخزّن آخر حالة (قد تصل قبل تسجيل الـ callback)
+      // 2ب: بدأت ساعتها — نُدرجها في فهرس المباريات الجارية (إن لم تُدرج؛ وعند الرجوع لها أيضاً)
+      if (!this.isSpectator && clk && typeof clk.startedAt === "number") this._ensureWatchEntry(code);
       this._cbClock && this._cbClock(clk);
     });
     this._unsubs.push(unsub);

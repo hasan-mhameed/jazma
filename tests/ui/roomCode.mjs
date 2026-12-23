@@ -78,8 +78,11 @@ export async function roomCodeUnit() {
   const og = readFileSync(PROJECT + '/js/ui/onlineGame.js', 'utf8');
   r.ok(/roomCodeInput\.maxLength = 40/.test(og) && /roomCodeInput\.dir = "ltr"/.test(og),
     '(مراجعة ج-6) الكود يضبط خانة الإدخال بنفسه (صفحة قديمة محفوظة بخانة 6 لا تقطع الرقم)');
-  r.ok((og.match(/normalizeRoomCode\(/g) || []).length >= 2 && (og.match(/isJoinableRoomCode\(/g) || []).length >= 2 && !/6 أرقام/.test(og),
-    'الانضمام والمشاهدة كلاهما ينظّفان الرقم ويتحققان منه (لا "6 أرقام")');
+  // 2ب (2.5): "شاهد بالكود" أُزيل — المشاهدة بالكود صارت من خانة الانضمام نفسها ("بدأت — تشاهدها؟")، فتنظيفها وتحقّقها واحد؛
+  // والرجوع للمشاهدة بعد التحديث يتحقق من الرقم المخزّن
+  r.ok((og.match(/normalizeRoomCode\(/g) || []).length >= 1 && (og.match(/isJoinableRoomCode\(/g) || []).length >= 2 && !/6 أرقام/.test(og)
+    && /offerWatchStarted\(offer\.code\)/.test(og) && /const code = normalizeRoomCode\(roomCodeInput\.value\)/.test(og),
+    'الانضمام (ومنه المشاهدة بالكود) ينظّف الرقم ويتحقق منه، والرجوع للمشاهدة يتحقق منه (لا "6 أرقام")');
   return r;
 }
 
