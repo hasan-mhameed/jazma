@@ -1,11 +1,11 @@
 // 📄 ui/chatUI.js
 // المحادثة بين الأصدقاء + الإشعارات
-import { sendMessage, listenMessages, listenUnread, markAsRead, markDelivered, markRead } from "../chat.js?v=1798031415";
-import { getCurrentUser } from "../auth.js?v=1798031415";
-import { audioManager } from "../audio/audioManager.js?v=1798031415";
-import { playNotifSound } from "../audio/notif.js?v=1798031415";
-import { asText, firstInitial } from "./safeText.js?v=1798031415";
-import { entriesWithKey } from "../friends.js?v=1798031415";
+import { sendMessage, listenMessages, listenUnread, markAsRead, markDelivered, markRead } from "../chat.js?v=1798073436";
+import { getCurrentUser } from "../auth.js?v=1798073436";
+import { audioManager } from "../audio/audioManager.js?v=1798073436";
+import { playNotifSound } from "../audio/notif.js?v=1798073436";
+import { asText, firstInitial } from "./safeText.js?v=1798073436";
+import { entriesWithKey } from "../friends.js?v=1798073436";
 import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
 const EMOJIS = ["😊","😂","❤️","👍","🔥","🎮","😍","🤣","😭","💯",

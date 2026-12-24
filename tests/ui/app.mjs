@@ -1865,11 +1865,38 @@ export async function spectatorResume() {
   };
   const shownIn = (H, id) => !!H.doc.getElementById(id) && !H.doc.getElementById(id).classList.contains('hidden');
   const key = (c, t = Date.now()) => JSON.stringify({ c, t });
-  const H = await bootApp({ data, beforeMain: (h) => h.win.sessionStorage.setItem('jazam.watch', key('K7Q4M3XP')) });
+  // v40.1 (فحصك 2026-12-24: "بتظهر صفحة تسجيل الدخول والصفحة الرئيسية بعدين برجع"): js/bootHint.js الحقيقي في <head> قبل أول رسم،
+  // ثم غطاء "جاري الرجوع للمشاهدة" من لحظة فتح الصفحة — كرجوع اللاعب (3.6ب). نسجّل كل تغيّر: شاشة دخول أو قائمة ظاهرة بلا غطاء؟
+  const BOOT_HINT = fs.readFileSync(path.join(PROJECT, 'js/bootHint.js'), 'utf8');
+  const watchLook = (h) => {
+    const w = { hinted: false, bare: [], phases: [], text: '' };
+    const D = h.doc;
+    w.look = () => {
+      const cv = D.getElementById('resume-cover');
+      const ph = !cv ? 'none' : cv.classList.contains('jz-cover-out') ? 'out' : 'solid';
+      if (w.phases[w.phases.length - 1] !== ph) { w.phases.push(ph); if (ph === 'out' && w.boardAtOut == null) w.boardAtOut = shownIn(h, 'board'); }
+      if (cv && !w.text) w.text = cv.textContent;
+      const hidden = (cv && ph !== 'out') || D.documentElement.classList.contains('jz-resuming');   // الغطاء، أو علامة <head> (CSS يخفيهما)
+      for (const id of ['setup-screen', 'auth-screen']) if (shownIn(h, id) && !hidden && !shownIn(h, 'board')) w.bare.push(id);
+    };
+    h.win.eval(BOOT_HINT);
+    w.hinted = D.documentElement.classList.contains('jz-resuming');
+    new h.win.MutationObserver(w.look).observe(D.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    return w;
+  };
+  let W1 = null;
+  // القراءات بزمن رحلة (120ms) كالشبكة الحقيقية: بلا زمن تنتهي القراءات قبل أن يُرفع غطاء رُفع مبكراً فلا يُرى الفرق
+  const H = await bootApp({ data, beforeMain: (h) => { h.fb.getDelay = () => 120; h.win.sessionStorage.setItem('jazam.watch', key('K7Q4M3XP')); W1 = watchLook(h); } });
   try {
     await H.settle(100, 80);
+    W1.look();
     r.ok(H.fb.get('rooms/K7Q4M3XP/spectators/me') != null && shownIn(H, 'board') && /K7Q4M3XP/.test(H.win.sessionStorage.getItem('jazam.watch') || ''),
       `بعد التحديث: رجع يشاهد (خانته ${!!H.fb.get('rooms/K7Q4M3XP/spectators/me')}، اللوحة ${shownIn(H, 'board')})`);
+    r.ok(W1.hinted, '(v40.1) bootHint.js: "كنت أشاهد" يخفي شاشتي الدخول والقائمة قبل أول رسم');
+    r.ok(/جاري الرجوع للمشاهدة/.test(W1.text) && W1.phases.join('>') === 'solid>out>none',
+      `(v40.1) غطاء "جاري الرجوع للمشاهدة" من فتح الصفحة حتى تظهر اللوحة ثم يزول ("${W1.text}"، ${W1.phases.join('>')})`);
+    r.ok(W1.bare.length === 0, `(v40.1) لا شاشة دخول ولا قائمة ظاهرة قبل الرجوع للمشاهدة (${[...new Set(W1.bare)]})`);
+    r.ok(W1.boardAtOut === true, `(v40.1) الغطاء يبدأ بالزوال واللوحة ظاهرة تحته — لا قبلها (اللوحة لحظتها: ${W1.boardAtOut})`);
     r.ok((H.fb.get('users/me/presence') || {}).state === 'watching', 'حضوره "يشاهد"');
     H.doc.getElementById('restart')?.click();
     await H.settle(50, 40);
@@ -1878,26 +1905,34 @@ export async function spectatorResume() {
   } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
   H.close();
   const seen = [];
+  let W2 = null;
   const H2 = await bootApp({ data, beforeMain: (h) => {
     h.win.sessionStorage.setItem('jazam.watch', key('M3Q4K7XP'));
     new h.win.MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => seen.push(n.textContent || '')))).observe(h.doc.body, { childList: true });
+    W2 = watchLook(h);
   } });
   try {
     await H2.settle(100, 60);
+    W2.look();
     const toast = seen.find(t => /انتهت المباراة التي كنت تشاهدها/.test(t));
     r.ok(!!toast && shownIn(H2, 'setup-screen') && !shownIn(H2, 'board') && H2.fb.get('rooms/M3Q4K7XP/spectators/me') == null,
       `انتهت في الأثناء: إشعار (${!!toast}) والقائمة (${shownIn(H2, 'setup-screen')}) ولا مشاهدة`);
+    r.ok(/جاري الرجوع للمشاهدة/.test(W2.text) && W2.phases[W2.phases.length - 1] === 'none' && !H2.doc.documentElement.classList.contains('jz-resuming'),
+      `(v40.1) الغطاء ظهر ثم زال مع القائمة والإشعار — لا يعلق (${W2.phases.join('>')})`);
     r.ok(H2.win.sessionStorage.getItem('jazam.watch') == null, 'المباراة المنتهية بقيت "أشاهد"');
     r.ok(H2.errors.length === 0, '(منتهية) أخطاء' + errText(H2));
   } catch (err) { r.ok(false, '(منتهية) خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
   H2.close();
   // (مراجعة L3) "كنت أشاهد" قديم (أكثر من 3 ساعات) أو بالصيغة القديمة: لا يُعاد، ويُستهلك
   for (const [label, v] of [['قديم', key('K7Q4M3XP', Date.now() - 4 * 3600_000)], ['صيغة قديمة', 'K7Q4M3XP']]) {
-    const H3 = await bootApp({ data, beforeMain: (h) => h.win.sessionStorage.setItem('jazam.watch', v) });
+    let W3 = null;
+    const H3 = await bootApp({ data, beforeMain: (h) => { h.win.sessionStorage.setItem('jazam.watch', v); W3 = watchLook(h); } });
     try {
       await H3.settle(100, 40);
+      W3.look();
       r.ok(H3.fb.get('rooms/K7Q4M3XP/spectators/me') == null && !shownIn(H3, 'board') && H3.win.sessionStorage.getItem('jazam.watch') == null,
         `(${label}) لا رجوع للمشاهدة، ويُستهلك`);
+      r.ok(!W3.hinted && !W3.text, `(${label}) (v40.1) لا علامة <head> ولا غطاء — القائمة كالعادة (${W3.hinted}، "${W3.text}")`);
       r.ok(H3.errors.length === 0, `(${label}) أخطاء` + errText(H3));
     } catch (err) { r.ok(false, `(${label}) خطأ: ` + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
     H3.close();

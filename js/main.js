@@ -2,41 +2,41 @@
 // Bootstrap فقط — يربط كل الـ modules
 
 // 3.3د: أولاً — قبل أي اتصال بالقاعدة (WebSocket وحده؛ الشرح في الملف)
-import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1798031415";
-import { config }                              from "./config/config.js?v=1798031415";
-import { state }                               from "./core/state.js?v=1798031415";
-import { startBoard, updateScoreboard, resetState } from "./board.js?v=1798031415";
-import { updateTurnUI }                        from "./ui/turnManager.js?v=1798031415";
-import { audioManager }                        from "./audio/audioManager.js?v=1798031415";
-import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1798031415";
-import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1798031415";
+import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1798073436";
+import { config }                              from "./config/config.js?v=1798073436";
+import { state }                               from "./core/state.js?v=1798073436";
+import { startBoard, updateScoreboard, resetState } from "./board.js?v=1798073436";
+import { updateTurnUI }                        from "./ui/turnManager.js?v=1798073436";
+import { audioManager }                        from "./audio/audioManager.js?v=1798073436";
+import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1798073436";
+import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1798073436";
 
-import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1798031415";
-import { initPresence, setMyPresence } from "./presence.js?v=1798031415";
-import { initGameSetup }       from "./ui/gameSetup.js?v=1798031415";
-import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1798031415";
-import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending, bootResumeCover, coverForUser, matchPresence } from "./ui/onlineGame.js?v=1798031415";
-import { initFriendsUI }       from "./ui/friendsUI.js?v=1798031415";
-import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1798031415";
-import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1798031415";
-import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1798031415";
-import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1798031415";
-import { renderStatsModal }    from "./ui/statsModal.js?v=1798031415";
-import { initHistoryUI }       from "./ui/historyUI.js?v=1798031415";
-import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1798031415";
-import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1798031415";
-import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1798031415";
-import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1798031415";
-import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1798031415";
-import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1798031415";
-import { POWERS, addPower } from "./core/powers.js?v=1798031415";
-import { spendCoins } from "./core/wallet.js?v=1798031415";
-import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1798031415";
-import { activatePower, triggerAI, nextActivePlayer, logPowerOnline } from "./ui/boardRenderer.js?v=1798031415";
-import { initNavMenu }            from "./ui/navMenu.js?v=1798031415";
-import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1798031415";
-import { safeImageSrc }          from "./ui/safeText.js?v=1798031415";
-import { sessionStep, freshPage } from "./session.js?v=1798031415";
+import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1798073436";
+import { initPresence, setMyPresence } from "./presence.js?v=1798073436";
+import { initGameSetup }       from "./ui/gameSetup.js?v=1798073436";
+import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1798073436";
+import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending, bootResumeCover, coverForUser, matchPresence } from "./ui/onlineGame.js?v=1798073436";
+import { initFriendsUI }       from "./ui/friendsUI.js?v=1798073436";
+import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1798073436";
+import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1798073436";
+import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1798073436";
+import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1798073436";
+import { renderStatsModal }    from "./ui/statsModal.js?v=1798073436";
+import { initHistoryUI }       from "./ui/historyUI.js?v=1798073436";
+import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1798073436";
+import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1798073436";
+import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1798073436";
+import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1798073436";
+import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1798073436";
+import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1798073436";
+import { POWERS, addPower } from "./core/powers.js?v=1798073436";
+import { spendCoins } from "./core/wallet.js?v=1798073436";
+import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1798073436";
+import { activatePower, triggerAI, nextActivePlayer, logPowerOnline } from "./ui/boardRenderer.js?v=1798073436";
+import { initNavMenu }            from "./ui/navMenu.js?v=1798073436";
+import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1798073436";
+import { safeImageSrc }          from "./ui/safeText.js?v=1798073436";
+import { sessionStep, freshPage } from "./session.js?v=1798073436";
 
 // ── رقم النسخة (للتأكد أي نسخة تعمل أثناء الاختبار) ──────────────
 // يُقرأ من رابط الملف نفسه (main.js?v=...) فيتحدّث تلقائياً مع كل إصدار

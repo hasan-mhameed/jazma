@@ -8,3 +8,11 @@ try {
     document.documentElement.classList.add("jz-resuming");
   }
 } catch {}
+// v40.1 (فحصك 2026-12-24): وكنتُ أشاهد مباراة في هذا التبويب ("jazam.watch" في sessionStorage يكتبه onlineGame.js عند المشاهدة
+// ويمحوه عند الخروج) — الشيء نفسه: لا شاشة دخول ولا قائمة قبل غطاء "جاري الرجوع للمشاهدة". الصيغة القديمة (نص) لا تُعاد
+try {
+  const w = JSON.parse(sessionStorage.getItem("jazam.watch") || "null"), wa = w && Date.now() - w.t;
+  if (w && typeof w.c === "string" && typeof w.t === "number" && wa >= -60000 && wa < 3 * 3600 * 1000) {
+    document.documentElement.classList.add("jz-resuming");
+  }
+} catch {}

@@ -1,19 +1,19 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1798031415";
-import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798031415";
-import { updateScoreboard } from "./scoreboard.js?v=1798031415";
-import { config } from "../config/config.js?v=1798031415";
-import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798031415";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798031415";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1798031415";
-import { state } from "../core/state.js?v=1798031415";
-import { getCurrentUser } from "../auth.js?v=1798031415";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798031415";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1798031415";
-import { renderTurnText } from "./turnManager.js?v=1798031415";
-import { esc } from "./safeText.js?v=1798031415";
-import { refreshInventory } from "./powersUI.js?v=1798031415";
+import { audioManager } from "../audio/audioManager.js?v=1798073436";
+import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798073436";
+import { updateScoreboard } from "./scoreboard.js?v=1798073436";
+import { config } from "../config/config.js?v=1798073436";
+import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798073436";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798073436";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1798073436";
+import { state } from "../core/state.js?v=1798073436";
+import { getCurrentUser } from "../auth.js?v=1798073436";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798073436";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1798073436";
+import { renderTurnText } from "./turnManager.js?v=1798073436";
+import { esc } from "./safeText.js?v=1798073436";
+import { refreshInventory } from "./powersUI.js?v=1798073436";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
                                  // 2ب: "بدأت — تشاهدها؟" (المحاكي يمرّر جوابه)
@@ -1425,15 +1425,13 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
     if (_resumeChecked) return;
     _resumeChecked = true;
     // 2ب (مراجعة L3): "كنت أشاهد" يُستهلك مرة واحدة في كل تحميل — مسار آخر (رجوع لمباراتي، صفحة متوقفة) لا يُبقيه لتحميل لاحق
-    let watchCode = null;
-    try {
-      const raw = sessionStorage.getItem(WATCH_KEY); sessionStorage.removeItem(WATCH_KEY);
-      const v = raw && raw[0] === "{" ? JSON.parse(raw) : null;
-      if (v && typeof v.c === "string" && typeof v.t === "number" && Date.now() - v.t < WATCH_RESUME_MAX_MS) watchCode = v.c;
-    } catch {}
+    const wh = watchHint();
+    try { sessionStorage.removeItem(WATCH_KEY); } catch {}
+    const watchCode = wh ? wh.c : null;
     let pk = { kind: "none" };
     try { pk = await onlineManager.peekMyMatch(); } catch {}
-    if (pk.kind !== "running") hideResumeCover();     // (مراجعة) لا نبقيه حتى تُكتب الجلسة — لا مباراة يُرجع لها
+    // (مراجعة) لا نبقيه حتى تُكتب الجلسة — لا مباراة يُرجع لها. v40.1: إلا إن كنتُ أشاهد — يبقى حتى تعود المشاهدة (أو تتعذّر)
+    if (pk.kind !== "running" && !watchCode) hideResumeCover();
     if (_resumeAborted) return abortedResume(pk);
     let moved = false;
     if (pk.kind === "running" && pk.elsewhere) {
@@ -1453,17 +1451,20 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
     if (_resumeAborted && moved) _resumeAborted = false;
     if (_resumeAborted) return abortedResume(pk);
     if (pk.kind === "running") return resumeMatch(pk);
-    hideResumeCover();
+    if (!watchCode) hideResumeCover();
     await settleOld(pk);
     return resumeWatching(watchCode);
   }
   // 2ب (قرار 10-ج): المشاهد حدّث الصفحة — يرجع يشاهد كما يرجع اللاعب (إن ما زالت جارية؛ وإلا إشعار وتبقى القائمة)
+  // v40.1: تحت غطاء "جاري الرجوع للمشاهدة" (من لحظة فتح الصفحة) — يُرفع حين تظهر اللوحة أو القائمة مع إشعار التعذّر
   async function resumeWatching(code) {
-    if (!code || !isJoinableRoomCode(code) || onlineManager.roomCode || _opBusy > 0 || _spectateLoading) return;
-    if (setupScreen.classList.contains("hidden")) return;      // ليس في القائمة (بدأ شيئاً آخر في الأثناء)
-    setupScreen.classList.add("hidden");
-    onlineScreen.classList.remove("hidden");
-    await spectateCode(code, "menu");
+    try {
+      if (!code || _resumeAborted || !isJoinableRoomCode(code) || onlineManager.roomCode || _opBusy > 0 || _spectateLoading) return;
+      if (setupScreen.classList.contains("hidden")) return;      // ليس في القائمة (بدأ شيئاً آخر في الأثناء)
+      setupScreen.classList.add("hidden");
+      onlineScreen.classList.remove("hidden");
+      await spectateCode(code, "menu");
+    } finally { hideResumeCover(); }
   }
   // ضغط "القائمة" فوق غطاء علق (اتصال بطيء): الصفحة تعمل من القائمة — مباراة جارية تبقى (التحديث يعيدها)، وغيرها يُسوّى كالعادة
   async function abortedResume(pk) {
@@ -1624,12 +1625,13 @@ export function hideResumeCover(afterMs = 0) {
 // <head> (js/bootHint.js) التي أخفت شاشتي الدخول والقائمة قبل أول رسم: الغطاء فوقهما الآن، أو لا تلميح
 export function bootResumeCover() {
   if (matchHint()) showResumeCover();
+  else if (watchHint()) showResumeCover(WATCH_COVER_TEXT);      // v40.1: كنتُ أشاهد في هذا التبويب
   try { document.documentElement.classList.remove("jz-resuming"); } catch {}
 }
 // main.js بعد معرفة الحساب: التلميح لحساب آخر (أو لا حساب) = يُرفع الغطاء. وإلا يبقى حتى يقرّر checkResume
 export function coverForUser(uid) {
   const h = matchHint();
-  if (!uid || !h || h.u !== uid) hideResumeCover();
+  if (!uid || ((!h || h.u !== uid) && !watchHint())) hideResumeCover();
 }
 // للفحص (المحاكي والمتصفح)
 export function resumeCoverState() {
@@ -1935,6 +1937,14 @@ function bindSpectatorMute(show) {
 
 // 2ب (قرار 10-ج): المباراة التي أشاهدها في هذا التبويب — يرجع لها بعد تحديث الصفحة (تُمحى بالخروج: leaveSpectator)
 export const WATCH_KEY = "jazam.watch";
+const WATCH_COVER_TEXT = "👁️ جاري الرجوع للمشاهدة…";
+// "كنتُ أشاهد" في هذا التبويب ({c: الكود، t: وقت البدء}) — صالح إن لم يكن أقدم من WATCH_RESUME_MAX_MS. الصيغة القديمة (نص) لا تُعاد
+function watchHint() {
+  try {
+    const raw = sessionStorage.getItem(WATCH_KEY), v = raw && raw[0] === "{" ? JSON.parse(raw) : null, age = v && Date.now() - v.t;
+    return v && typeof v.c === "string" && typeof v.t === "number" && age >= -60000 && age < WATCH_RESUME_MAX_MS ? v : null;
+  } catch { return null; }
+}
 const WATCH_RESUME_MAX_MS = 3 * 3600_000;   // "كنت أشاهد" أقدم من هذا لا يُعاد (مباراة طويلة جداً أو تبويب منسي)
 export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {}) {
   const info = await onlineManager.joinAsSpectator(code, opts);
