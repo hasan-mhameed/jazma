@@ -10,8 +10,8 @@
 // وسجل تشخيص لآخر الأحداث يُطلب من الـconsole: JAZAM_PRESENCE()
 import { getDatabase, ref, onValue, onDisconnect, update, serverTimestamp }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser, onUserChange } from "./auth.js?v=1798073436";
-import { isJoinableRoomCode } from "./core/roomCode.js?v=1798073436";
+import { getCurrentUser, onUserChange } from "./auth.js?v=1798157275";
+import { isJoinableRoomCode } from "./core/roomCode.js?v=1798157275";
 
 const db = getDatabase();
 

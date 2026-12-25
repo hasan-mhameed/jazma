@@ -1,19 +1,19 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1798073436";
-import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798073436";
-import { updateScoreboard } from "./scoreboard.js?v=1798073436";
-import { config } from "../config/config.js?v=1798073436";
-import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798073436";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798073436";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1798073436";
-import { state } from "../core/state.js?v=1798073436";
-import { getCurrentUser } from "../auth.js?v=1798073436";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798073436";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1798073436";
-import { renderTurnText } from "./turnManager.js?v=1798073436";
-import { esc } from "./safeText.js?v=1798073436";
-import { refreshInventory } from "./powersUI.js?v=1798073436";
+import { audioManager } from "../audio/audioManager.js?v=1798157275";
+import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798157275";
+import { updateScoreboard } from "./scoreboard.js?v=1798157275";
+import { config } from "../config/config.js?v=1798157275";
+import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798157275";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798157275";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1798157275";
+import { state } from "../core/state.js?v=1798157275";
+import { getCurrentUser } from "../auth.js?v=1798157275";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798157275";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1798157275";
+import { renderTurnText } from "./turnManager.js?v=1798157275";
+import { esc } from "./safeText.js?v=1798157275";
+import { refreshInventory } from "./powersUI.js?v=1798157275";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
                                  // 2ب: "بدأت — تشاهدها؟" (المحاكي يمرّر جوابه)
@@ -1458,13 +1458,17 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
   // 2ب (قرار 10-ج): المشاهد حدّث الصفحة — يرجع يشاهد كما يرجع اللاعب (إن ما زالت جارية؛ وإلا إشعار وتبقى القائمة)
   // v40.1: تحت غطاء "جاري الرجوع للمشاهدة" (من لحظة فتح الصفحة) — يُرفع حين تظهر اللوحة أو القائمة مع إشعار التعذّر
   async function resumeWatching(code) {
+    let ok = false;
     try {
       if (!code || _resumeAborted || !isJoinableRoomCode(code) || onlineManager.roomCode || _opBusy > 0 || _spectateLoading) return;
       if (setupScreen.classList.contains("hidden")) return;      // ليس في القائمة (بدأ شيئاً آخر في الأثناء)
       setupScreen.classList.add("hidden");
       onlineScreen.classList.remove("hidden");
-      await spectateCode(code, "menu");
-    } finally { hideResumeCover(); }
+      ok = await spectateCode(code, "menu");
+    } finally {
+      // v40.2 (فحصك 2026-12-25): كاللاعب — اللوحة جاهزة تحته: تُرى مغبّشة لحظة ثم يزول. تعذّر: يزول فوراً عن القائمة والإشعار
+      if (ok) { seeThroughCover(); hideResumeCover(COVER_SEE_MS); } else hideResumeCover();
+    }
   }
   // ضغط "القائمة" فوق غطاء علق (اتصال بطيء): الصفحة تعمل من القائمة — مباراة جارية تبقى (التحديث يعيدها)، وغيرها يُسوّى كالعادة
   async function abortedResume(pk) {
@@ -1580,6 +1584,7 @@ export function showResumeCover(text) {
     text = text || "↩️ جاري الرجوع للمباراة…";
   }
   _coverEl.classList.remove("jz-cover-see");
+  setCovering(true);
   if (text) {
     _coverText.textContent = text;
     if (_coverBtn) { try { _coverBtn.remove(); } catch {} _coverBtn = null; }   // مرحلة جديدة (السؤال أو النقل): المهلة من جديد
@@ -1606,8 +1611,11 @@ function armCoverStall() {
 }
 function seeThroughCover() {
   if (_coverStall) { clearTimeout(_coverStall); _coverStall = null; }
-  if (_coverEl) _coverEl.classList.add("jz-cover-see");
+  if (_coverEl) { _coverEl.classList.add("jz-cover-see"); setCovering(false); }
 }
+// v40.2 (فحصك 2026-12-25: "خلف الغباش صفحة الدخول او الصفحة الرئيسية"): الغطاء المعتم شفاف قليلاً (6%) وبغباش — ما تحته
+// يُرى ظلالاً. ما دام معتماً تبقى شاشتا الدخول والقائمة مخفيتين (css: html.jz-covering) فلا يُرى خلفه إلا الخلفية، ثم اللوحة في مرحلة الغباش
+function setCovering(on) { try { document.documentElement.classList.toggle("jz-covering", !!on); } catch {} }
 export function hideResumeCover(afterMs = 0) {
   const el = _coverEl;
   if (!el) return;
@@ -1617,6 +1625,7 @@ export function hideResumeCover(afterMs = 0) {
     _coverTimer = null;
     if (_coverEl !== el) return;
     _coverEl = null; _coverText = null; _coverBtn = null;
+    setCovering(false);
     el.classList.add("jz-cover-out");
     setTimeout(() => { try { el.remove(); } catch {} }, 320);
   }, afterMs);

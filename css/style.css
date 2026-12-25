@@ -2411,3 +2411,5 @@ html[hidden] { display: none !important; }
    واحتياطاً تظهران وحدهما بعد 4 ثوانٍ إن لم يعمل main.js */
 html.jz-resuming #auth-screen, html.jz-resuming #setup-screen { visibility: hidden; animation: jz-reveal 0s linear 4s forwards; }
 @keyframes jz-reveal { to { visibility: visible; } }
+/* v40.2: والغطاء معتم (لا مغبّش فوق اللوحة) — الغطاء شفاف 6% بغباش، فلا ظلال لشاشتي الدخول والقائمة خلفه (onlineGame.js: setCovering) */
+html.jz-covering #auth-screen, html.jz-covering #setup-screen { visibility: hidden; }

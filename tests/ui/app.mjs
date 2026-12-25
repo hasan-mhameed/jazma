@@ -1132,6 +1132,9 @@ export async function resumeAndSessionLost() {
       if (ph === 'see' && seen.seeLines == null) seen.seeLines = ST0.state.lines ? ST0.state.lines.size : -1;   // اللوحة تحت الغباش: مبنية؟
       const live = cv && ph !== 'out';
       for (const id of ['setup-screen', 'auth-screen']) if (vis(id) && !live && vis('board') === false) seen.bare.push(id);
+      // v40.2: الغطاء المعتم شفاف 6% بغباش — ما دام معتماً تبقى الشاشتان مخفيتين (html.jz-covering)
+      const cl = c => D.documentElement.classList.contains(c);
+      for (const id of ['setup-screen', 'auth-screen']) if (ph === 'solid' && vis(id) && !cl('jz-covering') && !cl('jz-resuming')) (seen.leak = seen.leak || []).push(id);
       if (D.getElementById('jz-choice')) seen.asked = true;
     };
     new H.win.MutationObserver(look).observe(D.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
@@ -1152,6 +1155,7 @@ export async function resumeAndSessionLost() {
     r.ok(!H.doc.documentElement.classList.contains('jz-resuming'), 'علامة <head> (إخفاء الدخول والقائمة قبل أول رسم) رُفعت بعد ظهور الغطاء');
     r.ok(H.plays.some(x => /sounds\/silence\.wav$/.test(x)), `(فحصك 2026-12-18) الرجوع بلا نقرة يجرّب الصوت دون انتظار لمسة (${H.plays.map(x => x.split('/').pop())})`);
     r.ok(seen.bare.length === 0, `لا قائمة ولا شاشة دخول ظاهرة بلا غطاء (${[...new Set(seen.bare)]})`);
+    r.ok(!(seen.leak || []).length, `(v40.2) خلف الغطاء المعتم لا قائمة ولا شاشة دخول (${[...new Set(seen.leak || [])]})`);
     r.ok(seen.phases.join('>') === 'solid>see>out>none', `الغطاء معتم ثم مغبّش فوق اللوحة ثم يزول (${seen.phases.join('>')})`);
     r.ok(seen.seeLines === 2, `يصير مغبّشاً شفافاً بعد بناء اللوحة من السجل لا قبله (خطوط لحظتها: ${seen.seeLines})`);
     const ST = await H.import('js/core/state.js'), PW = await H.import('js/core/powers.js');
@@ -1869,15 +1873,23 @@ export async function spectatorResume() {
   // ثم غطاء "جاري الرجوع للمشاهدة" من لحظة فتح الصفحة — كرجوع اللاعب (3.6ب). نسجّل كل تغيّر: شاشة دخول أو قائمة ظاهرة بلا غطاء؟
   const BOOT_HINT = fs.readFileSync(path.join(PROJECT, 'js/bootHint.js'), 'utf8');
   const watchLook = (h) => {
-    const w = { hinted: false, bare: [], phases: [], text: '' };
-    const D = h.doc;
+    const w = { hinted: false, bare: [], leak: [], phases: [], text: '' };
+    const D = h.doc, cls = c => D.documentElement.classList.contains(c);
     w.look = () => {
       const cv = D.getElementById('resume-cover');
-      const ph = !cv ? 'none' : cv.classList.contains('jz-cover-out') ? 'out' : 'solid';
-      if (w.phases[w.phases.length - 1] !== ph) { w.phases.push(ph); if (ph === 'out' && w.boardAtOut == null) w.boardAtOut = shownIn(h, 'board'); }
+      const ph = !cv ? 'none' : cv.classList.contains('jz-cover-out') ? 'out' : cv.classList.contains('jz-cover-see') ? 'see' : 'solid';
+      if (w.phases[w.phases.length - 1] !== ph) {
+        w.phases.push(ph);
+        if (ph === 'out' && w.boardAtOut == null) w.boardAtOut = shownIn(h, 'board');
+        if (ph === 'see' && w.boardAtSee == null) w.boardAtSee = shownIn(h, 'board');
+      }
       if (cv && !w.text) w.text = cv.textContent;
-      const hidden = (cv && ph !== 'out') || D.documentElement.classList.contains('jz-resuming');   // الغطاء، أو علامة <head> (CSS يخفيهما)
-      for (const id of ['setup-screen', 'auth-screen']) if (shownIn(h, id) && !hidden && !shownIn(h, 'board')) w.bare.push(id);
+      const hidden = (cv && ph !== 'out') || cls('jz-resuming');   // الغطاء، أو علامة <head> (CSS يخفيهما)
+      for (const id of ['setup-screen', 'auth-screen']) {
+        if (shownIn(h, id) && !hidden && !shownIn(h, 'board')) w.bare.push(id);
+        // v40.2: الغطاء المعتم شفاف 6% — ما دام معتماً تبقى الشاشتان مخفيتين (html.jz-covering) فلا ظلال لهما خلفه
+        if (ph === 'solid' && shownIn(h, id) && !cls('jz-covering') && !cls('jz-resuming')) w.leak.push(id);
+      }
     };
     h.win.eval(BOOT_HINT);
     w.hinted = D.documentElement.classList.contains('jz-resuming');
@@ -1893,8 +1905,13 @@ export async function spectatorResume() {
     r.ok(H.fb.get('rooms/K7Q4M3XP/spectators/me') != null && shownIn(H, 'board') && /K7Q4M3XP/.test(H.win.sessionStorage.getItem('jazam.watch') || ''),
       `بعد التحديث: رجع يشاهد (خانته ${!!H.fb.get('rooms/K7Q4M3XP/spectators/me')}، اللوحة ${shownIn(H, 'board')})`);
     r.ok(W1.hinted, '(v40.1) bootHint.js: "كنت أشاهد" يخفي شاشتي الدخول والقائمة قبل أول رسم');
-    r.ok(/جاري الرجوع للمشاهدة/.test(W1.text) && W1.phases.join('>') === 'solid>out>none',
-      `(v40.1) غطاء "جاري الرجوع للمشاهدة" من فتح الصفحة حتى تظهر اللوحة ثم يزول ("${W1.text}"، ${W1.phases.join('>')})`);
+    r.ok(/جاري الرجوع للمشاهدة/.test(W1.text) && W1.phases.join('>') === 'solid>see>out>none' && W1.boardAtSee === true,
+      `(v40.1/v40.2) غطاء "جاري الرجوع للمشاهدة" معتم من فتح الصفحة، ثم مغبّش فوق اللوحة، ثم يزول ("${W1.text}"، ${W1.phases.join('>')}، اللوحة تحت الغباش: ${W1.boardAtSee})`);
+    r.ok(W1.leak.length === 0, `(v40.2) خلف الغطاء المعتم لا شاشة دخول ولا قائمة (${[...new Set(W1.leak)]})`);
+    r.ok(!H.doc.documentElement.classList.contains('jz-covering'), '(v40.2) زال الغطاء: علامة إخفاء الشاشتين رُفعت معه');
+    // jsdom لا يطبّق ملف CSS: القاعدة التي تخفي الشاشتين خلف المعتم موجودة في الملف
+    const CSS = fs.readFileSync(path.join(PROJECT, 'css/style.css'), 'utf8');
+    r.ok(/html\.jz-covering #auth-screen,\s*html\.jz-covering #setup-screen\s*\{\s*visibility:\s*hidden;?\s*\}/.test(CSS), '(v40.2) css/style.css: html.jz-covering يخفي شاشتي الدخول والقائمة');
     r.ok(W1.bare.length === 0, `(v40.1) لا شاشة دخول ولا قائمة ظاهرة قبل الرجوع للمشاهدة (${[...new Set(W1.bare)]})`);
     r.ok(W1.boardAtOut === true, `(v40.1) الغطاء يبدأ بالزوال واللوحة ظاهرة تحته — لا قبلها (اللوحة لحظتها: ${W1.boardAtOut})`);
     r.ok((H.fb.get('users/me/presence') || {}).state === 'watching', 'حضوره "يشاهد"');
@@ -1919,6 +1936,8 @@ export async function spectatorResume() {
       `انتهت في الأثناء: إشعار (${!!toast}) والقائمة (${shownIn(H2, 'setup-screen')}) ولا مشاهدة`);
     r.ok(/جاري الرجوع للمشاهدة/.test(W2.text) && W2.phases[W2.phases.length - 1] === 'none' && !H2.doc.documentElement.classList.contains('jz-resuming'),
       `(v40.1) الغطاء ظهر ثم زال مع القائمة والإشعار — لا يعلق (${W2.phases.join('>')})`);
+    r.ok(!H2.doc.documentElement.classList.contains('jz-covering'), '(v40.2) تعذّر: علامة إخفاء الشاشتين رُفعت — القائمة تُرى فعلاً');
+    r.ok(W2.phases.join('>') === 'solid>out>none' && W2.leak.length === 0, `(v40.2) تعذّر: يزول مباشرة بلا مرحلة غباش، ولا قائمة خلف المعتم قبل ذلك (${W2.phases.join('>')}، ${[...new Set(W2.leak)]})`);
     r.ok(H2.win.sessionStorage.getItem('jazam.watch') == null, 'المباراة المنتهية بقيت "أشاهد"');
     r.ok(H2.errors.length === 0, '(منتهية) أخطاء' + errText(H2));
   } catch (err) { r.ok(false, '(منتهية) خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }

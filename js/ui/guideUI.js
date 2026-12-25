@@ -1,9 +1,9 @@
 // 📄 ui/guideUI.js
 // دليل الأدوات — نافذة تعرض كل العناصر والقدرات ووظائفها
 
-import { GUIDE_ITEMS } from "./guideData.js?v=1798073436";
-import { getPowerIcon } from "./powerIcons.js?v=1798073436";
-import { esc } from "./safeText.js?v=1798073436";
+import { GUIDE_ITEMS } from "./guideData.js?v=1798157275";
+import { getPowerIcon } from "./powerIcons.js?v=1798157275";
+import { esc } from "./safeText.js?v=1798157275";
 
 let _built = false;
 

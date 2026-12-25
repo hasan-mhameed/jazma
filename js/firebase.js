@@ -3,10 +3,10 @@ import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/fir
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, goOffline,
          query, orderByChild, orderByValue, limitToFirst, limitToLast, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1798073436";
-import { genRoomCode }      from "./core/roomCode.js?v=1798073436";
+import { getCurrentUser }   from "./auth.js?v=1798157275";
+import { genRoomCode }      from "./core/roomCode.js?v=1798157275";
 import { BEAT_MS, ABSENT_MS, seatAbsent, graceTimes, budgetAfterReturn, bankAtPause, BUDGET_MS }
-                            from "./core/presenceRules.js?v=1798073436";
+                            from "./core/presenceRules.js?v=1798157275";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
