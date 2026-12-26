@@ -600,4 +600,37 @@ async function gapsWiring() {
   return r;
 }
 
-export const DAILY_ALL = [dailyGenerator, dailyAiSeed, dailyAttemptUI, dailyCountdown, dailyExitButton, gapsWiring];
+// ── v41.0 (مراجعة الدفعة ع1): التحدي بلا مؤقّت مهما كانت المباراة قبله في الصفحة نفسها — كان يرث مؤقّتها فينتهي وحده
+// "نفد الوقت" وتضيع محاولة اليوم ──
+async function dailyNoTimer() {
+  const r = checker('v41.0: تحدي اليوم بعد مباراة بمؤقّت بلا تحديث الصفحة (ضد الكمبيوتر، محلي ببنك وقت، أونلاين) — بلا مؤقّت، ولا ينتهي وحده');
+  for (const kind of ['ai', 'local', 'online']) {
+    const H = await bootApp({ data: { 'users/me': { uid: 'me', name: 'أنا', xp: 0 } } });
+    const $ = id => H.doc.getElementById(id);
+    try {
+      H.win.PIXI = pixiStub(); H.win.confirm = () => true;
+      const { state } = await H.import('js/core/state.js'), TT = await H.import('js/ui/turnTimer.js'), UI = await H.import('js/ui/dailyChallengeUI.js');
+      if (kind === 'local') [...H.doc.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('محليون')).click();
+      $('timer-toggle-row').click(); await H.settle(0, 3);
+      if (kind === 'local') H.doc.querySelectorAll('#timer-mode-row .chip')[1]?.click();
+      $('start-game').click(); await H.settle(20, 10);
+      r.ok(TT.isTimerEnabled() === true && TT.getTimerMode() === (kind === 'local' ? 'bank' : 'perTurn'), `${kind}: المباراة قبله بمؤقّت (${TT.getTimerMode()})`);
+      if (kind === 'local') TT.setBank(1, 1);
+      if (kind === 'online') {   // أثر مباراة أونلاين: ساعة مركزية بقي فيها لي ثانية
+        TT.initTurnTimer({ enabled: true, mode: 'bank', players: 2, bankSeconds: 180, onBankEmpty() {} });
+        TT.enableCentralClock(() => Date.now(), () => { state.gameFinished = true; });
+        TT.applyClockState({ currentPlayer: 1, banks: { 1: 1, 2: 100 }, turnStartAt: Date.now() });
+      }
+      $('restart').click(); await H.settle(20, 15);
+      $('daily-btn').click(); await H.settle(0, 10); $('daily-start-btn').click(); await H.settle(10, 20);
+      r.ok(UI.isDailyActive() === true && TT.isTimerEnabled() === false && H.doc.querySelectorAll('.shop-btn').length === 0,
+        `${kind}: التحدي بدأ بلا مؤقّت ولا متجر (${UI.isDailyActive()}، ${TT.isTimerEnabled()}، ${H.doc.querySelectorAll('.shop-btn').length})`);
+      for (let i = 0; i < 25; i++) await H.settle(100, 1);
+      r.ok(UI.isDailyActive() === true && !state.gameFinished && state.currentPlayer === 1, `${kind}: بعد 2.5 ثانية بلا لعب ما زال جارياً ودوره لي (${state.gameFinished}، ${state.currentPlayer})`);
+    } catch (e) { r.ok(false, kind + ' خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+    H.close();
+  }
+  return r;
+}
+
+export const DAILY_ALL = [dailyNoTimer, dailyGenerator, dailyAiSeed, dailyAttemptUI, dailyCountdown, dailyExitButton, gapsWiring];

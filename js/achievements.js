@@ -3,8 +3,8 @@
 
 import { getDatabase, ref, get, set }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { currentUser } from "./auth.js?v=1798303993";
-import { warmTransaction } from "./core/txn.js?v=1798303993";
+import { currentUser } from "./auth.js?v=1798320575";
+import { warmTransaction } from "./core/txn.js?v=1798320575";
 
 const db = getDatabase();
 

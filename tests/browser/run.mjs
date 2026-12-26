@@ -287,7 +287,7 @@ scenario('guest-game', async () => {
     const cs = getComputedStyle(b), out = [tm, cs.fontSize, cs.color, cs.paddingLeft, cs.borderTopLeftRadius, cs.borderTopStyle].join(' ');
     row.remove(); return out;
   });
-  r.ok(css2 === '8px 12.8px rgb(252, 165, 165) 7px 8px solid', `سطر المؤقّت وشارة الخروج بتنسيقهما السابق (${css2})`);
+  r.ok(css2 === '8px 12.8px rgb(185, 28, 28) 7px 8px solid', `سطر المؤقّت وشارة الخروج بتنسيقهما السابق (${css2})`);
   r.ok(log.ws.length >= 1 && log.ws.every(h => /\.firebaseio\.com$/.test(h)), `اتصال القاعدة wss إلى *.firebaseio.com (${[...new Set(log.ws)].join('، ')})`);
   r.ok(rtdb.root && rtdb.root.profiles && rtdb.root.profiles.userA, 'ملف الضيف كُتب في القاعدة (فوق القواعد الحقيقية)');
   // خادم فرعي: يُقطع الاتصال فيعيده Firebase إلى الخادم الذي أعلنته المصافحة
@@ -403,7 +403,10 @@ for (let r = 0; r < N3; r++) for (let c = 0; c < N3; c++) {
   if (c < N3 - 1) LINES3.push([r, c, r, c + 1]);
   if (r < N3 - 1) LINES3.push([r, c, r + 1, c]);
 }
+// صور للنظر بالعين: JAZAM_SHOTS=مجلد
+const shot = (p, name) => (process.env.JAZAM_SHOTS ? p.screenshot({ path: path.join(process.env.JAZAM_SHOTS, name) }).catch(() => {}) : null);
 async function clickLine(page, [r1, c1, r2, c2]) {
+  await page.evaluate(() => document.querySelector('canvas').scrollIntoView({ block: 'center' }));   // الجوال: أسفل اللوحة تحت حدّ الشاشة
   const box = await (await page.$('canvas')).boundingBox();
   const f = i => 0.12 + 0.76 * i / (N3 - 1);
   await page.mouse.click(box.x + box.width * f((c1 + c2) / 2), box.y + box.height * f((r1 + r2) / 2));
@@ -717,6 +720,119 @@ scenario('online-duo-timeout', async () => {
   } finally { await W.close(); }
 });
 
+// ── v41.0 (3.7): الوقوف بلا لعب — التحذير على الشاشة فعلاً (مرئي، ولا يحجب النقر)، يختفي بأي خط (ولو بقي الدور لي)، ومن نفد
+// وقته واقفاً تضيع جواهره وتقول النافذة لماذا، والفائز خبرته بقدر ما لُعب ──
+scenario('online-duo-idle', async () => {
+  const r = suite('3.7 متصفح: الوقوف بلا لعب — تحذير ظاهر قبل 30 ثانية يختفي عند اللعب، ثم نفاد الوقت: جواهر الواقف تضيع، وخبرة الفائز بقدر ما لُعب');
+  const W = await duoPages(browser, '', { deviceA: devices['iPhone 13'] });
+  const { pa, pb, room, rtdb, code } = W, pages = { 1: pa, 2: pb };
+  const setBank = (seat, sec) => { rtdb.setAt(`rooms/${code}/clock/banks/${seat}`, sec); rtdb.broadcast(`rooms/${code}/clock/banks/${seat}`); };
+  const setCoins = (p, n) => p.evaluate(async (n) => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v');
+    const w = await import('/jazma/js/core/wallet.js?v=' + v); w.resetMatchCoins(); w.addMatchCoins(n); }, n);
+  const warn = p => p.evaluate(() => { const e = document.getElementById('idle-warn'); if (!e) return null; const b = e.getBoundingClientRect(), cs = getComputedStyle(e);
+    const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+    return { text: e.textContent, pos: cs.position, vis: cs.visibility !== 'hidden' && cs.display !== 'none' && Number(cs.opacity) > 0.5, inView: b.y >= 0 && b.bottom <= innerHeight && b.x >= 0 && b.right <= innerWidth && b.height > 20, blocks: !!top && e.contains(top), box: [b.x, b.y, b.right, b.bottom, innerWidth, innerHeight, document.documentElement.clientWidth, document.documentElement.scrollWidth].map(Math.round).join() }; });
+  const rows = p => p.evaluate(() => ({ medals: [...document.querySelectorAll('#winner-details > div')].map(d => getComputedStyle(d, '::before').content.replace(/["\s]/g, '')).join(), xp: document.querySelector('#winner-screen .xp-row')?.textContent || '', lost: document.querySelector('#winner-screen .lost-row')?.textContent || '', win: !document.getElementById('winner-screen').classList.contains('hidden') }));
+  try {
+    for (let i = 0; i < 3; i++) if (!await playOne(room, pages)) { r.ok(false, `الحركة ${i + 1} لم تصل`); return; }
+    await sleep(500);
+    { // الأدوات: نقرٌ على المتجر بلا رصيد ليس فعلاً؛ شراءٌ تمّ أو سمكة استُعملت: فعل
+      const X = Number(room().clock.currentPlayer), px = pages[X], uid = X === 1 ? 'userA' : 'userB';
+      const wallet = n => { rtdb.setAt(`users/${uid}/coins`, n); rtdb.broadcast(`users/${uid}/coins`); };
+      const buy = () => px.evaluate(() => { const b = document.querySelectorAll('.shop-btn')[0]; b.click(); return b.textContent; });
+      await setCoins(px, 7); setBank(X, 28); await sleep(900);
+      r.ok(await warn(px) !== null, 'واقفٌ ووقته 28 ثانية: التحذير');
+      wallet(0); await sleep(300); const label = await buy(); await sleep(900);
+      r.ok(await warn(px) !== null, `نقر المتجر بلا رصيد (${label}): التحذير باقٍ`);
+      wallet(20); await sleep(300); await buy(); await sleep(1200);
+      r.ok(await warn(px) === null && rtdb.root.users[uid].coins === 15, `شراءٌ تمّ (${rtdb.root.users[uid].coins}): التحذير اختفى`);
+      setBank(X, 200); await sleep(300);
+      const Y = X === 1 ? 2 : 1, py = pages[Y];   // سمكة في مخزون الآخر قبل دوره
+      await py.evaluate(async (Y) => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); (await import('/jazma/js/core/powers.js?v=' + v)).addPower(Y, 'water'); }, Y);
+      if (!await playOne(room, pages)) { r.ok(false, 'حركة صاحب الأداة لم تصل'); return; }
+      await sleep(500); await setCoins(py, 7); setBank(Y, 28); await sleep(900);
+      r.ok(Number(room().clock.currentPlayer) === Y && await warn(py) !== null, 'الآخر واقف ووقته 28 ثانية: التحذير');
+      await py.evaluate(() => { document.querySelectorAll('.power-tut-overlay .ptc-btn').forEach(b => b.click()); document.querySelector('#inventory-bar .inv-slot.filled:not(.disabled)')?.click(); });
+      await sleep(900);
+      r.ok(await warn(py) === null, 'سمكة استُعملت: التحذير اختفى');
+      setBank(Y, 200); await sleep(300);
+    }
+    if (!await playOne(room, pages)) { r.ok(false, 'الحركة 5 لم تصل'); return; }
+    await sleep(500);
+    const S = Number(room().clock.currentPlayer), O = S === 1 ? 2 : 1;
+    await setCoins(pages[S], 7); await setCoins(pages[O], 7);
+    setBank(S, 200); await sleep(700);
+    r.ok(await warn(pages[S]) === null, 'لا تحذير والوقت طويل');
+    setBank(S, 28); await sleep(1500);
+    const w1 = await warn(pages[S]);
+    await shot(pages[S], 'idle.png');
+    r.ok(w1 && /^⚠️ العب خلال 0:\d\d — نفاد وقتك بلا حركة يُحسب انسحاباً وتضيع 7 عملة$/.test(w1.text) && w1.pos === 'fixed' && w1.vis && w1.inView, `التحذير ظاهر على الشاشة: ${JSON.stringify(w1)}`);
+    r.ok(w1 && !w1.blocks, 'التحذير لا يحجب النقر على ما تحته');
+    r.ok(await warn(pages[O]) === null, 'المنتظر لا يرى تحذيراً (ليس دوره)');
+    r.ok(await playOne(room, pages) && Number(room().clock.currentPlayer) === S, 'خط أكمل مربعاً: الدور بقي لصاحبه');
+    await sleep(900);
+    r.ok(await warn(pages[S]) === null, 'لعبتُ (والدور ما زال لي ووقتي قليل): التحذير اختفى ولم يعد');
+    setBank(S, 200); await sleep(400);
+    r.ok(await playOne(room, pages) && Number(room().clock.currentPlayer) === O, 'خط لا يكمل مربعاً: الدور للآخر');
+    await sleep(500);
+    await setCoins(pages[O], 7); setBank(O, 4);
+    let res = null; for (let i = 0; i < 100 && !(res = room().result); i++) await sleep(150);
+    await sleep(1800);
+    r.ok(res && res.reason === 'timeout' && res.loser === O, `نفد وقت الواقف: ${JSON.stringify(res)}`);
+    for (let i = 0; i < 40 && !((await rows(pages[O])).win && (await rows(pages[S])).win); i++) await sleep(200);
+    await sleep(500);
+    const lo = await rows(pages[O]), wi = await rows(pages[S]);
+    r.ok(lo.win && /^💎 ضاعت 7 عملة من جواهر هذه المباراة — الوقوف بلا لعب/.test(lo.lost) && lo.xp === '', `نافذة الواقف تقول ما ضاع ولماذا: ${JSON.stringify(lo)}`);
+    r.ok(wi.win && wi.xp === '⭐ +15 خبرة (لُعب 58% من اللوحة)' && wi.lost === '', `نافذة الفائز: خبرته بقدر ما لُعب (7 من 12 خطاً): ${JSON.stringify(wi)}`);
+    r.ok(await warn(pages[O]) === null, 'لا تحذير بعد النهاية');
+    r.ok(lo.medals === '🥇,🥈,none' && /^🥇,🥈(,none)+$/.test(wi.medals), `الميداليات للاعبين وحدهم، لا لسطور الخبرة والجواهر (${lo.medals} | ${wi.medals})`);
+    for (const [n, p] of [['loser', pages[O]], ['winner', pages[S]]]) await shot(p, `${n}.png`);
+    await settleNoViolations(r, pa, W.A.log, 'أحمد'); await settleNoViolations(r, pb, W.B.log, 'باسل');
+  } finally { await W.close(); }
+});
+
+// ── v41.0: الصفحة لا تنزاح أفقياً على الجوال أثناء المباراة (شريط الأدوات كان أعرض من الشاشة بنحو 70px) ──
+scenario('online-duo-phone-width', async () => {
+  const r = suite('v41.0 متصفح: لا شيء يخرج عن عرض الجوال أثناء المباراة (390 و360) — شريط الأدوات بزرّي المتجر والدليل');
+  const W = await duoPages(browser, '', { deviceA: devices['iPhone 13'] });
+  try {
+    await W.pb.setViewportSize({ width: 360, height: 640 }); await sleep(500);
+    for (const [n, p] of [['390', W.pa], ['360', W.pb]]) {
+      const st = await p.evaluate(() => { const w = document.documentElement.clientWidth, bar = document.getElementById('inventory-bar');
+        return { w, sw: document.documentElement.scrollWidth, kids: bar.children.length, shop: bar.querySelectorAll('.shop-btn').length,
+          over: [...document.querySelectorAll('#app, #inventory-bar, #inventory-bar > *')].filter(e => { const b = e.getBoundingClientRect(); return b.width > 0 && (b.right > w + 1 || b.left < -1); }).map(e => e.id || e.className),
+          small: [...bar.querySelectorAll('.inv-slot, .shop-btn, .guide-btn')].filter(e => e.getBoundingClientRect().width < 30).length }; });
+      await shot(p, `w${n}.png`);
+      r.ok(st.sw <= st.w && st.over.length === 0 && st.shop === 2 && st.small === 0, `عرض ${n}: ${JSON.stringify(st)}`);
+    }
+  } finally { await W.close(); }
+});
+
+// ── v41.0: دليل اللعبة على الجوال — تبويب القواعد مقروء كاملاً (يُمرَّر، ولا يخرج نصّ عن الشاشة)، ومن دليل الخبرة إليه ──
+scenario('guide-rules-mobile', async () => {
+  const r = suite('v41.0 متصفح: شرح القواعد داخل اللعبة على الجوال — دليل الخبرة ثم "كل قواعد المباراة"، والتبويبان، والتمرير لآخر قاعدة');
+  const { context, log, close } = await makeContext(browser, { device: devices['iPhone 13'] });
+  const page = await context.newPage();
+  try {
+    await guestLogin(page, log);
+    await page.click('#xp-info-btn'); await sleep(500);
+    await shot(page, 'xpguide.png');
+    await page.evaluate(() => document.getElementById('xpg-rules-btn').scrollIntoView({ block: 'center' }));
+    await page.click('#xpg-rules-btn'); await sleep(700);
+    await shot(page, 'rules.png');
+    const st = await page.evaluate(() => { const g = document.getElementById('guide-rules'), cards = [...g.querySelectorAll('.guide-card')], last = cards[cards.length - 1]; last.scrollIntoView({ block: 'end' });
+      const b = last.getBoundingClientRect(), t = document.elementFromPoint(b.x + b.width / 2, Math.min(b.bottom, innerHeight) - 8);
+      return { n: cards.length, tools: getComputedStyle(document.getElementById('guide-tools')).display, over: cards.filter(c => c.scrollWidth > c.clientWidth + 1 || c.getBoundingClientRect().right > innerWidth + 1 || c.getBoundingClientRect().left < -1).length, lastSeen: b.bottom <= innerHeight + 1 && b.top >= 0 && !!t && last.contains(t) }; });
+    await sleep(200); await shot(page, 'rules_end.png');
+    r.ok(st.n === 9 && st.tools === 'none' && st.over === 0 && st.lastSeen, `القواعد مقروءة كاملة: ${JSON.stringify(st)}`);
+    await page.click('#guide-tab-tools'); await sleep(200);
+    const t2 = await page.evaluate(() => ({ rules: getComputedStyle(document.getElementById('guide-rules')).display, tools: getComputedStyle(document.getElementById('guide-tools')).display }));
+    r.ok(t2.rules === 'none' && t2.tools !== 'none', `تبويب الأدوات: ${JSON.stringify(t2)}`);
+    await shot(page, 'tools.png');
+    await settleNoViolations(r, page, log, 'الدليل');
+  } finally { await close(); }
+});
+
 // ── 3.6أ (فحصك 2026-12-12: الشريط لم يظهر عند الحاضر، وظهرت النتيجة بالغياب): الخصم يغلق صفحته — شريط "بانتظار عودته"
 // ظاهر فعلاً على الشاشة (موجود، مرئي، فوق اللوحة، بنصّه وعدّاده) — المحاكي يقرأ نصّه فقط ولا يرى الشاشة ──
 scenario('online-duo-away-banner', async () => {
@@ -794,6 +910,73 @@ scenario('online-duo-multi-timeout', async () => {
       `main.js: timeOutSelfMulti(${other}) مرة واحدة، لا تخطٍّ منفصل (${JSON.stringify({ t: sp.timeOutSelfMulti, s: sp.pushTurnSkip })})`);
     await settleNoViolations(r, pa, A.log, 'أحمد');
   } finally { await B.close(); await A.close(); }
+});
+
+const same2 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+scenario('online-multi3-timeout', async () => {
+  const r = suite('3.4 متصفح: جماعي من ثلاثة — نفد وقت الأول: يخرج، والدور ينتقل، والباقيان يُبلَّغان بعد اعتماد خروجه ويكملان اللعب');
+  const A = await makeContext(browser, { uid: 'userA' });
+  const B = await makeContext(browser, { uid: 'userB', shared: A.rtdb });
+  const C = await makeContext(browser, { uid: 'userC', shared: A.rtdb });
+  const pa = await A.context.newPage(), pb = await B.context.newPage(), pc = await C.context.newPage();
+  try {
+    await guestLogin(pa, A.log); await spy(pa);
+    await pa.evaluate(() => { const c = [...document.querySelectorAll('.chip')].find(x => x.textContent.trim() === '3×3'); c && c.click(); });
+    await pa.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+    await pa.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+    await pa.fill('#player-name-input', 'أحمد');
+    await pa.click('#create-multi-btn');
+    await pa.waitForSelector('#multi-count-chips .chip', { state: 'visible', timeout: 8000 });
+    await pa.evaluate(() => [...document.querySelectorAll('#multi-count-chips .chip')].find(c => c.textContent.includes('3'))?.click());
+    await pa.click('#multi-create-confirm');
+    await pa.waitForFunction(() => /^[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(document.getElementById('multi-code-display')?.textContent.trim() || ''), null, { timeout: 12000 });
+    const code = (await pa.evaluate(() => document.getElementById('multi-code-display').textContent.trim())).replace('-', '');
+    await guestLogin(pb, B.log); await spy(pb);
+    await pb.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+    await pb.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+    await pb.fill('#player-name-input', 'باسل');
+    await pb.fill('#room-code-input', code);
+    await pb.click('#join-room-btn');
+    await guestLogin(pc, C.log); await spy(pc);
+    await pc.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+    await pc.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+    await pc.fill('#player-name-input', 'كريم');
+    await pc.fill('#room-code-input', code);
+    await pc.click('#join-room-btn');
+    await pa.waitForSelector('#multi-start-btn:not(.hidden)', { state: 'visible', timeout: 12000 });
+    // زر البدء يظهر باثنين: ننتظر الثالث (من ينضم لحظة البدء قد يبقى خارجها — يُسأل "تشاهدها؟")
+    for (let i = 0; i < 80 && Object.keys(A.rtdb.root?.rooms?.[code]?.players || {}).length < 3; i++) await sleep(100);
+    await sleep(300);
+    await pa.click('#multi-start-btn');
+    await pa.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    await pb.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    await pc.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    const rtdb = A.rtdb, room = () => (rtdb.root && rtdb.root.rooms && rtdb.root.rooms[code]) || {};
+    for (let i = 0; i < 60 && typeof room().clock?.startedAt !== 'number'; i++) await sleep(250);
+    const cp = Number(room().clock?.currentPlayer || 1);
+    const seatOf = uid => Number(room().players?.[uid]?.num);
+    const byUid = { userA: pa, userB: pb, userC: pc }, uidOf = n => Object.keys(byUid).find(u => seatOf(u) === n);
+    r.ok([1, 2, 3].every(uidOf) && typeof room().clock?.startedAt === 'number', `بدأت المباراة من ثلاثة (${[1, 2, 3].map(uidOf)})`);
+    const outUid = uidOf(cp), rest = [1, 2, 3].filter(n => n !== cp), nextSeat = rest.find(n => n > cp) ?? rest[0];
+    // تنبيهات الخروج تختفي بعد ثوانٍ: مراقب يجمعها عند الباقين
+    for (const n of rest) await byUid[uidOf(n)].evaluate(() => { window.__toasts = ''; new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(x => { window.__toasts += ' | ' + (x.textContent || ''); }))).observe(document.body, { childList: true, subtree: true }); });
+    rtdb.setAt(`rooms/${code}/clock/banks/${cp}`, 2); rtdb.broadcast(`rooms/${code}/clock/banks/${cp}`);
+    let p = null;
+    for (let i = 0; i < 100; i++) { p = room().players?.[outUid]; if (p && p.active === false) break; await sleep(150); }
+    await sleep(1200);
+    const skips = Object.values(room().moves || {}).filter(m => m && m.key === '__skip__');
+    r.ok(p && p.active === false && p.outReason === 'time' && skips.length === 1 && skips[0].by === cp && Number(room().clock.currentPlayer) === nextSeat && room().status === 'playing',
+      `خرج "نفد وقته" والدور للمقعد ${nextSeat} والمباراة جارية (${JSON.stringify({ a: p?.active, why: p?.outReason, sk: skips.length, cp: room().clock?.currentPlayer, st: room().status })})`);
+    const told = await Promise.all(rest.map(n => byUid[uidOf(n)].evaluate(() => (window.__toasts.match(/نفد وقت/g) || []).length)));
+    r.ok(told.every(n => n === 1), `الباقيان أُبلغا مرة واحدة (${told})`);
+    const outCard = await byUid[outUid].evaluate(() => document.body.innerText.includes('خرجت من المباراة') || document.body.innerText.includes('نفد وقتك'));
+    r.ok(outCard, 'الخارج يرى بطاقة خروجه');
+    // الباقيان يكملان: خط من كلٍّ منهما
+    const pages = Object.fromEntries([1, 2, 3].map(n => [n, byUid[uidOf(n)]]));
+    const seq = []; for (let i = 0; i < 2; i++) { seq.push(Number(room().clock.currentPlayer)); if (!await playOne(room, pages)) { r.ok(false, `حركة بعد الخروج لم تصل (المقعد ${seq.at(-1)})`); break; } await sleep(500); }
+    r.ok(same2(seq.sort(), rest) , `ولعب الباقيان بالتناوب (${seq})`);
+    await settleNoViolations(r, pa, A.log, 'أحمد');
+  } finally { await C.close(); await B.close(); await A.close(); }
 });
 
 scenario('online-room', async () => {

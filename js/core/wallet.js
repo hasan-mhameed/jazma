@@ -3,11 +3,13 @@
 
 import { getDatabase, ref, get, set, runTransaction }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser } from "../auth.js?v=1798303993";
+import { getCurrentUser } from "../auth.js?v=1798320575";
 
 const db = getDatabase();
 
 // عملات كُسبت في المباراة الحالية (مؤقت — يُضاف للمحفظة عند النهاية)
+// قيمة الجوهرة الواحدة بالعملات (اللوحة، ودليل اللعبة)
+export const GEM_COINS = 3;
 let _matchCoins = 0;
 
 export function resetMatchCoins() { _matchCoins = 0; }

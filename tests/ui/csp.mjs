@@ -157,7 +157,8 @@ export function cspPageClean() {
     '#upgrade-box #upgrade-email-btn': 'width: 100%;',
     '#upgrade-box #upgrade-error': 'margin-top: 8px;',
     '#upgrade-box #upgrade-close': 'margin-top: 12px; background: none; border: none; color: #666; cursor: pointer; width: 100%;',
-    '#winner-details .exit-badge': 'font-size: 0.8rem; background: rgba(248,113,113,0.2); color: #fca5a5; padding: 1px 7px; border-radius: 8px; border: 1px solid #f8717155;',
+    // (v41.0: اللون داكن — الشارة على خلفية بيضاء كانت باهتة لا تُقرأ)
+    '#winner-details .exit-badge': 'font-size: 0.8rem; background: rgba(248,113,113,0.2); color: #b91c1c; padding: 1px 7px; border-radius: 8px; border: 1px solid #f8717155;',
     'iframe[src*="/__/auth/iframe"]': 'position: absolute; top: -100px; width: 1px; height: 1px; border: 0;',
     'html[hidden]': 'display: none !important;',   // اللعبة داخل إطار صفحة أخرى (main.js)
   };

@@ -3,8 +3,8 @@
 
 import { getDatabase, ref, get, update }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { currentUser } from "./auth.js?v=1798303993";
-import { warmTransaction } from "./core/txn.js?v=1798303993";
+import { currentUser } from "./auth.js?v=1798320575";
+import { warmTransaction } from "./core/txn.js?v=1798320575";
 
 const db = getDatabase();
 
@@ -38,48 +38,40 @@ export function getLevelFromXP(xp) {
 }
 
 // ── حساب XP المكتسب من مباراة ─────────────────────────────────────
+// v41.0 (3.7 — قراراتك 2026-12-26). الأرقام نفسها يعرضها دليل الخبرة (ui/xpUI.js) ودليل اللعبة (ui/guideData.js) من هنا
+export const XP_RULES = {
+  win:   { easy: 10, medium: 20, nightmare: 40, online: 25 },
+  draw:  { easy: 5,  medium: 10, nightmare: 20, online: 12 },
+  // الجماعي أونلاين (3 فأكثر لعبوا فعلاً): المركز الأول والثاني والثالث، والأخير 0. المتعادلون على القمة لكل منهم multiDraw
+  multi: { 1: 30, 2: 20, 3: 10 },
+  multiDraw: 25,
+  // حجم اللوحة: للفائز كاملاً، وللتعادل نصفه
+  grid:     { 5: 5, 6: 10 },
+  gridDraw: { 5: 2, 6: 5 },
+  // تحدي اليوم: فوق خبرة الكمبيوتر (الخروج منه بلا خبرة)
+  daily:    { win: 20, draw: 10, loss: 5 },
+};
+// matchData.played: كم لُعب من اللوحة (0 إلى 1، والافتراضي 1): مباراة انتهت قبل اكتمال لوحتها (انسحاب، انقطاع، نفاد وقت، آخر
+// الباقين) تعطي خبرتها بهذه النسبة — فلا يربح حسابان من تبادل الانسحاب أكثر مما لعباه
 export function calcXP(matchData) {
-  const { mode, result, aiDifficulty, gridSize, rank, players } = matchData;
+  const full = fullXP(matchData);
+  const p = typeof matchData.played === 'number' ? Math.max(0, Math.min(1, matchData.played)) : 1;
+  return Math.round(full * p);
+}
+function fullXP({ mode, result, aiDifficulty, gridSize, rank, players, last = false, exited = false }) {
+  const R = XP_RULES;
+  // المحلي (اثنان أو أكثر على جهاز واحد): بلا خبرة — من يلعب كل الأطراف وحده كان يجمعها بلا خصم. يبقى في السجل والإحصائيات
+  if (mode === 'local' || mode === 'multi') return 0;
+  if (mode === 'online' && players >= 3) {
+    if (exited) return 0;                                   // خرج من المباراة (انسحب، انقطع، نفد وقته): 0 ولو لم يكن الأخير
+    if (result === 'draw') return R.multiDraw + (R.gridDraw[gridSize] || 0);
+    if (rank === 1)        return R.multi[1] + (R.grid[gridSize] || 0);
+    return last ? 0 : (R.multi[rank] || 0);
+  }
   if (result === 'loss') return 0;
-
-  // حساب الـ base XP
-  let base = 0;
-  if (result === 'draw') {
-    // التعادل = نص الفوز
-    if (mode === 'ai') {
-      if (aiDifficulty === 'easy')      base = 5;
-      if (aiDifficulty === 'medium')    base = 10;
-      if (aiDifficulty === 'nightmare') base = 20;
-    } else if (mode === 'online') base = 12;
-    else if (mode === 'local')   base = 7;
-    else if (mode === 'multi')   base = 10;
-    // bonus اللوحة للتعادل أيضاً (نص الـ bonus)
-    const gridBonus = { 5: 2, 6: 5, 7: 7 };
-    base += gridBonus[gridSize] || 0;
-    return base;
-  }
-
-  if (mode === 'ai') {
-    if (aiDifficulty === 'easy')      base = 10;
-    if (aiDifficulty === 'medium')    base = 20;
-    if (aiDifficulty === 'nightmare') base = 40;
-  } else if (mode === 'online') {
-    base = 25;
-  } else if (mode === 'local') {
-    base = 15;
-  } else if (mode === 'multi') {
-    if (rank === 1) base = 30;
-    else if (rank === 2) base = 20;
-    else                 base = 10;
-  }
-
-  if (result === 'draw') base = 5;
-
-  // bonus حجم اللوحة
-  const gridBonus = { 5: 5, 6: 10, 7: 15 };
-  base += gridBonus[gridSize] || 0;
-
-  return base;
+  const kind = mode === 'ai' ? aiDifficulty : mode === 'online' ? 'online' : null;
+  return result === 'draw' ? (R.draw[kind] || 0) + (R.gridDraw[gridSize] || 0)
+                           : (R.win[kind]  || 0) + (R.grid[gridSize] || 0);
 }
 
 // ── جلب XP الحالي ────────────────────────────────────────────────

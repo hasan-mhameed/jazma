@@ -162,6 +162,17 @@ export function computeMatchResult(cfg, scores, opts = {}) {
 }
 
 /**
+ * 3.7: كم لُعب من اللوحة (0 إلى 1) — بالخطوط لا بالمربعات: المربعات تكتمل متأخرة، فنصف المباراة قد يكون بلا مربع واحد.
+ * عدد خطوط لوحة صفوفها وأعمدتها نقاط: rows×(cols−1) أفقية + cols×(rows−1) عمودية (كما يبنيها boardRenderer)
+ */
+export function playedFraction(lines, rows, cols) {
+  const r = Number(rows), c = Number(cols), n = Number(lines);
+  const total = r * (c - 1) + c * (r - 1);
+  if (!(total > 0) || !(n > 0)) return 0;
+  return Math.min(1, n / total);
+}
+
+/**
  * نتيجة سجل المباريات للجماعي (3 فأكثر): الأول فوز، الأخير خسارة، والوسط تعادل
  * (أيقونة السجل تميّز المركز الأوسط عن الخسارة). المتعادلون على القمة = تعادل.
  */

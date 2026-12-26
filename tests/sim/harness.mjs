@@ -390,19 +390,21 @@ const STUBS = {
     export function boardReady() { return Promise.resolve(); }
     export function replayPower(by, pw) { (globalThis.__replayed ||= []).push({ pw, by }); }`,
   'turnTimer.js': `export function setBank() {} export function applyClockState() {} export function stopTurnTimer() {}
-    export function isTimerEnabled() { return false; } export function startTurnTimer() {}`,
+    export function isTimerEnabled() { return false; } export function startTurnTimer() {}
+    export function wasIdle() { return !!globalThis.__idle; }`,   // 3.7: الحقيقي في tests/sim/played37.mjs
   'state.js': `export const state = {};`,
   'auth.js': `export function getCurrentUser() { return globalThis.__user; } export function onUserChange() {}`,
   // نافذة النهاية: نلتقط كل نهاية (ومعها من خرج والعنوان) وكل تسجيل انسحاب — v35.6
   // + v35.7: تسجيل الخروج من مباراة جماعية جارية (السبب والمركز)، والترتيب النهائي من
   //   matchResult الحقيقي (المركز الذي يُسجَّل ويُعرض فعلاً)
   'gameEnd.js': `import { computeMatchResult } from './matchResult.js';
+    export function playedNow() { return typeof globalThis.__played === 'number' ? globalThis.__played : 0; }
     const rk = R => R.ranking.map(r => ({ player: r.player, rank: r.rank, exited: r.exited }));
     export async function endGame(cfg, scores, forced, loser, exitInfo, opts) {
       // كـgameEnd.js الحقيقي (v35.7): النهاية الطبيعية بالجماعي أونلاين تُحسب بعد لحظة (يُفحص في results.mjs)
       if (!forced && cfg.aiMode === 'online' && cfg.multiPlayers) await new Promise(res => setTimeout(res, 0));
       const R = computeMatchResult(cfg, scores || {}, { exitInfo, loserPlayer: loser });
-      globalThis.__onEnd({ kind: 'end', forced: !!forced, exitInfo: exitInfo || null, title: (opts && opts.title) || null,
+      globalThis.__onEnd({ kind: 'end', forced: !!forced, exitInfo: exitInfo || null, title: (opts && opts.title) || null, played: opts ? opts.played : undefined, loseCoins: (opts && opts.loseCoins) || null,
         myRank: R.myRank, myResult: R.myResult, ranking: rk(R) }); }
     export async function recordForfeit(cfg, scores) {
       const me = cfg ? cfg.onlinePlayerNum : null;
@@ -415,7 +417,7 @@ const STUBS = {
       const pend = opts && opts.pending ? { exitInfo: { [cfg.onlinePlayerNum]: 'x' } } : {};
       const R = computeMatchResult(cfg, scores || {}, pend);
       if (R.me == null) return null;
-      globalThis.__onEnd({ kind: 'elim', reason, silent: !!(opts && opts.silent), me: R.me, myRank: R.myRank, count: R.count, ranking: rk(R) });
+      globalThis.__onEnd({ kind: 'elim', reason, silent: !!(opts && opts.silent), idle: !!(opts && opts.idle), me: R.me, myRank: R.myRank, count: R.count, ranking: rk(R) });
       return { R, coins: Promise.resolve({ earned: 0, total: null }), recorded: Promise.resolve(null) }; }`,
   // 2أ (قرار 2): نهاية المشاهدة تكشف أدوات اللاعبين (شريط الأدوات — عرض فقط)
   'powersUI.js': `export const __inv = []; export function refreshInventory(cfg) { __inv.push(!!(cfg && cfg.spectator)); } export function initPowersUI() {}`,
@@ -778,21 +780,26 @@ class Client {
   // 2) الخادم يلاحظ الانقطاع لاحقاً (serverDetectMs) فينفّذ الأوامر للجميع.
   // 3) العودة (offlineMs): الاتصال يرجع ويُعاد تزامن مستمعيه مع حالة الخادم الحقيقية،
   //    وتكتمل قراءات get() المعلّقة.
-  drop({ offlineMs = 3000, serverDetectMs = 1500 } = {}) {
+  drop({ offlineMs = 3000, serverDetectMs = 1500, clientDetectMs = 0 } = {}) {
     this.event('act', `انقطاع شبكة (${offlineMs / 1000}ث، الخادم يلاحظ بعد ${serverDetectMs / 1000}ث)`);
     const ops = this.onDisc.slice(); this.onDisc = [];
     const srv = this.world.server;
     this.connected = false;
-    this.connL.forEach(L => { if (!L.dead) this.safe(() => L.cb(makeSnap('connected', false))); });
-    const shadow = new Server(this.world); shadow.root = clone(srv.root);
-    applyOps(shadow, ops);
-    for (const L of srv.valueL) {
-      if (L.dead || L.client !== this) continue;
-      const v = toRead(clone(shadow.getAt(L.path))); const ser = JSON.stringify(v);
-      if (ser === L.lastSer) continue;
-      L.lastSer = ser;
-      clock.setTimeout(() => { if (!L.dead) this.safe(() => L.cb(makeSnap(L.key, v))); }, 1);
-    }
+    // clientDetectMs: الصفحة لا تعرف أنها انقطعت إلا بعده (شبكة ماتت بصمت) — كتاباتها معلّقة وتظنّ نفسها متصلة
+    const tell = () => {
+      if (this.connected || this.dead) return;
+      this.connL.forEach(L => { if (!L.dead) this.safe(() => L.cb(makeSnap('connected', false))); });
+      const shadow = new Server(this.world); shadow.root = clone(srv.root);
+      applyOps(shadow, ops);
+      for (const L of srv.valueL) {
+        if (L.dead || L.client !== this) continue;
+        const v = toRead(clone(shadow.getAt(L.path))); const ser = JSON.stringify(v);
+        if (ser === L.lastSer) continue;
+        L.lastSer = ser;
+        clock.setTimeout(() => { if (!L.dead) this.safe(() => L.cb(makeSnap(L.key, v))); }, 1);
+      }
+    };
+    if (clientDetectMs) clock.setTimeout(tell, clientDetectMs); else tell();
     clock.setTimeout(() => { applyOps(srv, ops); srv.notify(); }, serverDetectMs);
     clock.setTimeout(() => {
       if (this.dead) return;

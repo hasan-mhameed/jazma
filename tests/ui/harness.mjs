@@ -76,6 +76,9 @@ export function boot({ stubs = {}, firebase = false, polyfills = false, users = 
     const abs = path.join(PROJECT, rel);
     const src = fs.readFileSync(abs, 'utf8');
     const m = new vm.SourceTextModule(src, { context: ctx, identifier: rel,
+      // import() داخل الكود (دليل اللعبة يُحمَّل عند فتحه)
+      importModuleDynamically: async (spec) => { const key = path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec.split('?')[0])), d = get(key, null, stubs[key]);
+        if (d.status === 'unlinked') await d.link(linker); if (d.status === 'linked') await d.evaluate(); return d; },
       initializeImportMeta(metaObj) { metaObj.url = 'https://hasan-mhameed.github.io/jazma/' + rel + (rel === 'js/main.js' ? '?v=test' : ''); } });
     meta.set(m, { rel, imports: importsOf(src) });
     return m;

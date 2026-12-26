@@ -2,19 +2,20 @@
 // النهايات: اكتمال اللوحة، نفاد بنك الوقت، انسحاب/انقطاع الخصوم (نافذة النتيجة + التسجيل)،
 // والانسحاب بالزر (تسجيل الخسارة فقط — recordForfeit)، والخروج من مباراة جماعية جارية
 // (نفاد الوقت أو الانقطاع بلا عودة — recordElimination، v35.7).
-import { audioManager } from "../audio/audioManager.js?v=1798303993";
+import { audioManager } from "../audio/audioManager.js?v=1798320575";
 import { updateAIStats, updateLocalStats, updateOnlineStats,
-         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1798303993";
-import { saveMatch } from "../history.js?v=1798303993";
-import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1798303993";
-import { showNewAchievements } from "./achievementsUI.js?v=1798303993";
-import { calcXP, addXP } from "../xp.js?v=1798303993";
-import { showXPGain } from "./xpUI.js?v=1798303993";
-import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1798303993";
-import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1798303993";
-import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS } from "../core/matchResult.js?v=1798303993";
-import { esc } from "./safeText.js?v=1798303993";
-import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1798303993";
+         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1798320575";
+import { saveMatch } from "../history.js?v=1798320575";
+import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1798320575";
+import { showNewAchievements } from "./achievementsUI.js?v=1798320575";
+import { calcXP, addXP } from "../xp.js?v=1798320575";
+import { showXPGain } from "./xpUI.js?v=1798320575";
+import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1798320575";
+import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1798320575";
+import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS, playedFraction } from "../core/matchResult.js?v=1798320575";
+import { state } from "../core/state.js?v=1798320575";
+import { esc } from "./safeText.js?v=1798320575";
+import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1798320575";
 
 export let _matchStartTime = Date.now();
 // مرة واحدة لكل مباراة: نهايتان متزامنتان (مثلاً آخر حركة + خروج خصم) لا تسجّلان مرتين
@@ -32,6 +33,12 @@ export function resetMatchTimer() {
   _matchSeq++;
 }
 
+// 3.7: كم لُعب من لوحة المباراة الآن (0 إلى 1). نهاية قبل اكتمال اللوحة تعطي خبرتها بهذه النسبة. تُؤخذ لحظة النهاية:
+// نهايتان تعرضان النافذة بعد 800ms، ومن يخرج خلالها يصفّر خطوط اللوحة (مراجعة التصميم م1)
+export function playedNow(cfg) {
+  return playedFraction(state.lines ? state.lines.size : 0, cfg && cfg.rows, cfg && cfg.cols);
+}
+
 // مساعد يحسب من history 1v1
 function fromHistory(h) {
   if (!h || typeof h !== 'object') return { w: 0, l: 0, d: 0 };
@@ -45,7 +52,7 @@ function fromHistory(h) {
 
 // ── تسجيل نتيجتي: إحصائيات، سجل المباريات، السلسلة، الإنجازات، الخبرة ──
 // لصاحب الجهاز فقط (المشاهد بلا مقعد ليس طرفاً)، ومرة واحدة لكل مباراة.
-// يرجع (وعداً ببيانات) مربع "إحصائياتك" أو null.
+// يرجع وعداً بـ{ headToHead: بيانات مربع "إحصائياتك" أو null، xp: { gained, played } أو null }، أو null (لا تسجيل).
 function recordMyResult(cfg, R, scores, opts = {}) {
   if (!currentUser || R.me == null) return Promise.resolve(null);
   if (!_recordPromise) {
@@ -64,7 +71,7 @@ function recordMyResult(cfg, R, scores, opts = {}) {
 const asksStillMine = (cfg) => !!(cfg && cfg.aiMode === 'online' && typeof cfg._stillMine === 'function');
 const stillMine = (cfg) => Promise.resolve(cfg._stillMine()).catch(() => true);
 
-async function doRecord(cfg, R, scores, { silent = false, startedAt, daily }) {
+async function doRecord(cfg, R, scores, { silent = false, startedAt, daily, played = 1 }) {
   if (asksStillMine(cfg) && !(await stillMine(cfg))) return null;
   const myResult = R.myResult;   // 'win' | 'loss' | 'draw' — لمقعدي أنا
   let headToHead = null;          // { myW, myL, myD, label } أو { isMulti, rank, ... }
@@ -212,6 +219,7 @@ async function doRecord(cfg, R, scores, { silent = false, startedAt, daily }) {
   // ── XP ────────────────────────────────────────────────────
   // 3.3ج-4 (مراجعة): الخبرة معاملة — انقطاعٌ أثناءها يلغيها برفض (الحزمة لا تعيد معاملة أُرسلت) — فلا يُسقط مربع
   // "أنت vs" ونافذة النهاية (قد تكون حُسبت أو لا؛ لا إعادة: قد تُحسب مرتين)
+  let xp = null;   // لسطر الخبرة في النافذة
   if (daily) {
     // التحدي اليومي يتولى الـ XP بنفسه
     try {
@@ -230,15 +238,21 @@ async function doRecord(cfg, R, scores, { silent = false, startedAt, daily }) {
       gridSize:     cfg.rows,
       rank:         R.category === 'multi' ? R.myRank : 1,
       players:      R.count,
+      // 3.7: الجماعي — الأخير 0 (كما يعدّه سجل المباريات)، ومن خرج منها 0؛ وما انتهت قبل اكتمال لوحتها فبقدر ما لُعب منها
+      last:         R.category === 'multi' && multiHistoryResult(R) === 'loss',
+      exited:       !!R.exited[R.me],
+      played,
     };
     let xpResult = null;
-    try { xpResult = await addXP(calcXP(xpData)); } catch (e) { console.warn("recordMyResult: xp", e); }
+    const earned = calcXP(xpData);
+    try { xpResult = await addXP(earned); } catch (e) { console.warn("recordMyResult: xp", e); }
+    if (earned <= 0 || xpResult) xp = { gained: earned > 0 ? xpResult.gained : 0, played };
     if (xpResult && !silent) {
       const delay = newAchievements.length > 0 ? 2500 : 800;
       setTimeout(() => showXPGain(xpResult), delay);
     }
   }
-  return headToHead;
+  return { headToHead, xp };
 }
 
 // لقطة من الإعدادات: المغادرة تصفّرها بعد لحظات، والتسجيل يمرّ بعدة رحلات شبكة
@@ -269,13 +283,14 @@ export async function recordForfeit(cfg, scores) {
 // النتيجة تُسجَّل لحظة الخروج لا في نهاية المباراة: إغلاق الصفحة بعدها لا يُسقط الخسارة،
 // والمركز يثبت بترتيب الخروج. العملات حسب السبب:
 //   نفاد الوقت قاعدة لعب عادية → عملات المباراة محفوظة (تُثبَّت الآن، كالثنائي)؛
+//   إلا من وقف بلا لعب حتى نفد وقته (idle — 3.7): كالانسحاب → بلا عملات المباراة؛
 //   الانقطاع بلا عودة خلال المهلة يُعامَل كالانسحاب → بلا عملات المباراة
 //   (المهلة هي فرصة العودة؛ وإلا صار قطع الشبكة أربح من الانسحاب لمن يخسر).
 // النهاية اللاحقة (آخر الباقين أو اكتمال اللوحة) تعرض النتيجة النهائية بلا تسجيل ثانٍ.
 // cfg يحمل عادةً قائمة اللاعبين التي فيها خروجي (active:false + outAt، كما أكّدها الخادم).
 // pending: خروجي لم يصل من الخادم بعد (نفد وقتي وأغادر قبل تأكيده) — يُعدّ خروج "الآن".
 // silent: التسجيل لحظة المغادرة بزر الخروج — بلا إشعارات خبرة وإنجازات فوق القائمة (كالانسحاب)
-export function recordElimination(cfg, scores, reason, { pending = false, silent = false } = {}) {
+export function recordElimination(cfg, scores, reason, { pending = false, silent = false, idle = false } = {}) {
   const snap = snapshotCfg(cfg);
   const sc = { ...(scores || {}) };
   const me = getMyNum(snap);
@@ -285,7 +300,7 @@ export function recordElimination(cfg, scores, reason, { pending = false, silent
   // (سبب غير معروف — أخرجني جهاز بنسخة أقدم لا تكتب السبب: لا نعاقب بلا دليل)
   // lost: عملات جواهر المباراة التي ضاعت (تُعرض بالرقم على البطاقة — شفافية كالألعاب العالمية)
   let lost = 0;
-  if (reason === "dropped" || reason === "left") { lost = _coinsPromise ? 0 : (getMatchCoins() || 0); _forfeited = true; }
+  if (reason === "dropped" || reason === "left" || (reason === "time" && idle)) { lost = _coinsPromise ? 0 : (getMatchCoins() || 0); _forfeited = true; }
   const coins = commitCoinsOnce(snap);
   const recorded = recordMyResult(snap, R, sc, { silent });
   return { R, coins, recorded, lost };
@@ -301,8 +316,21 @@ function commitCoinsOnce(cfg = null) {
   return _coinsPromise;
 }
 
+// سطر ملاحظة تحت الترتيب في نافذة النتيجة (خبرة ناقصة، عملات ضاعت أو رُبحت) — note-row: بلا ميدالية (css: كانت 🥉 تظهر
+// على السطر الثالث أياً كان)، وألوان داكنة لأن خلفية الصندوق بيضاء
+function addNoteRow(box, cls, color, bg, border, text) {
+  const row = document.createElement("div");
+  row.className = `note-row ${cls}`;
+  row.style.cssText = `margin-top:12px;padding:10px;border-radius:10px;background:${bg};border:1px solid ${border};color:${color};font-weight:700;font-size:0.98rem;text-align:center;`;
+  row.textContent = text;
+  box.appendChild(row);
+}
+
 // opts.title: عنوان النافذة لنهايات الخروج ("🏆 فزت! انسحب فلان") بدل "فلان فاز"
 // opts.displayIf: شرط العرض بعد التسجيل (لو غادر اللاعب قبل ظهور النافذة: تسجيل وعملات بلا عرض)
+// opts.played: كم لُعب من اللوحة لحظة النهاية (playedNow) — لنهاية إجبارية يتأخر عرضها؛ غيابها: يُحسب الآن
+// opts.loseCoins: "dropped" (انقطعت ولم أعد — قاعدة 2026-09-26، كانت مطبّقة في الجماعي وحده) | "idle" (وقفت بلا لعب حتى
+//   نفد وقتي — 3.7): عملات جواهر المباراة تضيع كالانسحاب، والنافذة تقول كم ضاع ولماذا
 // v39.1: نصّ زر نافذة النتيجة الأصلي (من الصفحة، قبل أي تغيير)
 const PLAY_AGAIN_DEFAULT = (typeof document !== "undefined" && document.getElementById("play-again")?.textContent) || "Play Again";
 export async function endGame(cfg, scores, forced = false, loserPlayer = null, exitInfo = null, opts = {}) {
@@ -310,6 +338,11 @@ export async function endGame(cfg, scores, forced = false, loserPlayer = null, e
   const filled = Object.values(scores).reduce((a, b) => (+a||0) + (+b||0), 0);
   // النهاية الطبيعية تتطلب اكتمال اللوحة؛ الإجبارية (نفاد بنك الوقت/خروج الخصوم) تتخطّاه
   if (!forced && filled < totalSquares) return;
+  // 3.7: قبل أي انتظار (مغادرة سريعة تصفّر اللوحة والعملات). اللوحة المكتملة = 1 دائماً، لا من عدّ الخطوط
+  const played = !forced ? 1 : typeof opts?.played === "number" ? opts.played : playedNow(cfg);
+  const loseCoins = opts?.loseCoins || null;
+  const lostCoins = loseCoins && !_coinsPromise ? (getMatchCoins() || 0) : 0;
+  if (loseCoins && !_coinsPromise) _forfeited = true;   // الآن لا بعد الانتظار: مباراة جديدة تصفّره (resetMatchTimer)
   // 3.6ب (مراجعة H1): صفحة فقدت الحساب لا تعرض نهاية مباراة نُقلت منها ولا تسجّلها
   if (asksStillMine(cfg) && !(await stillMine(cfg))) return;
 
@@ -355,7 +388,8 @@ export async function endGame(cfg, scores, forced = false, loserPlayer = null, e
   // تُصفَّر عملات المباراة وحارسها، فتضيع عملات هذه وتلتقط تلك التثبيت (مراجعة v35.6)
   const seq   = _matchSeq;
   const coins = commitCoinsOnce(cfg);
-  const headToHead = await recordMyResult(cfg, R, scores);
+  const rec = await recordMyResult(cfg, R, scores, { played });
+  const headToHead = rec ? rec.headToHead : null;
 
   // بدأت مباراة جديدة أثناء التسجيل: لا نعرض نتيجة القديمة فوقها
   if (seq !== _matchSeq) return;
@@ -393,13 +427,24 @@ export async function endGame(cfg, scores, forced = false, loserPlayer = null, e
       winnerDetails.appendChild(row);
     });
 
+    // ⭐ 3.7: خبرة مباراة انتهت قبل اكتمال لوحتها — لماذا هي أقل من المعتاد (الكاملة يقولها إشعار الخبرة وحده كما كان)
+    if (rec && rec.xp && played < 1 && (R.myResult === "win" || R.myResult === "draw")) {
+      const pct = Math.round(played * 100), g = rec.xp.gained;
+      addNoteRow(winnerDetails, "xp-row", "#6d28d9", "rgba(167,139,250,0.12)", "rgba(167,139,250,0.3)",
+        g > 0 ? `⭐ +${g} خبرة (لُعب ${pct}% من اللوحة)`
+              : played > 0 ? `⭐ بلا خبرة — لُعب ${pct}% من اللوحة فقط` : "⭐ بلا خبرة — انتهت قبل أن تُلعب");
+    }
+    // 💎 3.7: عملات ضاعت (انقطعت ولم تعد، أو وقفت بلا لعب)
+    if (lostCoins > 0 && R.me != null) {
+      addNoteRow(winnerDetails, "lost-row", "#b91c1c", "rgba(248,113,113,0.12)", "rgba(248,113,113,0.3)",
+        `💎 ضاعت ${lostCoins} عملة من جواهر هذه المباراة — ` + (loseCoins === "idle"
+          ? "الوقوف بلا لعب حتى نفاد الوقت يُحسب انسحاباً" : "الانقطاع بلا عودة يُحسب انسحاباً"));
+    }
+
     // 💎 العملات المكتسبة (أُضيفت مرة واحدة — سطرها يُعاد رسمه لو أُعيد عرض النافذة)
     coins.then(({ earned, total }) => {
       if (earned > 0) {
-        const coinRow = document.createElement("div");
-        coinRow.style.cssText = "margin-top:12px;padding:10px;border-radius:10px;background:rgba(251,191,36,0.12);border:1px solid rgba(251,191,36,0.3);color:#fcd34d;font-weight:700;font-size:1.05rem;text-align:center;";
-        coinRow.textContent = `💎 ربحت ${earned} عملة!`;
-        winnerDetails.appendChild(coinRow);
+        addNoteRow(winnerDetails, "coin-row", "#b45309", "rgba(251,191,36,0.15)", "rgba(245,158,11,0.45)", `💎 ربحت ${earned} عملة!`);
       }
       // تحديث الشارة في navbar
       const el = document.getElementById('coins-count');

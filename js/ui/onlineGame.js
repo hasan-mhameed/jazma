@@ -1,19 +1,19 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1798303993";
-import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798303993";
-import { updateScoreboard } from "./scoreboard.js?v=1798303993";
-import { config } from "../config/config.js?v=1798303993";
-import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798303993";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798303993";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1798303993";
-import { state } from "../core/state.js?v=1798303993";
-import { getCurrentUser } from "../auth.js?v=1798303993";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798303993";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1798303993";
-import { renderTurnText } from "./turnManager.js?v=1798303993";
-import { esc } from "./safeText.js?v=1798303993";
-import { refreshInventory } from "./powersUI.js?v=1798303993";
+import { audioManager } from "../audio/audioManager.js?v=1798320575";
+import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798320575";
+import { updateScoreboard } from "./scoreboard.js?v=1798320575";
+import { config } from "../config/config.js?v=1798320575";
+import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798320575";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798320575";
+import { setBank, applyClockState, stopTurnTimer, wasIdle } from "./turnTimer.js?v=1798320575";
+import { state } from "../core/state.js?v=1798320575";
+import { getCurrentUser } from "../auth.js?v=1798320575";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798320575";
+import { endGame, recordForfeit, recordElimination, playedNow } from "./gameEnd.js?v=1798320575";
+import { renderTurnText } from "./turnManager.js?v=1798320575";
+import { esc } from "./safeText.js?v=1798320575";
+import { refreshInventory } from "./powersUI.js?v=1798320575";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
                                  // 2ب: "بدأت — تشاهدها؟" (المحاكي يمرّر جوابه)
@@ -2279,8 +2279,9 @@ function handleMultiPlayerLeft(players, onlineTurnInd) {
     const was = Object.values(prev).find(q => q.num === p.num);
     if (was && was.active !== false && p.active === false) {
       if (p.num === me) myExit = p;
-      // نفاد الوقت أعلنه عدّاد البنك لحظة حدوثه عند الجميع (main.js) — لا توست ثانٍ
-      else if (p.outReason !== "time") showLeaveToast(exitToastText(p));
+      // v41.0 (3.4): كل خروج يُعلن من هنا — كما اعتمده الخادم. (نفاد الوقت كان يعلنه عدّاد كل جهاز لحظة يراه، فيعلن خسارة
+      // لاعب انقطع للتوّ وله مهلة عودة)
+      else showLeaveToast(exitToastText(p));
     }
   });
   // نحدّث حالة اللاعبين النشطين (المنسحب active:false)
@@ -2309,12 +2310,8 @@ function handleMultiPlayerLeft(players, onlineTurnInd) {
     const me = config.onlinePlayerNum;
     const iAmActive = Object.values(players || {}).some(p => p.num === me && p.active !== false);
     if (iAmActive) {
-      // نراعي العدد ونذكر الاسم عند خصم واحد (أوضح وأدفأ)
-      const others = Object.values(players || {}).filter(p => p && p.num !== me);
-      const goneName = others.length === 1 ? (others[0].name || "") : "";
-      finishMatchByExit(others.length <= 1
-        ? (goneName ? `🏆 فزت بالمباراة! انسحب ${goneName}` : "🏆 فزت بالمباراة! انسحب خصمك")
-        : "🏆 فزت بالمباراة! انسحب جميع خصومك");
+      // نراعي العدد ونذكر الاسم والسبب عند خصم واحد (أوضح وأدفأ)
+      finishMatchByExit(lastStandingTitle(Object.values(players || {}).filter(p => p && p.num !== me)));
     } else {
       // أنا خارج (نفد وقتي أو انقطعت ثم عدت): المباراة انتهت — نتيجتي سُجّلت لحظة خروجي،
       // والنافذة تعرض الترتيب النهائي
@@ -2324,6 +2321,73 @@ function handleMultiPlayerLeft(players, onlineTurnInd) {
   // خرجتُ والمباراة مستمرة للباقين: بطاقة واضحة (مركزي + خياران) بدل توست عابر
   if (myRecord && !state.gameFinished && !_leavingMatch) showOutCard(myRecord);
   // (تخطّي أدوار المنسحب يُدار في منطق الدور)
+}
+
+// عنوان آخر الباقين — بسبب خروج خصومه (v41.0: كان "انسحب" ولو نفد وقته أو انقطع)
+function lastStandingTitle(others) {
+  if (others.length > 1) return others.every(p => p.outReason !== "time" && p.outReason !== "dropped")
+    ? "🏆 فزت بالمباراة! انسحب جميع خصومك" : "🏆 فزت بالمباراة! خرج جميع خصومك";
+  const p = others[0] || {}, n = p.name || "خصمك";
+  return p.outReason === "time"    ? `🏆 فزت بالمباراة! نفد وقت ${n}`
+       : p.outReason === "dropped" ? `🏆 فزت بالمباراة! انقطع ${n} ولم يعد`
+       :                             `🏆 فزت بالمباراة! انسحب ${n}`;
+}
+
+// ── 🏦 الجماعي: نفد بنك المقعد p كما رآه عدّاد هذه الصفحة (main.js) — v41.0 (3.4) ──
+// لا شيء يُعلن ولا يُنقل الدور قبل أن يعتمد الخادم خروجه. لاعب انقطع وفي بنكه ثوانٍ: عدّاد كل جهاز يصل الصفر قبل أن يُكتشف
+// غيابه (9 ثوانٍ)، فكان الباقون يعلنون خسارته وينقلون دوره ويصفّرون بنكه — والقواعد ترفض إخراجه — فيعود خلال مهلته ليخسر في
+// دوره التالي فوراً. وصفحته هو كانت تُخرجه من المباراة بنفسها حين تعود الشبكة.
+// nextAfter(): الدور بعده بين النشطين | showTurn(n): الدور n على هذه الشاشة
+const _emptyBusy = new Set();
+export async function multiBankEmpty(p, { nextAfter, showTurn }) {
+  const code = onlineManager.roomCode, me = config.onlinePlayerNum;
+  if (!code || config.spectator || _emptyBusy.has(p)) return;
+  _emptyBusy.add(p);
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  // ما زالت المباراة نفسها جارية والمقعد فيها؟
+  const live = () => onlineManager.roomCode === code && !state.gameFinished && !onlineManager.isDormant()
+    && Object.values(config.multiPlayers || {}).some(q => q && q.num === p && q.active !== false);
+  try {
+    if (p === me) {
+      // أنا: الدور ينتقل على شاشتي فوراً، وزر الخروج هادئ من الآن (v35.7) — والكتابة حين يصل نبضي بعد النفاد (3 ثوانٍ على
+      // الأكثر): تخطٍّ + بنكي صفر + الساعة في كتابة واحدة ثم خروجي (القواعد لا تقبل حركة من مقعد خرج — 3.6أ).
+      // غادرتُ بزر الخروج أثناءها: فوراً بلا انتظار النبض
+      const passTo = () => { const n = nextAfter(); return n && n !== p ? n : null; };
+      if (passTo()) showTurn(passTo());
+      let settle; const confirmed = new Promise(r => { settle = r; });
+      noteMyExitPending("time", confirmed);
+      let out = null;
+      while (!out && live() && onlineManager.bankState(p) === "expired") {
+        if (onlineManager.isOnline() !== false && (_leavingMatch || onlineManager.seatHereAfterEmpty(p))) out = await onlineManager.timeOutSelfMulti(passTo());
+        if (!out) await wait(400);
+      }
+      settle(out);
+      // لم أخرج: انقطعتُ قبل النفاد فأوقف الخادم ساعتي، وعدتُ خلال مهلتي — الدور ما زال لي
+      if (!out && live() && !_myExitRecorded) {
+        _pendingExit = null;
+        const t = onlineManager.clockTurn();
+        if (t) showTurn(t);
+      }
+      return;
+    }
+    // غيري: يُخرج نفسه (أعلاه). لم يفعل خلال 4 ثوانٍ وكان حاضراً لحظة النفاد (صفحة متجمّدة): نُخرجه، ثم ننقل دوره إن اعتُمد خروجه
+    await wait(4000);
+    while (live() && onlineManager.bankState(p) === "expired") {
+      if (onlineManager.isOnline() !== false && onlineManager.seatHereAfterEmpty(p)) {
+        const players = await onlineManager.markPlayerInactiveByNum(p);
+        if (players) {
+          const next = nextAfter();
+          if (onlineManager.roomCode === code && !state.gameFinished && onlineManager.clockTurn() === p && next && next !== p) {
+            showTurn(next);
+            onlineManager.pushTurnSkip(next);        // إبلاغ الجميع بنقل الدور
+            onlineManager.pushClock(p, 0, next);     // وبنك النافد صفر وبدء دور التالي
+          }
+          return;
+        }
+      }
+      await wait(1500);
+    }
+  } finally { _emptyBusy.delete(p); }
 }
 
 // ── 🚪 خروجي من مباراة جماعية جارية (v35.7) ──────────────────────
@@ -2343,6 +2407,9 @@ function myPlayerIn(players) {
 export function noteMyExitPending(reason, promise = null) {
   if (!_myExitRecorded) _pendingExit = { reason, promise: Promise.resolve(promise).catch(() => null) };
 }
+
+// 3.7: نفد وقتي وأنا واقف بلا لعب (60 ثانية فأكثر) — كالمنسحب: جواهر المباراة تضيع
+function idleOut(reason) { return reason === "time" && wasIdle(); }
 
 // لقطة من الإعدادات لتسجيل مؤجَّل: المغادرة تصفّرها بعد لحظات
 function snapshotConfig() {
@@ -2391,7 +2458,7 @@ function recordMyExit(p, { silent = false } = {}) {
   try { onlineManager.disarmMyDisconnectMark(); } catch {}
   const reason = p.outReason || "unknown";
   let rec = null;
-  try { rec = recordElimination(config, state.scores, reason, { silent }); }
+  try { rec = recordElimination(config, state.scores, reason, { silent, idle: idleOut(reason) }); }
   catch (e) { console.error("recordElimination", e); }
   return { ...(rec || {}), reason };
 }
@@ -2436,6 +2503,9 @@ function showOutCard(rec) {
   sub.textContent = R && R.myRank ? `سُجّلت نتيجتك: المركز ${R.myRank} من ${R.count}` : "سُجّلت نتيجتك";
   const note = document.createElement("p");
   note.style.cssText = "font-size:0.9rem;margin:0 0 16px;color:#94a3b8;min-height:1em;";
+  if (reason === "time" && rec.lost > 0) {
+    note.textContent = `💎 ضاعت ${rec.lost} عملة من جواهر هذه المباراة — الوقوف بلا لعب حتى نفاد الوقت يُحسب انسحاباً`;
+  }
   if (reason === "dropped") {
     note.textContent = rec.lost > 0
       ? `💎 ضاعت ${rec.lost} عملة من جواهر هذه المباراة — الخروج بالانقطاع بلا عودة يُحسب انسحاباً`
@@ -2474,7 +2544,7 @@ function showOutCard(rec) {
 // exitInfo: من خرج وكيف ({ رقم: "انسحب" | "انقطع" }) — في الجماعي يُستنتج من active:false
 // لقطة فورية للإعدادات والنقاط: لو ضغط اللاعب "خروج" قبل ظهور النافذة تصفّرها main.js،
 // فيُسجَّل ما حدث فعلاً، ولا تظهر النافذة فوق القائمة (displayIf).
-function finishMatchByExit(title, exitInfo = null) {
+function finishMatchByExit(title, exitInfo = null, extra = {}) {
   state.gameFinished = true;             // لا حركات ولا أدوار بعدها (ويمنع معالجة ثانية)
   try { onlineManager.stopAgeRenewal(); } catch {}
   try { stopDuoLive(); onlineManager.stopMatchLive(); } catch {}   // 3.6أ: لا نبض ولا أحكام غياب بعد النهاية
@@ -2483,7 +2553,7 @@ function finishMatchByExit(title, exitInfo = null) {
   hideOutCard();                         // نافذة النتيجة النهائية تحلّ محلّ بطاقة الخروج
   const cfg = snapshotConfig();
   const scores = { ...(state.scores || {}) };
-  Promise.resolve(endGame(cfg, scores, true, null, exitInfo, { title, displayIf: () => config.online === true }))
+  Promise.resolve(endGame(cfg, scores, true, null, exitInfo, { title, played: playedNow(cfg), ...extra, displayIf: () => config.online === true }))
     .catch(e => console.error("endGame", e));
 }
 
@@ -2610,7 +2680,9 @@ function handleDuoResult(res) {
     try { stopTurnTimer(); } catch {}
     showLeaveToast(loser === me ? "⏳ نفد وقتك — خسرت المباراة!" : `⏳ نفد وقت ${name || "خصمك"} — فزت!`);
     const cfg = snapshotConfig(), scores = { ...(state.scores || {}) };
-    setTimeout(() => { Promise.resolve(endGame(cfg, scores, true, loser, null, { displayIf: () => config.online === true })).catch(e => console.error("endGame", e)); }, 800);
+    // 3.7: اللقطة الآن (النافذة بعد 800ms — ومن يخرج خلالها يصفّر اللوحة)
+    const played = playedNow(cfg), loseCoins = loser === me && wasIdle() ? "idle" : null;
+    setTimeout(() => { Promise.resolve(endGame(cfg, scores, true, loser, null, { played, loseCoins, displayIf: () => config.online === true })).catch(e => console.error("endGame", e)); }, 800);
     return;
   }
   if (res.reason === "resign") {
@@ -2619,7 +2691,8 @@ function handleDuoResult(res) {
   }
   if (res.reason === "absence" || res.reason === "declare") {
     if (loser === opp) finishMatchByExit(name ? `🏆 فزت! انقطع اتصال ${name} ولم يعد` : "🏆 فزت! انقطع اتصال خصمك ولم يعد", { [opp]: "انقطع" });
-    else if (loser === me) finishMatchByExit("😔 انقطع اتصالك ولم تعد خلال المهلة — خسرت المباراة", { [me]: "انقطع" });
+    // (قاعدة 2026-09-26: الانقطاع بلا عودة كالانسحاب — عملات المباراة تضيع. كانت مطبّقة في الجماعي وحده: قطع الشبكة كان أربح من الانسحاب)
+    else if (loser === me) finishMatchByExit("😔 انقطع اتصالك ولم تعد خلال المهلة — خسرت المباراة", { [me]: "انقطع" }, { loseCoins: "dropped" });
   }
 }
 
@@ -2645,7 +2718,7 @@ export async function leaveOnlineMatch() {
     if (!_myExitRecorded) {            // (قد يصل التأكيد أثناء الانتظار فيُسجَّل من هناك)
       _pendingExit = null; _myExitRecorded = true;
       if (players) cfg.multiPlayers = asLatestExit(players, cfg.onlinePlayerNum);
-      try { recordElimination(cfg, scores, reason, { pending: !players, silent: true }); }
+      try { recordElimination(cfg, scores, reason, { pending: !players, silent: true, idle: idleOut(reason) }); }
       catch (e) { console.error("recordElimination", e); }
     }
   }
@@ -2670,7 +2743,7 @@ export async function leaveOnlineMatch() {
       // كنتُ خارجاً قبل أن يصل انسحابي (أُخرجت بعد مهلة الانقطاع، أو نفد وقتي): النتيجة كما اعتمدها الخادم
       _myExitRecorded = true;
       cfg.multiPlayers = w.players;
-      try { recordElimination(cfg, scores, mineThere.outReason || "unknown", { silent: true }); }
+      try { recordElimination(cfg, scores, mineThere.outReason || "unknown", { silent: true, idle: idleOut(mineThere.outReason) }); }
       catch (e) { console.error("recordElimination", e); }
     } else {
       // لم يُحسم بعد (بلا شبكة): مركزي من رؤيتي الآن وخروجي "الآن" — ومهمة الانسحاب تكمل وحدها

@@ -1,9 +1,9 @@
 // 📄 ui/xpUI.js
 // شريط XP في user-bar + popup ترقية المستوى
 
-import { getXP, getLevelFromXP, LEVELS } from "../xp.js?v=1798303993";
-import { getCurrentUser } from "../auth.js?v=1798303993";
-import { esc } from "./safeText.js?v=1798303993";
+import { getXP, getLevelFromXP, LEVELS, XP_RULES } from "../xp.js?v=1798320575";
+import { getCurrentUser } from "../auth.js?v=1798320575";
+import { esc } from "./safeText.js?v=1798320575";
 
 // ── تحديث شريط XP ─────────────────────────────────────────────────
 export async function refreshXPBar() {
@@ -85,48 +85,32 @@ export function initXPUI() {
 }
 
 // ── جدول XP ──────────────────────────────────────────────────────
+// الأرقام من XP_RULES (xp.js) — ما يعد به الجدول هو ما تعطيه اللعبة (كان يعد في الجماعي بما لا تعطيه — v41.0)
 function renderXPGuide(container) {
+  const W = XP_RULES.win, D = XP_RULES.draw, M = XP_RULES.multi;
+  const row = (name, n) => `<div class="xpg-row"><span>${esc(name)}</span><span class="xpg-val${n > 0 ? '' : ' xpg-zero'}">${n > 0 ? '+' : ''}${esc(n)} XP</span></div>`;
+  const section = (title, rows) => `
+    <div class="xpg-section">
+      <div class="xpg-title">${title}</div>
+      <div class="xpg-grid">${rows}</div>
+    </div>`;
   container.innerHTML = `
-    <div class="xpg-section">
-      <div class="xpg-title">🏆 فوز</div>
-      <div class="xpg-grid">
-        <div class="xpg-row"><span>🤖 AI سهل</span><span class="xpg-val">+10 XP</span></div>
-        <div class="xpg-row"><span>🤖 AI متوسط</span><span class="xpg-val">+20 XP</span></div>
-        <div class="xpg-row"><span>🤖 AI صعب</span><span class="xpg-val">+40 XP</span></div>
-        <div class="xpg-row"><span>🌐 أونلاين</span><span class="xpg-val">+25 XP</span></div>
-        <div class="xpg-row"><span>👥 محلي</span><span class="xpg-val">+15 XP</span></div>
-        <div class="xpg-row"><span>🎮 متعدد 🥇</span><span class="xpg-val">+30 XP</span></div>
-        <div class="xpg-row"><span>🎮 متعدد 🥈</span><span class="xpg-val">+20 XP</span></div>
-        <div class="xpg-row"><span>🎮 متعدد 🥉</span><span class="xpg-val">+10 XP</span></div>
-      </div>
-    </div>
-
-    <div class="xpg-section">
-      <div class="xpg-title">🤝 تعادل (نص الفوز)</div>
-      <div class="xpg-grid">
-        <div class="xpg-row"><span>🤖 AI سهل</span><span class="xpg-val">+5 XP</span></div>
-        <div class="xpg-row"><span>🤖 AI متوسط</span><span class="xpg-val">+10 XP</span></div>
-        <div class="xpg-row"><span>🤖 AI صعب</span><span class="xpg-val">+20 XP</span></div>
-        <div class="xpg-row"><span>🌐 أونلاين</span><span class="xpg-val">+12 XP</span></div>
-        <div class="xpg-row"><span>👥 محلي</span><span class="xpg-val">+7 XP</span></div>
-      </div>
-    </div>
-
-    <div class="xpg-section">
-      <div class="xpg-title">🗺️ bonus حجم اللوحة (فوز)</div>
-      <div class="xpg-grid">
-        <div class="xpg-row"><span>5×5</span><span class="xpg-val">+5 XP</span></div>
-        <div class="xpg-row"><span>6×6</span><span class="xpg-val">+10 XP</span></div>
-        <div class="xpg-row"><span>7×7</span><span class="xpg-val">+15 XP</span></div>
-      </div>
-    </div>
-
-    <div class="xpg-section">
-      <div class="xpg-title">💔 خسارة</div>
-      <div class="xpg-grid">
-        <div class="xpg-row"><span>أي وضع</span><span class="xpg-val xpg-zero">0 XP</span></div>
-      </div>
-    </div>
+    ${section('🏆 فوز',
+      row('🤖 AI سهل', W.easy) + row('🤖 AI متوسط', W.medium) + row('🤖 AI صعب', W.nightmare) + row('🌐 أونلاين (لاعبان)', W.online))}
+    ${section('👥 جماعي أونلاين (3 فأكثر)',
+      row('🥇 الأول', M[1]) + row('🥈 الثاني', M[2]) + row('🥉 الثالث', M[3]) + row('الأخير', 0)
+      + row('🤝 تعادل على المركز الأول', XP_RULES.multiDraw))}
+    ${section('🤝 تعادل',
+      row('🤖 AI سهل', D.easy) + row('🤖 AI متوسط', D.medium) + row('🤖 AI صعب', D.nightmare) + row('🌐 أونلاين (لاعبان)', D.online))}
+    ${section('🗺️ زيادة حجم اللوحة (للفائز، وللتعادل نصفها)',
+      Object.entries(XP_RULES.grid).map(([n, x]) => row(`${n}×${n}`, x)).join(''))}
+    ${section('📅 تحدي اليوم (زيادة على خبرة الكمبيوتر)',
+      row('فوز التحدي', XP_RULES.daily.win) + row('تعادل التحدي', XP_RULES.daily.draw) + row('خسارة التحدي', XP_RULES.daily.loss) + row('خرجت منه', 0))}
+    ${section('⏹️ انتهت قبل أن تكتمل اللوحة',
+      '<div class="xpg-note">انسحب خصمك أو انقطع أو نفد وقته: تأخذ من الخبرة بقدر ما لُعب من اللوحة (رُسم 40% من الخطوط = 40% من الخبرة).</div>')}
+    ${section('💔 بلا خبرة',
+      row('خسارة', 0) + row('🏠 مباراة محلية على جهاز واحد', 0))}
+    <button id="xpg-rules-btn" class="xpg-rules-btn">📜 كل قواعد المباراة</button>
 
     <div class="xpg-levels">
       <div class="xpg-title">🎖️ المستويات</div>
@@ -137,4 +121,8 @@ function renderXPGuide(container) {
           <span class="xpg-level-xp">${esc(l.xp.toLocaleString())} XP</span>
         </div>`).join('')}
     </div>`;
+  container.querySelector('#xpg-rules-btn')?.addEventListener('click', () => {
+    document.getElementById('xp-guide-modal')?.classList.add('hidden');
+    import('./guideUI.js?v=1798320575').then(m => m.openGuide('rules')).catch(() => {});
+  });
 }

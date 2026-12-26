@@ -73,7 +73,7 @@ export async function dailyLeaderboard() {
         { uid: 'q', name: QUOTES, myScore: 7, duration: `<b class="xss">9</b>` },
       ] },
     'js/ai/aiPlayer.js': { AIPlayer: class {} },
-    'js/xp.js': { addXP: async () => null, calcXP: () => 0 },
+    'js/xp.js': { addXP: async () => null, calcXP: () => 0, XP_RULES: { daily: {} } },
     'js/ui/xpUI.js': { showXPGain: noop },
     'js/auth.js': { getCurrentUser: () => ME },
   } });

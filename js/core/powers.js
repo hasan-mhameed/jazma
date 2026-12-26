@@ -2,6 +2,9 @@
 // منطق القدرات — مخزون لكل لاعب + تعريف القدرات
 // كل أداة لها: source ('board' تُجمع من اللوحة | 'shop' تُشترى بالجواهر)
 
+// كم ثانية تضيف/تقصّ أداتا الوقت (اللعب ودليل اللعبة من هنا)
+export const TIME_TOOL_SECONDS = 5;
+
 export const POWERS = {
   water: {
     icon: '🐟', name: 'سمكة',
@@ -11,7 +14,7 @@ export const POWERS = {
   },
   time_extend: {
     icon: '⏱️', name: 'تمديد الوقت',
-    desc: 'أضف 5 ثوانٍ لوقت دورك',
+    desc: `أضف ${TIME_TOOL_SECONDS} ثوانٍ لوقت دورك`,
     type: 'time_extend',
     source: 'shop',         // تُشترى بالجواهر
     cost: 5,                // السعر بالجواهر
@@ -20,7 +23,7 @@ export const POWERS = {
   },
   time_reduce: {
     icon: '⏬', name: 'تقصير وقت الخصم',
-    desc: 'قصّ 5 ثوانٍ من دور خصمك القادم',
+    desc: `قصّ ${TIME_TOOL_SECONDS} ثوانٍ من دور خصمك القادم`,
     type: 'time_reduce',
     source: 'shop',
     cost: 8,                // أغلى لأنها هجومية

@@ -1,20 +1,20 @@
 // 📄 boardRenderer.js — v18.0 (Living Board — clean architecture)
 // طبقات منظمة + ticker مركزي + نظام جاهز للعناصر الخاصة
 
-import { state }                              from "../core/state.js?v=1798303993";
-import { makeKey }                            from "../utils.js?v=1798303993";
-import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1798303993";
-import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1798303993";
-import { endGame }                            from "./gameEnd.js?v=1798303993";
-import { audioManager }                       from "../audio/audioManager.js?v=1798303993";
-import { checkSquaresAround }                 from "../core/logic.js?v=1798303993";
-import { onlineManager }                      from "../firebase.js?v=1798303993";
-import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1798303993";
-import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower } from "../core/powers.js?v=1798303993";
-import { refreshInventory } from "./powersUI.js?v=1798303993";
-import { maybeShowTutorial } from "./powerTutorial.js?v=1798303993";
-import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank } from "./turnTimer.js?v=1798303993";
-import { resetMatchCoins, addMatchCoins } from "../core/wallet.js?v=1798303993";
+import { state }                              from "../core/state.js?v=1798320575";
+import { makeKey }                            from "../utils.js?v=1798320575";
+import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1798320575";
+import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1798320575";
+import { endGame }                            from "./gameEnd.js?v=1798320575";
+import { audioManager }                       from "../audio/audioManager.js?v=1798320575";
+import { checkSquaresAround }                 from "../core/logic.js?v=1798320575";
+import { onlineManager }                      from "../firebase.js?v=1798320575";
+import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1798320575";
+import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798320575";
+import { refreshInventory } from "./powersUI.js?v=1798320575";
+import { maybeShowTutorial } from "./powerTutorial.js?v=1798320575";
+import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank, noteMyAct } from "./turnTimer.js?v=1798320575";
+import { resetMatchCoins, addMatchCoins, GEM_COINS } from "../core/wallet.js?v=1798320575";
 
 // ═══════════════════════════════════════════════════════
 //  الحالة العامة
@@ -433,6 +433,7 @@ export function handleEdgeClick(obj, cfg, isOpponentMove=false, forcedPlayer=nul
   if (cfg.spectator && !isOpponentMove) return;
   if (cfg.aiMode === 'online' && !isOpponentMove && !onlineManager.isMyTurn(state.currentPlayer)) return;
   if (obj.drawn || state.lines.has(obj.key)) return;
+  if (!isOpponentMove) noteMyAct();   // 3.7: لستُ واقفاً — العدّ من هذا الخط
 
   // في التعدد: صاحب الحركة يأتي صريحاً مع الحركة (لا نعتمد على currentPlayer المحلي)
   const player = (forcedPlayer != null) ? forcedPlayer : state.currentPlayer;
@@ -454,8 +455,8 @@ export function handleEdgeClick(obj, cfg, isOpponentMove=false, forcedPlayer=nul
     if (elType === 'gem') {
       // الجوهرة → عملات للاعب الحالي (فقط لو هو المستخدم في AI/أونلاين)
       if (isCoinEarner(cfg, player)) {
-        addMatchCoins(3);
-        if (!silent) flashMessage("💎 +3 عملات!");
+        addMatchCoins(GEM_COINS);
+        if (!silent) flashMessage(`💎 +${GEM_COINS} عملات!`);
       }
     } else if (elType) {
       // عناصر أخرى (سمكة) → قدرة في المخزون
@@ -893,7 +894,7 @@ export function activatePower(elementType, player, cfg) {
     const opponent = nextActivePlayer(player, cfg);
     if (getTimerMode() === 'bank') {
       // نمط البنك: قصّ فوري ودائم من بنك الخصم
-      const cutVal = cutBank(opponent, 5);
+      const cutVal = cutBank(opponent, TIME_TOOL_SECONDS);
       // الساعة المركزية: نكتب القيمة الجديدة في المرجع (يراها الجميع فوراً)
       if (cfg.aiMode === 'online') {
         const newVal = (typeof cutVal === 'number') ? cutVal : getBank(opponent);
@@ -901,10 +902,11 @@ export function activatePower(elementType, player, cfg) {
       }
     } else {
       // نمط الدور: علامة قصّ على دوره القادم
-      setEffect(opponent, 'time_cut', 5);
+      setEffect(opponent, 'time_cut', TIME_TOOL_SECONDS);
     }
     flashMessage('⏬ قصّيت وقت خصمك!');
   }
+  noteMyAct();   // 3.7: أداة استُعملت في دوري فعلٌ (سمكة والخط الإضافي مفعّل أصلاً: لم تُستعمل)
   refreshInventory(cfg);
 }
 

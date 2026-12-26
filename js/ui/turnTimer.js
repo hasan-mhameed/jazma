@@ -2,9 +2,9 @@
 // مؤقّت الدور — نمطان:
 //   perTurn: عدّاد ثابت لكل خطوة (15 ثانية)
 //   bank:    بنك وقت لكل لاعب (Chess Clock) — ينزل بدوره فقط، نفاده = خسارة
-import { audioManager } from "../audio/audioManager.js?v=1798303993";
-import { state } from "../core/state.js?v=1798303993";
-import { getEffect, clearEffect } from "../core/powers.js?v=1798303993";
+import { audioManager } from "../audio/audioManager.js?v=1798320575";
+import { state } from "../core/state.js?v=1798320575";
+import { getEffect, clearEffect } from "../core/powers.js?v=1798320575";
 
 // ألوان اللاعبين (تطابق ألوان اللوحة والبطاقات)
 const PLAYER_COLORS = ['#2dd4bf', '#fb923c', '#a78bfa', '#fcd34d'];
@@ -23,6 +23,7 @@ let _intervalId = null;
 let _onTimeout = null;        // perTurn: انتهى وقت الدور
 let _onBankEmpty = null;      // bank: نفد بنك لاعب (يخسر)
 let _lastTick = -1;
+let _emptySound = '';   // الدور الذي شُغّل له صوت النفاد
 let _lastWarnSec = -1;  // آخر ثانية شُغّل فيها صوت التنبيه (منع التكرار مع الفحص السريع)
 
 // تهيئة المؤقّت
@@ -32,6 +33,13 @@ export function initTurnTimer({ enabled, mode = 'perTurn', players = 2, bankSeco
   _onTimeout = onTimeout;
   _onBankEmpty = onBankEmpty;
   _banks = {};
+  // v41.0 (3.7): مباراة جديدة = مؤقّت جديد. وضع "الساعة المركزية" كان يبقى بعد مباراة أونلاين حتى تحديث الصفحة: عدّاد
+  // الـ15 ثانية ضد الكمبيوتر ينزل بأربعة أضعاف سرعته (نبضة كل 250ms)، والمحلية ببنك وقت تنتهي فوراً (تقرأ ساعة المباراة
+  // السابقة). launchGame يفعّله من جديد للأونلاين بعد هذه التهيئة (enableCentralClock)
+  if (_intervalId) { clearInterval(_intervalId); _intervalId = null; }
+  _clockMode = false; _clockState = null; _serverNowFn = null; _onClockTimeout = null;
+  _lastWarnSec = -1; _emptySound = '';
+  trackIdle(null);
   if (mode === 'bank') {
     for (let i = 1; i <= players; i++) _banks[i] = bankSeconds;
   }
@@ -70,10 +78,51 @@ export function enableCentralClock(serverNowFn, onTimeout) {
   if (_enabled && !_intervalId) _intervalId = setInterval(tick, tickInterval());
 }
 
+// ══ 3.7: الوقوف بلا لعب (أونلاين) ══
+// من نفد وقته ولم يفعل شيئاً — لا خط ولا أداة — في آخر 60 ثانية متواصلة وقف عمداً ليحفظ جواهره بدل أن ينسحب: تضيع كالمنسحب.
+// القياس: وقتي الباقي عند آخر فعل لي (_actLeft). نفد كلّه، فإن كان 60 أو أكثر فقد وقفتُ. لا يُقاس من بنك الساعة عند بداية
+// الدور: إكمال المربعات والسمكة لا يكتبان الساعة (فمن يلعب سلسلة طويلة ونفد وقته كان سيُعدّ واقفاً)، وفي الجماعي يُكتب بنكي
+// صفراً قبل أن يُسجَّل خروجي (مراجعة التصميم ع1 وع2)
+export const IDLE_SECONDS = 60;
+export const IDLE_WARN_SECONDS = 30;
+let _idleSeat = null;      // مقعدي (null: محلي، ضد الكمبيوتر، مشاهد)
+let _actLeft = null;       // وقتي الباقي عند آخر فعل لي
+let _onIdleWarn = null;    // تحذير قبل النفاد: (الثواني الباقية | null)
+let _idleWarned = false;
+export function trackIdle(seat, onWarn = null) {
+  if (_idleWarned) { _idleWarned = false; try { _onIdleWarn?.(null); } catch {} }
+  _idleSeat = Number.isInteger(seat) ? seat : null;
+  _actLeft = null;
+  _onIdleWarn = onWarn;
+}
+// فعلٌ منّي في دوري: خط (ولو أكمل مربعاً وبقي الدور لي) أو أداة — العدّ من جديد، والتحذير يختفي
+export function noteMyAct() {
+  if (_idleSeat == null || !_clockMode) return;
+  if (activePlayerForClock() === _idleSeat) _actLeft = clockRemaining(_idleSeat);
+  idleWarn(null);
+}
+// نفد وقتي: هل كنتُ واقفاً؟ (يُسأل بعد نفاد وقتي أنا)
+export function wasIdle() {
+  return _idleSeat != null && typeof _actLeft === 'number' && _actLeft >= IDLE_SECONDS;
+}
+function idleWarn(left) {
+  if (left == null && !_idleWarned) return;
+  _idleWarned = left != null;
+  try { _onIdleWarn?.(left); } catch {}
+}
+
 // استقبال حالة الساعة من Firebase (المرجع)
 export function applyClockState(clock) {
   if (!clock || !_clockMode) return;
+  const was = _clockState;
   _clockState = clock;
+  // 3.7: بدأ دوري (أو عدتُ من غياب فاستؤنفت ساعتي، أو اشتريتُ وقتاً): العدّ من الآن. حدثٌ لا يمسّ دوري (رصيد غياب لاعب آخر،
+  // أو لقطة مكررة) لا يعيده
+  if (_idleSeat != null && Number(clock.currentPlayer) === _idleSeat
+      && (!was || Number(was.currentPlayer) !== _idleSeat || was.turnStartAt !== clock.turnStartAt || was.pausedAt !== clock.pausedAt)) {
+    _actLeft = clockRemaining(_idleSeat);
+    idleWarn(null);
+  }
   if (clock.banks) {
     for (const p in clock.banks) _banks[p] = clock.banks[p];
   }
@@ -128,6 +177,7 @@ export function startTurnTimer() {
 // إيقاف العدّ (تجميد — بالبنك لا يفقد شيئاً)
 export function stopTurnTimer() {
   if (_intervalId) { clearInterval(_intervalId); _intervalId = null; }
+  idleWarn(null);
   hideTimer();
 }
 
@@ -145,9 +195,13 @@ function tick() {
         _lastWarnSec = sec;
         try { audioManager.playTick?.(); } catch {}
       }
+      // 3.7: دوري وأنا واقف — تحذير في آخر 30 ثانية (ساعة أُوقفت لغيابي: العدّ يبدأ من لحظة الإيقاف في applyClockState)
+      idleWarn(cp === _idleSeat && wasIdle() && sec > 0 && sec <= IDLE_WARN_SECONDS ? sec : null);
       if (left <= 0) {
         stopTurnTimer();
-        try { audioManager.playTimeout?.(); } catch {}
+        // مرة لكل دور: أحداث الساعة تعيد تشغيل العدّاد وهو صفر أثناء انتظار الخادم (الجماعي)
+        const turn = `${cp}:${_clockState?.turnStartAt}`;
+        if (turn !== _emptySound) { _emptySound = turn; try { audioManager.playTimeout?.(); } catch {} }
         _onClockTimeout?.(cp); // نفاد — يُعلَن عبر منطق الأونلاين
       }
       return;

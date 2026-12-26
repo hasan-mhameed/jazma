@@ -1,13 +1,13 @@
 // 📄 ui/dailyChallengeUI.js
 import { getDailyConfig, difficultyName, startDailyAttempt, isConnected, dailyStartState, dailyBoardShown,
-         saveDailyResult, getDailyLeaderboard, todayStr, msToNextDaily } from "../dailyChallenge.js?v=1798303993";
-import { config }      from "../config/config.js?v=1798303993";
-import { AIPlayer }    from "../ai/aiPlayer.js?v=1798303993";
-import { addXP, calcXP } from "../xp.js?v=1798303993";
-import { showXPGain }  from "./xpUI.js?v=1798303993";
-import { getCurrentUser } from "../auth.js?v=1798303993";
-import { esc } from "./safeText.js?v=1798303993";
-import { seedNextElements } from "../core/specialSquares.js?v=1798303993";
+         saveDailyResult, getDailyLeaderboard, todayStr, msToNextDaily } from "../dailyChallenge.js?v=1798320575";
+import { config }      from "../config/config.js?v=1798320575";
+import { AIPlayer }    from "../ai/aiPlayer.js?v=1798320575";
+import { addXP, calcXP, XP_RULES } from "../xp.js?v=1798320575";
+import { showXPGain }  from "./xpUI.js?v=1798320575";
+import { getCurrentUser } from "../auth.js?v=1798320575";
+import { esc } from "./safeText.js?v=1798320575";
+import { seedNextElements } from "../core/specialSquares.js?v=1798320575";
 
 const SLOW_MSG = "⏳ الاتصال بطيء — اضغط \"ابدأ التحدي\" بعد لحظات (محاولتك محفوظة)";
 const OFFLINE_MSG = "⚠️ تحدي اليوم يحتاج اتصالاً — تحقّق من اتصالك";
@@ -163,7 +163,7 @@ export async function finishDailyChallenge(result, myScore, oppScore, token = ta
   const cfg     = getDailyConfig(token.date);
   const baseXP  = calcXP({ mode: 'ai', result, aiDifficulty: cfg.difficulty,
                             gridSize: cfg.gridSize, rank: 1, players: 2 });
-  const bonus   = result === 'win' ? 20 : result === 'draw' ? 10 : 5;
+  const bonus   = XP_RULES.daily[result] || 0;
   let xpResult = null;
   try { xpResult = await addXP(baseXP + bonus); } catch (e) { console.debug("daily xp", e?.code || e); }
   if (xpResult) setTimeout(() => showXPGain(xpResult), 1500);

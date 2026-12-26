@@ -120,10 +120,12 @@ const STUBS = {
 };
 const REAL = { 'gameEnd.js': '/js/ui/gameEnd.js', 'matchResult.js': '/js/core/matchResult.js',
   'safeText.js': '/js/ui/safeText.js',      // تهريب النصوص الحقيقي (v36.0 — 1.10)
-  'statsKey.js': '/js/core/statsKey.js' };  // مفاتيح الإحصائيات الآمنة الحقيقية (v36.1 — 1.12)
+  'statsKey.js': '/js/core/statsKey.js',
+  'state.js': '/js/core/state.js' };         // خطوط اللوحة (نسبة ما لُعب — 3.7)  // مفاتيح الإحصائيات الآمنة الحقيقية (v36.1 — 1.12)
 
 // بيئة معزولة واحدة (يمكن استدعاء أكثر من دالة فيها بالتتابع — لفحص "مرة واحدة لكل مباراة")
-export async function loadGameEnd({ user = { uid: 'uid_me' } } = {}) {
+// stubs: بدائل إضافية لوحدة (played37.mjs يمرّر calcXP الحقيقية)
+export async function loadGameEnd({ user = { uid: 'uid_me' }, stubs = {} } = {}) {
   const calls = [], els = new Map();
   const document = { getElementById: id => { if (!els.has(id)) els.set(id, new El(id)); return els.get(id); }, createElement: () => new El() };
   // المؤقّتات المؤجّلة (إشعارات الواجهة بعد ثوانٍ) لا تُشغَّل؛ أما "بعد لحظة" (0ms) فتُشغَّل كما في المتصفح
@@ -134,7 +136,7 @@ export async function loadGameEnd({ user = { uid: 'uid_me' } } = {}) {
   const cache = new Map();
   const getMod = key => {
     if (cache.has(key)) return cache.get(key);
-    const src = REAL[key] ? fs.readFileSync(PROJECT + REAL[key], 'utf8') : STUBS[key];
+    const src = stubs[key] ?? (REAL[key] ? fs.readFileSync(PROJECT + REAL[key], 'utf8') : STUBS[key]);
     if (src === undefined) throw new Error('no module: ' + key);
     const m = new vm.SourceTextModule(src, { context: ctx, identifier: key });
     cache.set(key, m); return m;
@@ -155,7 +157,8 @@ export async function loadGameEnd({ user = { uid: 'uid_me' } } = {}) {
   // بوابة تحبس التسجيل في منتصفه (كرحلة شبكة بطيئة) حتى نفتحها
   const hold = () => { let open; g.__gate = new Promise(res => { open = res; }); return () => { g.__gate = null; open(); }; };
   const setMatchCoins = n => { g.__matchCoins = n; };   // عملات جواهر المباراة الحالية (ما يضيع عند الانسحاب)
-  return { ns: root.namespace, calls, view, hold, setMatchCoins };
+  return { ns: root.namespace, calls, view, hold, setMatchCoins, state: getMod('state.js').namespace.state,
+    noteRows: () => document.getElementById('winner-details').children.filter(c => c._t).map(c => c._t) };
 }
 
 export async function runEndGame(cfg, scores, { user = { uid: 'uid_me' }, forced = false, loser = null, exitInfo = null, opts = {} } = {}) {

@@ -568,7 +568,7 @@ export async function friendsUnderRules() {
 // فحص 1 لـv36.0: "/" في اسم يقسم المسار فتختفي المباراة من الإحصائيات، و". # $ [ ]" يرفضها Firebase فلا تُسجَّل
 // المباراة أصلاً (لا سجل ولا خبرة). الوهمي يتحقق من المفاتيح كالحزمة الحقيقية، واللعبة تعمل فوق القواعد.
 export async function localStatsKeys() {
-  const r = checker('اسم اللاعب 2 بأي رموز: المباراة تُحسب في الإحصائيات والسجل والخبرة، والأسماء القديمة على مفاتيحها (1.12)');
+  const r = checker('اسم اللاعب 2 بأي رموز: المباراة تُحسب في الإحصائيات والسجل (والمحلي بلا خبرة — v41.0)، والأسماء القديمة على مفاتيحها (1.12)');
   const H = await bootApp({ data: {
     'users/me': { uid: 'me', name: 'أنا', xp: 0, stats: { local: { 'vs_سيمو': { name: 'سيمو', history: { 1: { r: 'w' }, 2: { r: 'l' } } } } } },
   } });
@@ -591,7 +591,7 @@ export async function localStatsKeys() {
       r.ok(st?.name === name && n === (name === 'سيمو' ? 3 : 1), `${name}: الإحصائيات تحت ${key} (${JSON.stringify(st)?.slice(0, 80)})`);
       const hist = Object.values(H.fb.get('users/me/matchHistory') || {});
       r.ok(hist.length === hist0 + 1 && hist.some(m => m.vs === name), `${name}: المباراة لم تُحفظ في السجل (${hist.length - hist0})`);
-      r.ok((Number(H.fb.get('users/me/xp')) || 0) > xp0, `${name}: بلا خبرة لهذه المباراة`);
+      r.ok((Number(H.fb.get('users/me/xp')) || 0) === xp0, `${name}: المحلي أعطى خبرة (قرار 2026-12-26: 0)`);
       const h2h = $(H, 'head-to-head');
       r.ok(!h2h.classList.contains('hidden') && h2h.textContent.includes(`أنت vs ${name}`) && h2h.textContent.includes(`🏆 ${name === 'سيمو' ? 2 : 1}`),
         `${name}: مربع "أنت vs" (${h2h.classList.contains('hidden') ? 'مخفي' : h2h.textContent.replace(/\s+/g, ' ').trim().slice(0, 60)})`);
@@ -617,16 +617,16 @@ export async function localStatsKeys() {
     { const xp0 = Number(H.fb.get('users/me/xp')) || 0;
       H.fb.failNextGet = 'users/me/matchHistory';
       G.resetMatchTimer();
-      await G.endGame({ aiMode: 'human', online: false, rows: 3, cols: 3, players: 2, multiPlayers: null,
-        localPlayerNames: { 1: 'أنا', 2: 'سيمو' }, colors: ['#f00', '#00f'] }, { 1: 3, 2: 1 });
+      await G.endGame({ aiMode: 'ai', aiDifficulty: 'easy', online: false, rows: 3, cols: 3, players: 2, multiPlayers: null,
+        colors: ['#f00', '#00f'] }, { 1: 3, 2: 1 });   // (ضد الكمبيوتر: المحلي بلا خبرة منذ v41.0)
       await H.settle(0, 20);
       r.ok(H.fb.failNextGet === null && (Number(H.fb.get('users/me/xp')) || 0) > xp0, 'تعذّر قراءة السجل للإنجازات أسقط خبرة المباراة'); }
     // تعذّر قراءة الإحصائيات (شبكة/صلاحيات): المباراة تبقى في السجل وبخبرتها، ومربع "أنت vs" يُخفى وحده
     { const h0 = histLen(), xp0 = Number(H.fb.get('users/me/xp')) || 0;
       H.fb.failNextGet = 'users/me/stats';
       G.resetMatchTimer();
-      await G.endGame({ aiMode: 'human', online: false, rows: 3, cols: 3, players: 2, multiPlayers: null,
-        localPlayerNames: { 1: 'أنا', 2: 'سيمو' }, colors: ['#f00', '#00f'] }, { 1: 3, 2: 1 });
+      await G.endGame({ aiMode: 'ai', aiDifficulty: 'easy', online: false, rows: 3, cols: 3, players: 2, multiPlayers: null,
+        colors: ['#f00', '#00f'] }, { 1: 3, 2: 1 });   // (ضد الكمبيوتر: المحلي بلا خبرة منذ v41.0)
       await H.settle(0, 20);
       r.ok(H.fb.failNextGet === null, 'قراءة الإحصائيات لم تُجرَّب (الفحص لا يختبر شيئاً)');
       r.ok(histLen() === h0 + 1 && (Number(H.fb.get('users/me/xp')) || 0) > xp0, 'تعذّر قراءة الإحصائيات أسقط حفظ المباراة أو خبرتها');
@@ -1960,7 +1960,57 @@ export async function spectatorResume() {
   return r;
 }
 
-export const APP_ALL = [friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
+// ── v41.0 (3.7 — "كل شي تسجله بشرح قواعد اللعبة داخل اللعبة"): دليل اللعبة بتبويب القواعد، ودليل الخبرة — والأرقام فيهما هي
+// أرقام الكود نفسه (يُقارن المعروض بما تحسبه calcXP وثوابت المؤقّت والحضور)، والتحذير لا يحجب اللوحة ──
+export async function guideRules37() {
+  const r = checker('v41.0: شرح القواعد داخل اللعبة — دليل اللعبة (القواعد والأدوات) ودليل الخبرة بأرقام الكود نفسها');
+  const H = await bootApp({ data: { 'users/me': { uid: 'me', name: 'أنا', xp: 120 } } });
+  try {
+    const X = await H.import('js/xp.js'), T = await H.import('js/ui/turnTimer.js'), P = await H.import('js/core/presenceRules.js');
+    const shown = id => { const e = $(H, id); return !!e && !e.classList.contains('hidden'); };
+    $(H, 'xp-info-btn').click(); await H.settle(0, 5);
+    r.ok(shown('xp-guide-modal'), 'زر ❓ جنب الخبرة: دليل الخبرة لم يظهر');
+    // كل صف في دليل الخبرة = ما تعطيه اللعبة فعلاً
+    const sections = {}; let cur = '';
+    H.doc.querySelectorAll('#xp-guide-content .xpg-section').forEach(sec => { cur = sec.querySelector('.xpg-title').textContent.trim(); sections[cur] = Object.fromEntries([...sec.querySelectorAll('.xpg-row')].map(e => [e.children[0].textContent.trim(), parseInt(e.children[1].textContent.replace('+', ''), 10)])); });
+    const key = t => Object.keys(sections).find(k => k.includes(t)) || '';
+    const q = o => X.calcXP({ gridSize: 4, players: 2, rank: 1, ...o });
+    const win = sections[key('فوز')] || {}, multi = sections[key('جماعي أونلاين')] || {}, draw = sections[Object.keys(sections).find(k => /تعادل$/.test(k))] || {}, grid = sections[key('حجم اللوحة')] || {}, none = sections[key('بلا خبرة')] || {};
+    r.ok(win['🤖 AI سهل'] === q({ mode: 'ai', result: 'win', aiDifficulty: 'easy' }) && win['🤖 AI متوسط'] === q({ mode: 'ai', result: 'win', aiDifficulty: 'medium' })
+      && win['🤖 AI صعب'] === q({ mode: 'ai', result: 'win', aiDifficulty: 'nightmare' }) && win['🌐 أونلاين (لاعبان)'] === q({ mode: 'online', result: 'win' }) && Object.keys(win).length === 4, `الفوز لا يطابق اللعبة: ${JSON.stringify(win)}`);
+    r.ok(multi['🥇 الأول'] === q({ mode: 'online', players: 4, result: 'win' }) && multi['🥈 الثاني'] === q({ mode: 'online', players: 4, result: 'loss', rank: 2 })
+      && multi['🥉 الثالث'] === q({ mode: 'online', players: 4, result: 'loss', rank: 3 }) && multi['الأخير'] === q({ mode: 'online', players: 4, result: 'loss', rank: 4, last: true })
+      && multi['🤝 تعادل على المركز الأول'] === q({ mode: 'online', players: 4, result: 'draw' }) && multi['🥈 الثاني'] === 20, `الجماعي لا يطابق اللعبة: ${JSON.stringify(multi)}`);
+    r.ok(draw['🤖 AI سهل'] === q({ mode: 'ai', result: 'draw', aiDifficulty: 'easy' }) && draw['🌐 أونلاين (لاعبان)'] === q({ mode: 'online', result: 'draw' }), `التعادل لا يطابق اللعبة: ${JSON.stringify(draw)}`);
+    r.ok(Object.entries(grid).every(([k, v]) => { const n = parseInt(k, 10); return n >= 3 && n <= 6 && v === q({ mode: 'online', result: 'win', gridSize: n }) - q({ mode: 'online', result: 'win' }); }) && Object.keys(grid).length === 2, `أحجام اللوحة لا تطابق اللعبة (أو حجم غير موجود): ${JSON.stringify(grid)}`);
+    r.ok(none['🏠 مباراة محلية على جهاز واحد'] === 0 && q({ mode: 'local', result: 'win' }) === 0, `المحلي: ${JSON.stringify(none)}`);
+    const daily = sections[key('تحدي اليوم')] || {};
+    r.ok(daily['فوز التحدي'] === X.XP_RULES.daily.win && daily['تعادل التحدي'] === X.XP_RULES.daily.draw && daily['خسارة التحدي'] === 5 && daily['خرجت منه'] === 0, `تحدي اليوم: ${JSON.stringify(daily)}`);
+    r.ok(/بقدر ما لُعب من اللوحة/.test($(H, 'xp-guide-content').textContent), 'دليل الخبرة لا يشرح المباراة التي لم تكتمل');
+    // منه إلى القواعد
+    $(H, 'xpg-rules-btn').click(); await H.settle(20, 5);
+    r.ok(!shown('xp-guide-modal') && shown('guide-overlay') && shown('guide-rules') && !shown('guide-tools'), '"كل قواعد المباراة" لم يفتح تبويب القواعد');
+    const txt = $(H, 'guide-rules')?.textContent.replace(/\s+/g, ' ') || '';
+    const mm = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    r.ok(Object.entries(T.TIME_BANKS).every(([n, s]) => txt.includes(`${n}×${n}: ${mm(s)}`)), `أوقات اللوحات: ${txt.slice(0, 300)}`);
+    r.ok(T.IDLE_SECONDS === 60 && T.IDLE_WARN_SECONDS === 30 && txt.includes('آخر 60 ثانية يُعامَل كالمنسحب') && txt.includes('تحذير قبل 30 ثانية'), 'قاعدة الوقوف بلا لعب غير مشروحة بأرقامها');
+    r.ok(txt.includes(`${P.GRACE_MS / 1000} ثانية للعودة`) && txt.includes(`${P.BUDGET_MS / 1000} ثانية`), 'مهلة العودة غير مشروحة بأرقامها');
+    for (const [what, re] of [['الفوز', /حين تكتمل اللوحة يفوز صاحب النقاط الأكثر/], ['الانسحاب', /الخروج من مباراة أونلاين جارية، أو من تحدي اليوم، خسارة\. ومن أي مباراة تخرج منها تضيع الجواهر/], ['تحدي اليوم', /محاولة واحدة في اليوم، بلا مؤقّت.*فوز 20، تعادل 10، خسارة 5/], ['الانقطاع', /تضيع جواهر المباراة كالانسحاب/], ['الخبرة بقدر ما لُعب', /خبرة بقدر ما لُعب منها/], ['الجماعي', /الأول 30، الثاني 20، الثالث 10، والأخير 0/], ['المحلي', /بلا خبرة/]])
+      r.ok(re.test(txt), `القواعد لا تشرح: ${what}`);
+    // التبويبان
+    $(H, 'guide-tab-tools').click(); await H.settle(0, 2);
+    r.ok(shown('guide-tools') && !shown('guide-rules') && H.doc.querySelectorAll('#guide-tools .guide-card').length === 4 && $(H, 'guide-tab-tools').getAttribute('aria-selected') === 'true', 'تبويب الأدوات (4 بطاقات)');
+    const GU = await H.import('js/ui/guideUI.js'); GU.openGuide(); r.ok(shown('guide-tools'), 'زر ؟ جنب المخزون يفتح الأدوات كما كان');
+    // التحذير: فوق الشاشة ولا يمنع النقر على اللوحة (jsdom لا يطبّق ملف CSS)
+    const CSS = fs.readFileSync(path.join(PROJECT, 'css/style.css'), 'utf8');
+    r.ok(/#idle-warn\s*\{[^}]*position:\s*fixed;[^}]*pointer-events:\s*none;/.test(CSS), 'تنسيق تحذير الوقوف (#idle-warn) غير موجود أو يحجب النقر');
+    r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
+  } catch (e) { r.ok(false, 'خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+  H.close();
+  return r;
+}
+
+export const APP_ALL = [guideRules37, friendPresenceAcrossRerender, logoutFreshPage, accountChangesSamePage, guestUpgrade, registrationName,
   repeatedSameAccountEvent, namesAndPhotosInDomUIs, friendsUnderRules, localStatsKeys, presenceSelfHeal, uiNotes115, privacyProfileSplit,
   chatUnderRules, friendRequestsC2, numbersC4, shapeC5, spectateErrorScreen, pausedClockFrozen, provisionalRecord, resumeAndSessionLost, resumeAudio, friendWatch, inviteWhileWatchingUI, watchThenAcceptRace, outgoingInviteThenWatch, spectatorResultWindow, spectatorNaturalNoBoard, spectatePanelNoStale, liveMatchesScreen, spectatorFriendsCounter, spectatorResume];
 
@@ -2145,10 +2195,10 @@ export async function numbersC4() {
     try {
       const G = await H.import('js/ui/gameEnd.js');
       G.resetMatchTimer();
-      await G.endGame({ aiMode: 'human', online: false, rows: 3, cols: 3, players: 2, multiPlayers: null,
-        localPlayerNames: { 1: 'أنا', 2: 'سيمو' }, colors: ['#f00', '#00f'] }, { 1: 3, 2: 1 });
+      await G.endGame({ aiMode: 'ai', aiDifficulty: 'easy', online: false, rows: 3, cols: 3, players: 2, multiPlayers: null,
+        colors: ['#f00', '#00f'] }, { 1: 3, 2: 1 });   // (ضد الكمبيوتر: المحلي بلا خبرة منذ v41.0)
       await H.settle(0, 20);
-      const st = H.fb.get('users/me/stats/local/vs_سيمو/history');
+      const st = H.fb.get('users/me/stats/ai/history');
       r.ok(H.fb.get('users/me/matchHistory') == null && Object.keys(st || {}).length === 1 && H.fb.get('users/me/xp') > 40 && H.fb.get('users/me/achievements/first_win'),
         `(أ٢) سجل مرفوض: السجل ${JSON.stringify(H.fb.get('users/me/matchHistory'))}، الإحصائيات ${Object.keys(st || {}).length}، الخبرة ${H.fb.get('users/me/xp')}، أول فوز ${!!H.fb.get('users/me/achievements/first_win')}`);
       r.ok(H.errors.length === 0, '(أ٢) أخطاء' + errText(H));
@@ -2164,8 +2214,8 @@ export async function numbersC4() {
     try {
       const G = await H.import('js/ui/gameEnd.js');
       G.resetMatchTimer();
-      await G.endGame({ aiMode: 'human', online: false, rows: 3, cols: 3, players: 2, multiPlayers: null,
-        localPlayerNames: { 1: 'أنا', 2: 'سيمو' }, colors: ['#f00', '#00f'] }, { 1: 3, 2: 1 });
+      await G.endGame({ aiMode: 'ai', aiDifficulty: 'easy', online: false, rows: 3, cols: 3, players: 2, multiPlayers: null,
+        colors: ['#f00', '#00f'] }, { 1: 3, 2: 1 });   // (ضد الكمبيوتر: المحلي بلا خبرة منذ v41.0)
       await H.settle(0, 20);
       const shown = !$(H, 'winner-screen').classList.contains('hidden'), h2h = !$(H, 'head-to-head').classList.contains('hidden');
       r.ok(shown && h2h && H.fb.get('users/me/xp') === 40 && Object.keys(H.fb.get('users/me/matchHistory') || {}).length === 1,

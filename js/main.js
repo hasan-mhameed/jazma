@@ -2,41 +2,41 @@
 // Bootstrap فقط — يربط كل الـ modules
 
 // 3.3د: أولاً — قبل أي اتصال بالقاعدة (WebSocket وحده؛ الشرح في الملف)
-import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1798303993";
-import { config }                              from "./config/config.js?v=1798303993";
-import { state }                               from "./core/state.js?v=1798303993";
-import { startBoard, updateScoreboard, resetState } from "./board.js?v=1798303993";
-import { updateTurnUI }                        from "./ui/turnManager.js?v=1798303993";
-import { audioManager }                        from "./audio/audioManager.js?v=1798303993";
-import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1798303993";
-import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1798303993";
+import { RTDB_WEBSOCKET_ONLY }                 from "./core/rtdbSetup.js?v=1798320575";
+import { config }                              from "./config/config.js?v=1798320575";
+import { state }                               from "./core/state.js?v=1798320575";
+import { startBoard, updateScoreboard, resetState } from "./board.js?v=1798320575";
+import { updateTurnUI }                        from "./ui/turnManager.js?v=1798320575";
+import { audioManager }                        from "./audio/audioManager.js?v=1798320575";
+import { onlineManager, cleanupOldRooms } from "./firebase.js?v=1798320575";
+import { onUserChange, getCurrentUser, getAllStats, isGuest } from "./auth.js?v=1798320575";
 
-import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1798303993";
-import { initPresence, setMyPresence } from "./presence.js?v=1798303993";
-import { initGameSetup }       from "./ui/gameSetup.js?v=1798303993";
-import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState } from "./ui/turnTimer.js?v=1798303993";
-import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, noteMyExitPending, bootResumeCover, coverForUser, matchPresence } from "./ui/onlineGame.js?v=1798303993";
-import { initFriendsUI }       from "./ui/friendsUI.js?v=1798303993";
-import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1798303993";
-import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1798303993";
-import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1798303993";
-import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1798303993";
-import { renderStatsModal }    from "./ui/statsModal.js?v=1798303993";
-import { initHistoryUI }       from "./ui/historyUI.js?v=1798303993";
-import { resetMatchTimer, endGame } from "./ui/gameEnd.js?v=1798303993";
-import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1798303993";
-import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1798303993";
-import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1798303993";
-import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1798303993";
-import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1798303993";
-import { POWERS, addPower } from "./core/powers.js?v=1798303993";
-import { spendCoins } from "./core/wallet.js?v=1798303993";
-import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1798303993";
-import { activatePower, triggerAI, nextActivePlayer, logPowerOnline } from "./ui/boardRenderer.js?v=1798303993";
-import { initNavMenu }            from "./ui/navMenu.js?v=1798303993";
-import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1798303993";
-import { safeImageSrc }          from "./ui/safeText.js?v=1798303993";
-import { sessionStep, freshPage } from "./session.js?v=1798303993";
+import { initAuthUI, initGuestUI }  from "./ui/authUI.js?v=1798320575";
+import { initPresence, setMyPresence } from "./presence.js?v=1798320575";
+import { initGameSetup }       from "./ui/gameSetup.js?v=1798320575";
+import { initTurnTimer, stopTurnTimer, startTurnTimer, TIME_BANKS, enableCentralClock, applyClockState, trackIdle, noteMyAct } from "./ui/turnTimer.js?v=1798320575";
+import { initOnlineGame, launchOnlineGame, updateOnlineTurnIndicator, leaveOnlineMatch, isOutOfMatch, multiBankEmpty, bootResumeCover, coverForUser, matchPresence } from "./ui/onlineGame.js?v=1798320575";
+import { initFriendsUI }       from "./ui/friendsUI.js?v=1798320575";
+import { initLeaderboardUI }   from "./ui/leaderboardUI.js?v=1798320575";
+import { initInvites, resetInvites, startInvite, showInviteAlert, inviteEndText } from "./ui/inviteUI.js?v=1798320575";
+import { initChatUI, openChat, initChatNotifications } from "./ui/chatUI.js?v=1798320575";
+import { initMessagesUI, clearUnreadFor }              from "./ui/messagesUI.js?v=1798320575";
+import { renderStatsModal }    from "./ui/statsModal.js?v=1798320575";
+import { initHistoryUI }       from "./ui/historyUI.js?v=1798320575";
+import { resetMatchTimer, endGame, playedNow } from "./ui/gameEnd.js?v=1798320575";
+import { initAchievementsUI }  from "./ui/achievementsUI.js?v=1798320575";
+import { initXPUI, refreshXPBar } from "./ui/xpUI.js?v=1798320575";
+import { refreshCoinsBadge, getMatchCoins } from "./core/wallet.js?v=1798320575";
+import { loadLearnedPowers } from "./ui/powerTutorial.js?v=1798320575";
+import { initPowersUI, refreshInventory } from "./ui/powersUI.js?v=1798320575";
+import { POWERS, addPower, TIME_TOOL_SECONDS } from "./core/powers.js?v=1798320575";
+import { spendCoins } from "./core/wallet.js?v=1798320575";
+import { extendTime, cutBank, getTimerMode, getBank } from "./ui/turnTimer.js?v=1798320575";
+import { activatePower, triggerAI, nextActivePlayer, logPowerOnline } from "./ui/boardRenderer.js?v=1798320575";
+import { initNavMenu }            from "./ui/navMenu.js?v=1798320575";
+import { initDailyChallengeUI, cancelDailyChallenge, isDailyActive, forfeitDailyChallenge }  from "./ui/dailyChallengeUI.js?v=1798320575";
+import { safeImageSrc }          from "./ui/safeText.js?v=1798320575";
+import { sessionStep, freshPage } from "./session.js?v=1798320575";
 
 // ── رقم النسخة (للتأكد أي نسخة تعمل أثناء الاختبار) ──────────────
 // يُقرأ من رابط الملف نفسه (main.js?v=...) فيتحدّث تلقائياً مع كل إصدار
@@ -147,6 +147,7 @@ document.addEventListener("DOMContentLoaded", () => {
         () => onlineManager.serverNow(),
         (p) => handleBankEmpty(p)
       );
+      trackIdle(config.spectator ? null : config.onlinePlayerNum, renderIdleWarn);   // 3.7: الوقوف بلا لعب
       // تهيئة الساعة: يقوم بها أصغر رقم لاعب حاضر (وليس "1" ثابتاً — قد يكون غادر)
       // والبنوك تُبنى لأرقام اللاعبين الفعليين، والدور الأول لأصغر رقم
       {
@@ -198,50 +199,15 @@ document.addEventListener("DOMContentLoaded", () => {
   // الجميع يعدّون بنك صاحب الدور محلياً بنفس البدايات والأحداث → النفاد يُكتشف عند الكل
   function handleBankEmpty(p) {
     if (state.gameFinished) return;
-    const myName = (config.aiMode === 'online' ? config.onlinePlayerNames : config.localPlayerNames)?.[p] || `اللاعب ${p}`;
-
     if (config.online && config.multiPlayers) {
-      // جماعي: النافد خارج المباراة (تكمل للباقين). أنا النافد: بطاقة "خرجت من المباراة"
-      // تشرح وضعي وتعرض مركزي (v35.7) — فلا توست قبلها
-      if (p !== config.onlinePlayerNum) flashToast(`⏳ نفد وقت ${myName} — خسر!`);
-      // ننقل الدور للاعب التالي النشط ونحدّث الساعة المركزية فوراً
-      // (وإلا تبقى الساعة على النافد فيتجمّد العدّاد عند الجميع حتى الحركة التالية)
-      // التالي بعد النافد (نستثنيه من النشطين عند الحساب)، ونقل الدور محلياً
-      const nextAfterEmpty = () => {
-        const players = config.multiPlayers || {};
-        const cfgForCalc = { ...config, multiPlayers: Object.fromEntries(
-          Object.entries(players).map(([k, v]) => [k, v.num === p ? { ...v, active: false } : v])
-        )};
-        return nextActivePlayer(p, cfgForCalc);
-      };
-      const advanceLocally = (next) => { state.currentPlayer = next; updateTurnUI(config); refreshInventory(config); };
-      const advanceAfterEmpty = () => {
-        if (state.gameFinished) return;
-        const next = nextAfterEmpty();
-        if (next && next !== p) {
-          advanceLocally(next);
-          onlineManager.pushTurnSkip(next);           // إبلاغ الجميع بنقل الدور
-          onlineManager.pushClock(p, 0, next);        // تحديث الساعة: بنك النافد صفر + بدء دور التالي
-        }
-      };
-      if (p === config.onlinePlayerNum) {
-        // أنا النافد: أنقل الدور (تخطٍّ + بنكي صفر + الساعة، كتابة واحدة) ثم أعلّم نفسي خارجاً بعد أن تُحسم — القواعد لا تقبل
-        // حركة من مقعد خرج (3.6أ). خروجي مؤكّد محلياً فوراً: زر الخروج هادئ حتى قبل أن يؤكّده الخادم (v35.7)
-        const next = state.gameFinished ? null : nextAfterEmpty();
-        const passTo = next && next !== p ? next : null;
-        if (passTo) advanceLocally(passTo);
-        noteMyExitPending("time", onlineManager.timeOutSelfMulti(passTo));
-      } else if (!config.spectator) {
-        // إنقاذ: لو النافد منقطع ولم يعلّم نفسه خلال 4 ثوانٍ — نعلّمه وننقل نحن
-        // (اللاعبون وحدهم: المشاهد لا يكتب في المباراة — 3.3ب-2: الغرفة يكتب فيها لاعبوها فقط، فكانت كتاباته تُرفض)
-        setTimeout(() => {
-          const still = Object.values(config.multiPlayers || {}).find(q => q.num === p && q.active !== false);
-          if (still && !state.gameFinished) {
-            onlineManager.markPlayerInactiveByNum(p);
-            advanceAfterEmpty();
-          }
-        }, 4000);
-      }
+      // جماعي: النافد خارج المباراة وتكمل للباقين — بعد أن يعتمد الخادم خروجه (onlineGame.js: multiBankEmpty، v41.0 — 3.4).
+      // أنا النافد: بطاقة "خرجت من المباراة" تشرح وضعي (v35.7). غيري: إشعار "نفد وقت فلان" مع خروجه المعتمد
+      multiBankEmpty(p, {
+        // التالي بعد النافد (نستثنيه من النشطين عند الحساب)
+        nextAfter: () => nextActivePlayer(p, { ...config, multiPlayers: Object.fromEntries(
+          Object.entries(config.multiPlayers || {}).map(([k, v]) => [k, v.num === p ? { ...v, active: false } : v])) }),
+        showTurn: (n) => { state.currentPlayer = n; updateTurnUI(config); refreshInventory(config); },
+      }).catch(e => console.error("multiBankEmpty", e));
       return;
     }
 
@@ -251,13 +217,30 @@ document.addEventListener("DOMContentLoaded", () => {
       onlineManager.claimTimeout(p).catch(() => {});
       return;
     }
+    // المشاهد (ثنائي): النهاية وسببها من نتيجة الغرفة (onlineGame.js) — v41.0 (3.4): كان عدّاد صفحته ينهي المباراة عنده ويعلن
+    // خسارة لاعب انقطع وما زال يستطيع العودة
+    if (config.spectator) return;
     // ثنائي محلي: نفاد البنك = نهاية المباراة (الخاسر يُعرض بشارة "نفد وقته" مع نقاطه الحقيقية)
+    const myName = config.localPlayerNames?.[p] || `اللاعب ${p}`;
     state.gameFinished = true;
     stopTurnTimer();
-    flashToast(config.aiMode === 'online' && p === config.onlinePlayerNum
-      ? "⏳ نفد وقتك — خسرت المباراة!"
-      : `⏳ نفد وقت ${myName} — خسر المباراة!`);
-    setTimeout(() => endGame(config, state.scores, true, p), 800);
+    flashToast(`⏳ نفد وقت ${myName} — خسر المباراة!`);
+    const played = playedNow(config);   // 3.7: لحظة النهاية
+    setTimeout(() => endGame(config, state.scores, true, p, null, { played }), 800);
+  }
+
+  // 3.7: واقفٌ بلا لعب ووقتي يقترب من النفاد — تحذير لي وحدي قبل 30 ثانية، وفقط إن كان عندي ما يضيع (كتحذير الانسحاب: بالرقم).
+  // أول خط أو أداة يخفيه (turnTimer.js)
+  function renderIdleWarn(left) {
+    let el = document.getElementById('idle-warn');
+    const coins = left == null || state.gameFinished || isOutOfMatch() ? 0 : (getMatchCoins() || 0);
+    if (coins <= 0) { el?.remove(); return; }
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'idle-warn';
+      document.body.appendChild(el);
+    }
+    el.textContent = `⚠️ العب خلال 0:${String(left).padStart(2, '0')} — نفاد وقتك بلا حركة يُحسب انسحاباً وتضيع ${coins} عملة`;
   }
 
   // عند انتهاء وقت الدور — ينتقل الدور للاعب التالي
@@ -308,14 +291,15 @@ document.addEventListener("DOMContentLoaded", () => {
       flashToast(`💎 رصيدك غير كافٍ (تحتاج ${p.cost})`);
       return;
     }
+    noteMyAct();   // 3.7: شراءٌ تمّ في دوري فعلٌ (لستُ واقفاً) — ونقرٌ بلا رصيد ليس فعلاً
 
     if (p.instant) {
       // أدوات فورية (تمديد الوقت) — تُطبّق مباشرة
       if (type === 'time_extend') {
         const myNum = config.aiMode === 'online' ? config.onlinePlayerNum : null;
-        const done = extendTime(5, myNum);
+        const done = extendTime(TIME_TOOL_SECONDS, myNum);
         if (done) {
-          audioManager.playSquareComplete?.(); flashToast('⏱️ +5 ثوانٍ!');
+          audioManager.playSquareComplete?.(); flashToast(`⏱️ +${TIME_TOOL_SECONDS} ثوانٍ!`);
           // الساعة المركزية: نكتب القيمة الجديدة في المرجع (يراها الجميع فوراً)
           if (config.aiMode === 'online' && getTimerMode() === 'bank') {
             const newVal = (typeof done === 'number') ? done : getBank(myNum);
@@ -529,6 +513,10 @@ document.addEventListener("DOMContentLoaded", () => {
       setupScreen.classList.add("hidden");
       showGameUI();
       resetMatchTimer();
+      // v41.0: التحدي بلا مؤقّت. كان يرث مؤقّت المباراة السابقة في الصفحة نفسها (المسار الوحيد الذي لا يهيّئه): بعد أونلاين
+      // ينتهي وحده "نفد الوقت" وتضيع محاولة اليوم، وبعد مباراة بعدّاد يظهر العدّاد وزرّا المتجر فيه
+      config.turnTimer = false;
+      stopTurnTimer(); initTurnTimer({ enabled: false });
       startBoard(config, aiPlayer);
       onlineUI.startPresenceSync();   // تحدي اليوم مباراة أيضاً (كان يبقى "متصل" أثناءه — v35.9) — بعد startBoard الذي يصفّر نهاية سابقة
       updateScoreboard();

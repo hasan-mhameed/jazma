@@ -15,6 +15,8 @@ import { CSP_ALL } from './csp.mjs';
 import { DAILY_ALL } from './daily.mjs';
 
 const only = (process.argv.find(a => a.startsWith('--only=')) || '').slice(7);
+// --fn=اسم_دالة,اسم — يشغّل هذه الدوال وحدها من قسم "اللعبة" (--only يشغّل القسم كله ويعرض المطابق)
+const fnOnly = (process.argv.find(a => a.startsWith('--fn=')) || '').slice(5).split(',').filter(Boolean);
 // اسم قسم (القواعد/sw/csp/عرض/اللعبة/daily) يشغّل ذلك القسم وحده — كلمة من العنوان تشغّل الكل وتعرض ما يطابق (للطفرات: قسم واحد أسرع)
 const SECTION = { 'القواعد': 'rules', sw: 'sw', csp: 'sw', 'عرض': 'render', 'اللعبة': 'app', daily: 'daily', guard: 'guard' }[only] || null;
 const skip = (s) => SECTION !== null && SECTION !== s;
@@ -62,6 +64,7 @@ for (const t of (skip('render') ? [] : ALL)) {
 
 console.log('\n🎮 اللعبة كاملة (main.js الحقيقي فوق Firebase وهمي): الحساب والخروج والأصدقاء وأسماء الآخرين');
 for (const t of (skip('app') ? [] : APP_ALL)) {
+  if (fnOnly.length && !fnOnly.includes(t.name)) continue;
   const r = await t();
   if (only && !r.title.includes(only) && only !== 'اللعبة') continue;
   console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);
@@ -71,6 +74,7 @@ for (const t of (skip('app') ? [] : APP_ALL)) {
 
 console.log('\n📅 تحدي اليوم (دفعة الثغرات 2026-12-02): المحاولة والخروج والكمبيوتر وحجم اللوحة');
 for (const t of (skip('daily') ? [] : DAILY_ALL)) {
+  if (fnOnly.length && !fnOnly.includes(t.name)) continue;
   const r = await t();
   if (only && !r.title.includes(only) && only !== 'daily') continue;
   console.log(`${r.fail ? '❌' : '✅'} ${r.title} — ${r.pass}/${r.pass + r.fail}`);

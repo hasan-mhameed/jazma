@@ -3,10 +3,10 @@ import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/fir
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, goOffline,
          query, orderByChild, orderByValue, limitToFirst, limitToLast, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1798303993";
-import { genRoomCode }      from "./core/roomCode.js?v=1798303993";
+import { getCurrentUser }   from "./auth.js?v=1798320575";
+import { genRoomCode }      from "./core/roomCode.js?v=1798320575";
 import { BEAT_MS, ABSENT_MS, seatAbsent, graceTimes, budgetAfterReturn, bankAtPause, BUDGET_MS }
-                            from "./core/presenceRules.js?v=1798303993";
+                            from "./core/presenceRules.js?v=1798320575";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -852,6 +852,28 @@ export class OnlineManager {
       ? this.pushTurn({ key: "__skip__", nextTurn: next, clock: true, bankLeft: 0 }) : Promise.resolve(true);
     return skip.then(() => this.markSelfInactive(), () => this.markSelfInactive());
   }
+  // ── 3.4 (الجماعي): وقت مقعد كما عند الخادم ──
+  // "expired": الدور له وبنكه نفد وساعته تمشي | "paused": غائب وساعته موقوفة (له مهلة عودة) | "run" | "moved": الدور لغيره
+  bankState(p) {
+    const clk = this._lastClock || {}, exp = this._bankExpiry(p);
+    if (exp == null) return "moved";
+    if (typeof clk.pausedAt === "number" || typeof (this._awayMap || {})[p] === "number") return "paused";
+    return this.serverNow() >= exp ? "expired" : "run";
+  }
+  _bankExpiry(p) {
+    const clk = this._lastClock || {};
+    if (Number(clk.currentPlayer) !== Number(p) || !clk.banks) return null;
+    const exp = Number(clk.turnStartAt) + Number(clk.banks[p]) * 1000;
+    return Number.isFinite(exp) ? exp : null;
+  }
+  // كان صاحب المقعد حاضراً لحظة نفاد وقته؟ (نبضٌ له بعدها وصل الخادم — شرط القواعد لإخراجه "نفد وقته"). نبضي أنا يُعرض محلياً
+  // قبل أن يصل، فيُسأل أيضاً متى قبِله الخادم: صفحة انقطعت ولم تعرف بعد لا تُخرج نفسها — ساعتها ستوقف ولها مهلة عودة
+  seatHereAfterEmpty(p) {
+    const exp = this._bankExpiry(p), b = (this._live || {})[p];
+    if (exp == null || !b || typeof b.t !== "number" || b.t < exp) return false;
+    return Number(p) !== Number(this.playerNum) || (this._beatOkAt || 0) + (this._serverOffset || 0) >= exp;
+  }
+  clockTurn() { const n = Number((this._lastClock || {}).currentPlayer); return Number.isInteger(n) && n > 0 ? n : null; }
   // 3.6ب: استعمال أداة أو شراؤها في سجل المباراة (بلا دور ولا ساعة) — صفحة جديدة تعود للمباراة تعيد منه مخزوني كما كان.
   // pw: "water" (سمكة: خط إضافي) | "time_reduce" (قصّ وقت الخصم) | "+time_reduce" (شراؤها من المتجر)
   logPower(pw) {
