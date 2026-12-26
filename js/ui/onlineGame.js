@@ -1,19 +1,19 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1798157275";
-import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798157275";
-import { updateScoreboard } from "./scoreboard.js?v=1798157275";
-import { config } from "../config/config.js?v=1798157275";
-import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798157275";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798157275";
-import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1798157275";
-import { state } from "../core/state.js?v=1798157275";
-import { getCurrentUser } from "../auth.js?v=1798157275";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798157275";
-import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1798157275";
-import { renderTurnText } from "./turnManager.js?v=1798157275";
-import { esc } from "./safeText.js?v=1798157275";
-import { refreshInventory } from "./powersUI.js?v=1798157275";
+import { audioManager } from "../audio/audioManager.js?v=1798303993";
+import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798303993";
+import { updateScoreboard } from "./scoreboard.js?v=1798303993";
+import { config } from "../config/config.js?v=1798303993";
+import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798303993";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798303993";
+import { setBank, applyClockState, stopTurnTimer } from "./turnTimer.js?v=1798303993";
+import { state } from "../core/state.js?v=1798303993";
+import { getCurrentUser } from "../auth.js?v=1798303993";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798303993";
+import { endGame, recordForfeit, recordElimination } from "./gameEnd.js?v=1798303993";
+import { renderTurnText } from "./turnManager.js?v=1798303993";
+import { esc } from "./safeText.js?v=1798303993";
+import { refreshInventory } from "./powersUI.js?v=1798303993";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
                                  // 2ب: "بدأت — تشاهدها؟" (المحاكي يمرّر جوابه)

@@ -1795,7 +1795,7 @@ export async function liveMatchesScreen() {
     r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
   } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
   H.close();
-  // فارغة: "لا مباريات جارية الآن — ابدأ واحدة!"
+  // فارغة: "لا مباريات جارية الآن" (v40.3، قرارك 2026-12-26: بلا "ابدأ واحدة!" — نصّ لا يُنقر)
   // (مراجعة L2) مؤقّت التحديث (كل 20 ثانية) يُلتقط لننبّهه يدوياً
   const ticks = [], cleared = new Set();
   const H2 = await bootApp({ data: { 'users/me': { uid: 'me', name: 'أنا' } }, beforeMain: (h) => {
@@ -1809,6 +1809,7 @@ export async function liveMatchesScreen() {
     H2.doc.getElementById('live-matches-btn').click();
     await H2.settle(100, 40);
     r.ok(!H2.doc.getElementById('live-empty').classList.contains('hidden') && H2.doc.querySelectorAll('#live-list .live-card').length === 0, 'بلا مباريات: "لا مباريات جارية الآن" لم تظهر');
+    r.ok(H2.doc.getElementById('live-empty').textContent.trim() === 'لا مباريات جارية الآن', `(v40.3) النص وحده بلا "ابدأ واحدة!" ("${H2.doc.getElementById('live-empty').textContent.trim()}")`);
     // خرج من الشاشة بغير "رجوع" (تحدي اليوم يخفي شاشة الأونلاين مباشرة): التنبيه التالي يوقف التحديث، لا قراءة كل 20 ثانية بلا نهاية
     const tk = ticks[t0];
     H2.doc.getElementById('online-screen').classList.add('hidden');
