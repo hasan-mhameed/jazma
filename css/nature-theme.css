@@ -1254,3 +1254,16 @@ body.spectator-preparing #scores { visibility: hidden !important; }
 .live-meta { font-size: 0.75rem; color: #94a3b8; }
 .live-watch { flex-shrink: 0; color: #67e8f9; font-size: 0.85rem; }
 .live-friend { color: #facc15; font-size: 0.75rem; }
+
+/* ── v41.1 (فحصك 2026-12-28 على الجوال): الصفحة لا تنزاح أفقياً — تصليح مؤقت حتى إعادة التصميم (المرحلة 4) ──
+   السبب: شريط الحساب المسجَّل (اسم + خبرة + عملات + ☰ + أصدقاء + رسائل) سطر واحد لا ينقسم، عرضه 442px، فيوسّع الصفحة كلها
+   ويُقصّ العنوان. الآن سطران على الجوال، ولا شيء في الصفحة أعرض من الشاشة */
+#app { width: 100%; max-width: 100%; box-sizing: border-box; }
+@media (min-width: 921px) and (max-width: 1200px) { #user-bar { flex-wrap: wrap !important; } }   /* نافذة كمبيوتر ضيقة: كان يتجاوزها */
+@media (max-width: 600px) {
+  h1 { font-size: clamp(1.3rem, 7.6vw, 2rem); }
+  #user-bar { flex-wrap: wrap !important; align-self: stretch; box-sizing: border-box; max-width: 100%; justify-content: center; row-gap: 6px; }
+  #user-info { flex: 1 1 100%; justify-content: space-between; }
+  #user-name { max-width: 34vw; }
+  #setup-screen { max-width: 100%; box-sizing: border-box; }
+}

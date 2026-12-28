@@ -3,10 +3,10 @@ import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/fir
 import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, goOffline,
          query, orderByChild, orderByValue, limitToFirst, limitToLast, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1798320575";
-import { genRoomCode }      from "./core/roomCode.js?v=1798320575";
+import { getCurrentUser }   from "./auth.js?v=1798415980";
+import { genRoomCode }      from "./core/roomCode.js?v=1798415980";
 import { BEAT_MS, ABSENT_MS, seatAbsent, graceTimes, budgetAfterReturn, bankAtPause, BUDGET_MS }
-                            from "./core/presenceRules.js?v=1798320575";
+                            from "./core/presenceRules.js?v=1798415980";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -1457,7 +1457,8 @@ export class OnlineManager {
   }
 
   // المضيف يبدأ المباراة
-  async startMultiGame(voterNums = null) {
+  // need: العدد المطلوب (بحث عشوائي اكتمل) — غادر أحدهم قبل أن تصل المعاملة: لا بدء بعدد أقل بلا تصويت (مراجعة v41.1)
+  async startMultiGame(voterNums = null, need = 0) {
     if (!this.roomCode) return;
     // بدء ذرّي في كتابة واحدة: تصفية اللاعبين + تحويل الحالة إلى "playing" معاً.
     // - يحدث مرة واحدة فقط مهما تعدّد من يظنّ نفسه مضيفاً (لا جلستان منفصلتان)
@@ -1478,6 +1479,7 @@ export class OnlineManager {
           kept[uid] = rest;
         });
         const nums = Object.values(kept).map(p => p.num);
+        if (nums.length < need) return;
         if (nums.length < 2) {
           // غادر مصوّت في اللحظة الأخيرة: لا مباراة بلاعب واحد — نعود لمرحلة التجميع
           if (onlyVoters) { cur.approval = null; cur.waitStartedAt = null; return cur; }
@@ -2142,7 +2144,9 @@ export class OnlineManager {
     return this.writeMatchResult({ reason: "absence", loser: s, winner: this._liveSeat });
   }
   // نفاد بنك p (رآه عدّاد هذه الصفحة): النتيجة "نفد الوقت" — القواعد تشترط النفاد بساعة الخادم والساعة غير موقوفة وصاحبه
-  // حاضر لحظة النفاد (المراجعة 2، رقم 1). الفائز يكتبها فوراً، والنافد بعد 3 ثوانٍ إن لم تُكتب (الفائز بلا شبكة). رُفضت
+  // حاضر لحظة النفاد (المراجعة 2، رقم 1). الفائز يكتبها حين يصله نبض النافد بعد النفاد
+  // (3 ثوانٍ على الأكثر)، والنافد بعد 5 إن لم تُكتب (الفائز بلا شبكة). v41.1 (فحصك 2026-12-27): كانت 3 والفائز يعيد كل 1.5 ثانية،
+  // فيكتب الاثنان عند الثانية الثالثة معاً وتُرفض الثانية — تحذير permission_denied في الـconsole بلا أثر على المباراة. رُفضت
   // (ساعة الجهاز سبقت الخادم بلحظة، أو غاب صاحبها قبلها فتوقفت ساعته): نعيد المحاولة ما دام الشرط قائماً عندنا
   async claimTimeout(p) {
     const code = this.roomCode, me = this.playerNum;
@@ -2151,17 +2155,17 @@ export class OnlineManager {
     if (this._inflight[key] && Date.now() - this._inflight[key] < 20000) return false;
     this._inflight[key] = Date.now();
     try {
-      if (Number(p) === Number(me)) await new Promise(r => setTimeout(r, 3000));
-      for (let i = 0; i < 12; i++) {
+      if (Number(p) === Number(me)) await new Promise(r => setTimeout(r, 5000));
+      for (let i = 0; i < 36; i++) {
         if (this.roomCode !== code || this._matchResult) return false;
         const clk = this._lastClock || {};
         if (typeof clk.pausedAt === "number" || Number(clk.currentPlayer) !== Number(p)) return false;
         // شرطا القواعد كما نراهما: نفد بساعة الخادم، ونبضُ صاحبه بعد النفاد وصلنا (وإلا فلا نرسل كتابة سترفضها — ننتظر)
         const bank = clk.banks ? Number(clk.banks[p]) : NaN, exp = Number(clk.turnStartAt) + bank * 1000;
         const beat = this._live && this._live[p] ? this._live[p].t : null;
-        if (Number.isFinite(exp) && this.serverNow() >= exp && typeof beat === "number" && beat >= exp
-            && await this.writeMatchResult({ reason: "timeout", loser: Number(p), winner: Number(p) === 1 ? 2 : 1 })) return true;
-        await new Promise(r => setTimeout(r, 1500));
+        const ready = Number.isFinite(exp) && this.serverNow() >= exp && typeof beat === "number" && beat >= exp;
+        if (ready && await this.writeMatchResult({ reason: "timeout", loser: Number(p), winner: Number(p) === 1 ? 2 : 1 })) return true;
+        await new Promise(r => setTimeout(r, ready ? 1500 : 500));   // رُفضت: على مهل؛ لم يصل النبض بعد: نسأل كثيراً
       }
       return false;
     } finally { delete this._inflight[key]; }
@@ -2722,6 +2726,8 @@ export class OnlineManager {
     this._unsubs.push(unsub);
   }
   isMyTurn(cp)        { return !this.isSpectator && cp === this.playerNum; }
+  // خرجتُ من مباراة جماعية ما زالت جارية؟ (الواجهة تسجّل من يجيب: isOutOfMatch في onlineGame.js — لوحة الرسم لا تستوردها)
+  amOut()             { return !!this.outCheck?.(); }
 
   async getOpponentUid() {
     if (!this.roomCode) return null;

@@ -1,23 +1,24 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1798320575";
-import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798320575";
-import { updateScoreboard } from "./scoreboard.js?v=1798320575";
-import { config } from "../config/config.js?v=1798320575";
-import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798320575";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798320575";
-import { setBank, applyClockState, stopTurnTimer, wasIdle } from "./turnTimer.js?v=1798320575";
-import { state } from "../core/state.js?v=1798320575";
-import { getCurrentUser } from "../auth.js?v=1798320575";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798320575";
-import { endGame, recordForfeit, recordElimination, playedNow } from "./gameEnd.js?v=1798320575";
-import { renderTurnText } from "./turnManager.js?v=1798320575";
-import { esc } from "./safeText.js?v=1798320575";
-import { refreshInventory } from "./powersUI.js?v=1798320575";
+import { audioManager } from "../audio/audioManager.js?v=1798415980";
+import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798415980";
+import { updateScoreboard } from "./scoreboard.js?v=1798415980";
+import { config } from "../config/config.js?v=1798415980";
+import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798415980";
+import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798415980";
+import { setBank, applyClockState, stopTurnTimer, wasIdle } from "./turnTimer.js?v=1798415980";
+import { state } from "../core/state.js?v=1798415980";
+import { getCurrentUser } from "../auth.js?v=1798415980";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798415980";
+import { endGame, recordForfeit, recordElimination, playedNow } from "./gameEnd.js?v=1798415980";
+import { renderTurnText } from "./turnManager.js?v=1798415980";
+import { esc } from "./safeText.js?v=1798415980";
+import { refreshInventory } from "./powersUI.js?v=1798415980";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
                                  // 2ب: "بدأت — تشاهدها؟" (المحاكي يمرّر جوابه)
                                  confirmWatch = (msg) => (typeof window !== "undefined" && typeof window.confirm === "function" ? window.confirm(msg) : false) }) {
+  onlineManager.outCheck = isOutOfMatch;   // v41.1: اللوحة تسأل "هل خرجتُ؟" (التوهّج تحت المؤشر لمن يلعب فقط)
   const stepName        = document.getElementById("online-step-name");
   const stepLobby       = document.getElementById("online-step-lobby");
   const stepPlaying     = document.getElementById("online-step-playing");
@@ -421,6 +422,9 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
   const randomCountBack  = document.getElementById("random-count-back");
   let _randomWanted = 2;      // العدد المختار
   let _isMultiSearch = false; // هل البحث الجاري جماعي؟
+  let _fullRoom = null;       // { code, room }: غرفة بحثي اكتملت ولم تبدأ بعد (v41.1)
+  let _fullStarting = null;   // كود غرفة بدؤها جارٍ
+  let _fullBackup = null;     // كود غرفة ننتظر أن يبدأها صاحبها
 
   function buildRandomCountChips() {
     if (!randomCountChips) return;
@@ -576,10 +580,11 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
         }
       }
     };
-    tickFn();
     // 4 مرات بالثانية (كساعة المباراة): بـ500مل كان جهازان يعبران حدّ الثانية بفارق
     // يصل لنصف ثانية فيظهر 20 عند أحدهما و19 عند الآخر رغم نفس الختم
+    // (يُحفظ رقمه قبل أول عدّة: قد توقفه هي، أو تكتب ختماً فيُستدعى هذا من داخلها — كان يبقى عدّاد لا يُمحى)
     _searchTimerId = setInterval(tickFn, 250);
+    tickFn();
   }
 
   // ── نافذة الموافقة المتزامنة ───────────────────────────────
@@ -899,6 +904,7 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
       onlineManager.onLobbyUpdate((players, room) => {
         // آلة البحث تعمل في مرحلة البحث فقط: بعد بدء المباراة كانت تستمر خفيةً مع كل
         // حركة (أختام وعدّادات وكتابات، وحتى فتح جولة تصويت داخل مباراة جارية)
+        _fullRoom = null;
         if (!_isMultiSearch || (room && room.status && room.status !== "lobby")) return;
         const list = Object.values(players || {}).sort((a, b) => a.num - b.num);
         const count = list.length;
@@ -995,15 +1001,18 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
         const roundPending = !!apNow && apNow.state !== "asking"
           && typeof apNow.startedAt === 'number'
           && ((onlineManager.serverNow?.() || Date.now()) - apNow.startedAt) <= 25000;
+        // v41.1 (فحصك 2026-12-27): اكتمل العدد — لا ختم تجميع ولا ضبط له: البدء الآن. كان الختم يُكتب هنا ويُمسح أسفله، وكتابات
+        // Firebase تصل مستمعها محلياً في اللحظة نفسها، فتدور الدالة حول نفسها حتى "Maximum call stack size exceeded" (مئات الكتابات)
+        const full = count >= max && room?.status === "lobby";
         // ختم التجميع يُكتب لحظة تكوّن المجموعة ويكمل عليه المنضمّون اللاحقون
-        if (isRoomOwner() && !_approvalOpen && !roundPending && typeof room?.waitStartedAt !== 'number') {
+        if (isRoomOwner() && !full && !_approvalOpen && !roundPending && typeof room?.waitStartedAt !== 'number') {
           onlineManager.markWaitStart();
         }
         // شبكة أمان: لو بقيت المجموعة بلا ختم (أي مسار لم نتوقّعه) نضبطه
         // — يمنع "الانتظار اللانهائي بلا عدّاد" مهما كان السبب
         const stampStale = (typeof room?.waitStartedAt === 'number')
           && ((onlineManager.serverNow?.() || Date.now()) - room.waitStartedAt) > (SEARCH_WAIT_SEC + 5) * 1000;
-        if (!_approvalOpen && !roundPending && (typeof room?.waitStartedAt !== 'number' || stampStale)) {
+        if (!full && !_approvalOpen && !roundPending && (typeof room?.waitStartedAt !== 'number' || stampStale)) {
           if (!_waitFixTimer) {
             _waitFixTimer = setTimeout(() => {
               _waitFixTimer = null;
@@ -1021,13 +1030,11 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
           }
         } else if (_waitFixTimer) { clearTimeout(_waitFixTimer); _waitFixTimer = null; }
         // اكتمل العدد → بدء مباشر (حتى لو كانت نافذة الموافقة مفتوحة نلغيها)
-        if (count >= max && room?.status === "lobby") {
+        if (full) {
+          _fullRoom = { code: onlineManager.roomCode, room };
           stopSearchCountdown();
           if (_approvalOpen) closeApproval();
-          if (isRoomOwner()) {
-            onlineManager.clearRoundState();
-            onlineManager.startMultiGame();
-          }
+          if (isRoomOwner()) startFullRoom(); else armFullBackup(list);
         } else if (roundPending) {
           stopSearchCountdown();          // انتقال بين جولتين/إلى المباراة: بلا عدّاد
         } else if (count >= 2 && !_approvalOpen) {
@@ -1083,6 +1090,30 @@ export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
       showError(e.message || "تعذّر البحث");
       showStep("name");
     }
+  }
+
+  // ── اكتمل عدد البحث الجماعي: مسح ختم التجميع وجولته ثم بدء المباراة — مرة واحدة (v41.1) ──
+  // المسح يصل مستمع اللوبي في اللحظة نفسها (قبل أن يرجع) فيُستدعى هذا من داخله: الحارس يمنع التكرار. لم تبدأ بعد ثانيتين
+  // (انقطاع ألغى المعاملة) والغرفة ما زالت مكتملة: نعيد (5 محاولات)
+  async function startFullRoom(tries = 0) {
+    const code = onlineManager.roomCode, room = _fullRoom?.room;
+    if (!code || !room || _fullStarting === code) return;
+    _fullStarting = code;
+    if (typeof room.waitStartedAt === 'number' || room.approval) onlineManager.clearRoundState();
+    try { await onlineManager.startMultiGame(null, room.maxPlayers || _randomWanted); } catch {}
+    setTimeout(() => {
+      if (_fullStarting === code) _fullStarting = null;
+      if (tries < 4 && stillFull(code)) startFullRoom(tries + 1);
+    }, 2000);
+  }
+  const stillFull = (code) => _isMultiSearch && _fullRoom?.code === code && onlineManager.roomCode === code;
+  // صاحب الغرفة لم يبدأها (قفل هاتفه لحظة الاكتمال والخادم لم يلحظ بعد): بعد 5 ثوانٍ يبدؤها المقعد التالي، ثم من بعده.
+  // البدء معاملة ذرّية: مباراة واحدة مهما تعدّد من يحاول (مراجعة v41.1)
+  function armFullBackup(list) {
+    const code = onlineManager.roomCode, idx = Math.max(0, list.findIndex(p => p.num === onlineManager.playerNum));
+    if (_fullBackup === code) return;
+    _fullBackup = code;
+    setTimeout(() => { if (_fullBackup === code) _fullBackup = null; if (stillFull(code)) startFullRoom(); }, 5000 + 2000 * idx);
   }
 
   // ── إلغاء البحث العشوائي ────────────────────────────────────

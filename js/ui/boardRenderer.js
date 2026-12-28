@@ -1,20 +1,20 @@
 // 📄 boardRenderer.js — v18.0 (Living Board — clean architecture)
 // طبقات منظمة + ticker مركزي + نظام جاهز للعناصر الخاصة
 
-import { state }                              from "../core/state.js?v=1798320575";
-import { makeKey }                            from "../utils.js?v=1798320575";
-import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1798320575";
-import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1798320575";
-import { endGame }                            from "./gameEnd.js?v=1798320575";
-import { audioManager }                       from "../audio/audioManager.js?v=1798320575";
-import { checkSquaresAround }                 from "../core/logic.js?v=1798320575";
-import { onlineManager }                      from "../firebase.js?v=1798320575";
-import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1798320575";
-import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798320575";
-import { refreshInventory } from "./powersUI.js?v=1798320575";
-import { maybeShowTutorial } from "./powerTutorial.js?v=1798320575";
-import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank, noteMyAct } from "./turnTimer.js?v=1798320575";
-import { resetMatchCoins, addMatchCoins, GEM_COINS } from "../core/wallet.js?v=1798320575";
+import { state }                              from "../core/state.js?v=1798415980";
+import { makeKey }                            from "../utils.js?v=1798415980";
+import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1798415980";
+import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1798415980";
+import { endGame }                            from "./gameEnd.js?v=1798415980";
+import { audioManager }                       from "../audio/audioManager.js?v=1798415980";
+import { checkSquaresAround }                 from "../core/logic.js?v=1798415980";
+import { onlineManager }                      from "../firebase.js?v=1798415980";
+import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1798415980";
+import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798415980";
+import { refreshInventory } from "./powersUI.js?v=1798415980";
+import { maybeShowTutorial } from "./powerTutorial.js?v=1798415980";
+import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank, noteMyAct, outOfTime } from "./turnTimer.js?v=1798415980";
+import { resetMatchCoins, addMatchCoins, GEM_COINS } from "../core/wallet.js?v=1798415980";
 
 // ═══════════════════════════════════════════════════════
 //  الحالة العامة
@@ -402,12 +402,16 @@ function addEdge(r1,c1,r2,c2,cfg) {
   const obj = { key, line, glow, x1,y1,x2,y2, r1,c1,r2,c2, drawn:false };
 
   hit.on('pointerover', () => {
-    if (obj.drawn || cfg.spectator) return;   // المشاهد: لا توهّج يوحي بإمكانية اللعب
+    // من لا يلعب لا يرى توهّجاً ولا مؤشر يد يوحيان بإمكانية اللعب: المشاهد، ومن خرج واختار متابعة المشاهدة (فحصك 2026-12-28)،
+    // وبعد انتهاء المباراة
+    const plays = !cfg.spectator && !state.gameFinished && !onlineManager.amOut?.();
+    hit.cursor = plays ? 'pointer' : 'default';
+    if (obj.drawn || !plays) return;
     drawLine(line, x1,y1,x2,y2, THEME.edgeHover, 3.5, 0.8);
     drawLine(glow, x1,y1,x2,y2, THEME.edgeHover, 9, 0.25); glow.alpha = 1;
   });
   hit.on('pointerout', () => {
-    if (obj.drawn || cfg.spectator) return;
+    if (obj.drawn) return;   // (خرجتُ والمؤشر فوق خط: توهّجه يُمحى)
     drawLine(line, x1,y1,x2,y2, THEME.edgeIdle, 2.5);
     glow.clear(); glow.alpha = 0;
   });
@@ -433,6 +437,7 @@ export function handleEdgeClick(obj, cfg, isOpponentMove=false, forcedPlayer=nul
   if (cfg.spectator && !isOpponentMove) return;
   if (cfg.aiMode === 'online' && !isOpponentMove && !onlineManager.isMyTurn(state.currentPlayer)) return;
   if (obj.drawn || state.lines.has(obj.key)) return;
+  if (cfg.aiMode === 'online' && !isOpponentMove && outOfTime(state.currentPlayer)) return;   // نفد وقتي: النتيجة في الطريق
   if (!isOpponentMove) noteMyAct();   // 3.7: لستُ واقفاً — العدّ من هذا الخط
 
   // في التعدد: صاحب الحركة يأتي صريحاً مع الحركة (لا نعتمد على currentPlayer المحلي)

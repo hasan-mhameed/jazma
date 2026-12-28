@@ -147,7 +147,7 @@ export async function codeFormatJoin(verbose = false) {
     w.server.reads = [];
     for (const bad of ['ABC', 'O0I1L23A', code + 'Z', 'AB/C.D#E', '1234567']) {
       B.joinCode(bad); await w.run(300);
-      r.ok(/8 خانات/.test(B.errorText()) && roomReads(w, B.name).length === 0 && B.om.roomCode !== code, `(أ) رقم خاطئ "${bad}": رسالة واضحة ولا قراءة ولا انضمام`);
+      r.ok(/8 خانات/.test(B.errorText()) && roomReads(w, B.name).length === 0 && B.om.roomCode !== code, `(أ) رقم خاطئ "${bad}": رسالة واضحة ولا قراءة ولا انضمام ("${B.errorText().slice(0, 50)}"، ${JSON.stringify(roomReads(w, B.name).slice(0, 2))})`);
     }
     B.joinCode(messy(code));
     r.ok(await waitFor(w, () => A.matches.length && B.matches.length), '(أ) انضمّ بحروف صغيرة وبشرطة وفراغات، وبدأت المباراة');

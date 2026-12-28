@@ -1,9 +1,9 @@
 // 📄 ui/xpUI.js
 // شريط XP في user-bar + popup ترقية المستوى
 
-import { getXP, getLevelFromXP, LEVELS, XP_RULES } from "../xp.js?v=1798320575";
-import { getCurrentUser } from "../auth.js?v=1798320575";
-import { esc } from "./safeText.js?v=1798320575";
+import { getXP, getLevelFromXP, LEVELS, XP_RULES } from "../xp.js?v=1798415980";
+import { getCurrentUser } from "../auth.js?v=1798415980";
+import { esc } from "./safeText.js?v=1798415980";
 
 // ── تحديث شريط XP ─────────────────────────────────────────────────
 export async function refreshXPBar() {
@@ -29,33 +29,27 @@ export async function refreshXPBar() {
   }
 }
 
-// ── popup اكتساب XP + ترقية ────────────────────────────────────────
+// ── popup ترقية المستوى ────────────────────────────────────────
+// v41.1 (قرارك 2026-12-27): الرقم نفسه سطر ثابت في نافذة النتيجة، والإشعار العابر للترقية وحدها — وشريط الخبرة يُحدَّث في الحالتين
 export function showXPGain(result) {
   if (!result || result.gained <= 0) return;
+  if (!result.leveledUp) { refreshXPBar(); return; }
 
   document.getElementById('xp-gain-popup')?.remove();
 
   const popup = document.createElement('div');
   popup.id    = 'xp-gain-popup';
 
-  if (result.leveledUp) {
-    popup.innerHTML = `
-      <div class="xp-popup-inner xp-levelup">
-        <div class="xp-popup-title">🎉 ترقية مستوى!</div>
-        <div class="xp-popup-level">
-          ${esc(result.before.current.icon)} ${esc(result.before.current.title)}
-          <span class="xp-arrow">→</span>
-          ${esc(result.newLevel.icon)} ${esc(result.newLevel.title)}
-        </div>
-        <div class="xp-popup-gained">+${esc(result.gained)} XP</div>
-      </div>`;
-  } else {
-    popup.innerHTML = `
-      <div class="xp-popup-inner">
-        <div class="xp-popup-gained">+${esc(result.gained)} XP</div>
-        <div class="xp-popup-level">${esc(result.after.current.icon)} ${esc(result.after.current.title)}</div>
-      </div>`;
-  }
+  popup.innerHTML = `
+    <div class="xp-popup-inner xp-levelup">
+      <div class="xp-popup-title">🎉 ترقية مستوى!</div>
+      <div class="xp-popup-level">
+        ${esc(result.before.current.icon)} ${esc(result.before.current.title)}
+        <span class="xp-arrow">→</span>
+        ${esc(result.newLevel.icon)} ${esc(result.newLevel.title)}
+      </div>
+      <div class="xp-popup-gained">+${esc(result.gained)} XP</div>
+    </div>`;
 
   document.body.appendChild(popup);
   setTimeout(() => {
@@ -64,7 +58,7 @@ export function showXPGain(result) {
       popup.remove();
       refreshXPBar();
     }, 400);
-  }, result.leveledUp ? 3500 : 2500);
+  }, 3500);
 }
 
 // ── init ──────────────────────────────────────────────────────────
@@ -123,6 +117,6 @@ function renderXPGuide(container) {
     </div>`;
   container.querySelector('#xpg-rules-btn')?.addEventListener('click', () => {
     document.getElementById('xp-guide-modal')?.classList.add('hidden');
-    import('./guideUI.js?v=1798320575').then(m => m.openGuide('rules')).catch(() => {});
+    import('./guideUI.js?v=1798415980').then(m => m.openGuide('rules')).catch(() => {});
   });
 }

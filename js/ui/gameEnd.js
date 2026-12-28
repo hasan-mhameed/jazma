@@ -2,20 +2,20 @@
 // النهايات: اكتمال اللوحة، نفاد بنك الوقت، انسحاب/انقطاع الخصوم (نافذة النتيجة + التسجيل)،
 // والانسحاب بالزر (تسجيل الخسارة فقط — recordForfeit)، والخروج من مباراة جماعية جارية
 // (نفاد الوقت أو الانقطاع بلا عودة — recordElimination، v35.7).
-import { audioManager } from "../audio/audioManager.js?v=1798320575";
+import { audioManager } from "../audio/audioManager.js?v=1798415980";
 import { updateAIStats, updateLocalStats, updateOnlineStats,
-         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1798320575";
-import { saveMatch } from "../history.js?v=1798320575";
-import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1798320575";
-import { showNewAchievements } from "./achievementsUI.js?v=1798320575";
-import { calcXP, addXP } from "../xp.js?v=1798320575";
-import { showXPGain } from "./xpUI.js?v=1798320575";
-import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1798320575";
-import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1798320575";
-import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS, playedFraction } from "../core/matchResult.js?v=1798320575";
-import { state } from "../core/state.js?v=1798320575";
-import { esc } from "./safeText.js?v=1798320575";
-import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1798320575";
+         updateMultiStats, currentUser, getAllStats } from "../auth.js?v=1798415980";
+import { saveMatch } from "../history.js?v=1798415980";
+import { checkAchievements, updateStreak, getTotalMatches } from "../achievements.js?v=1798415980";
+import { showNewAchievements } from "./achievementsUI.js?v=1798415980";
+import { calcXP, addXP } from "../xp.js?v=1798415980";
+import { showXPGain } from "./xpUI.js?v=1798415980";
+import { takeDailyToken, finishDailyChallenge } from "./dailyChallengeUI.js?v=1798415980";
+import { commitMatchCoins, getMatchCoins } from "../core/wallet.js?v=1798415980";
+import { computeMatchResult, multiHistoryResult, getMyNum, OUT_LABELS, playedFraction } from "../core/matchResult.js?v=1798415980";
+import { state } from "../core/state.js?v=1798415980";
+import { esc } from "./safeText.js?v=1798415980";
+import { localStatsKey, isSafeKey } from "../core/statsKey.js?v=1798415980";
 
 export let _matchStartTime = Date.now();
 // مرة واحدة لكل مباراة: نهايتان متزامنتان (مثلاً آخر حركة + خروج خصم) لا تسجّلان مرتين
@@ -223,12 +223,13 @@ async function doRecord(cfg, R, scores, { silent = false, startedAt, daily, play
   if (daily) {
     // التحدي اليومي يتولى الـ XP بنفسه
     try {
-      await finishDailyChallenge(
+      const d = await finishDailyChallenge(
         mainResult,
         scores[1] || 0,
         scores[2] || 0,
         daily
       );
+      if (d) xp = { gained: d.gained, played: 1, daily: d };
     } catch (e) { console.warn("recordMyResult: daily", e); }
   } else {
     const xpData = {
@@ -314,6 +315,19 @@ function commitCoinsOnce(cfg = null) {
       .catch(() => ({ earned: 0, total: null }));
   }
   return _coinsPromise;
+}
+
+// نصّ سطر الخبرة، أو null (خاسر بلا خبرة، ومباراة محلية كاملة: لا سطر)
+function xpRowText({ gained: g, daily }, result, played) {
+  if (daily) {   // تحدي اليوم: من أين جاء الرقم (قرارك 2026-12-28)
+    const what = result === "win" ? "للفوز" : result === "draw" ? "للتعادل" : null;
+    return what && daily.base > 0 ? `⭐ +${g} خبرة (${daily.base} ${what} + ${daily.bonus} للتحدي)` : `⭐ +${g} خبرة (لإكمال تحدي اليوم)`;
+  }
+  const pct = Math.round(played * 100);
+  if (g > 0) return played < 1 ? `⭐ +${g} خبرة (لُعب ${pct}% من اللوحة)` : `⭐ +${g} خبرة`;
+  if (played < 1 && (result === "win" || result === "draw"))
+    return played > 0 ? `⭐ بلا خبرة — لُعب ${pct}% من اللوحة فقط` : "⭐ بلا خبرة — انتهت قبل أن تُلعب";
+  return null;
 }
 
 // سطر ملاحظة تحت الترتيب في نافذة النتيجة (خبرة ناقصة، عملات ضاعت أو رُبحت) — note-row: بلا ميدالية (css: كانت 🥉 تظهر
@@ -427,13 +441,9 @@ export async function endGame(cfg, scores, forced = false, loserPlayer = null, e
       winnerDetails.appendChild(row);
     });
 
-    // ⭐ 3.7: خبرة مباراة انتهت قبل اكتمال لوحتها — لماذا هي أقل من المعتاد (الكاملة يقولها إشعار الخبرة وحده كما كان)
-    if (rec && rec.xp && played < 1 && (R.myResult === "win" || R.myResult === "draw")) {
-      const pct = Math.round(played * 100), g = rec.xp.gained;
-      addNoteRow(winnerDetails, "xp-row", "#6d28d9", "rgba(167,139,250,0.12)", "rgba(167,139,250,0.3)",
-        g > 0 ? `⭐ +${g} خبرة (لُعب ${pct}% من اللوحة)`
-              : played > 0 ? `⭐ بلا خبرة — لُعب ${pct}% من اللوحة فقط` : "⭐ بلا خبرة — انتهت قبل أن تُلعب");
-    }
+    // ⭐ v41.1 (قرارك 2026-12-27): خبرتي سطر ثابت لكل من كسبها (الفائز والمتعادل والثاني والثالث في الجماعي)، وسبب نقصها
+    const xpText = rec && rec.xp ? xpRowText(rec.xp, R.myResult, played) : null;
+    if (xpText) addNoteRow(winnerDetails, "xp-row", "#6d28d9", "rgba(167,139,250,0.12)", "rgba(167,139,250,0.3)", xpText);
     // 💎 3.7: عملات ضاعت (انقطعت ولم تعد، أو وقفت بلا لعب)
     if (lostCoins > 0 && R.me != null) {
       addNoteRow(winnerDetails, "lost-row", "#b91c1c", "rgba(248,113,113,0.12)", "rgba(248,113,113,0.3)",

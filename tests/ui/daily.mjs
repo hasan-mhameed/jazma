@@ -633,4 +633,31 @@ async function dailyNoTimer() {
   return r;
 }
 
-export const DAILY_ALL = [dailyNoTimer, dailyGenerator, dailyAiSeed, dailyAttemptUI, dailyCountdown, dailyExitButton, gapsWiring];
+// ── v41.1: خبرة تحدي اليوم سطر ثابت مفصّل في نافذة النتيجة الحقيقية، والإشعار العابر للترقية وحدها، وشريط الخبرة يُحدَّث ──
+async function dailyXpRow() {
+  const r = checker('v41.1: تحدي اليوم حتى نافذة النتيجة — سطر الخبرة المفصّل = ما زاد فعلاً، والإشعار العابر عند الترقية فقط');
+  for (const [name, start] of [['بلا ترقية', 5000], ['مع ترقية', 95]]) {
+    const H = await bootApp({ data: { 'users/me': { uid: 'me', name: 'أنا', xp: start } } });
+    const $ = id => H.doc.getElementById(id);
+    try {
+      H.win.PIXI = pixiStub(); H.win.confirm = () => true;
+      const DC = await H.import('js/dailyChallenge.js'), X = await H.import('js/xp.js'), G = await H.import('js/ui/gameEnd.js');
+      const c = DC.getDailyConfig(), base = X.calcXP({ mode: 'ai', result: 'win', aiDifficulty: c.difficulty, gridSize: c.gridSize }), sum = base + X.XP_RULES.daily.win, sq = (c.gridSize - 1) ** 2;
+      const lvUp = X.getLevelFromXP(start + sum).current.level > X.getLevelFromXP(start).current.level;
+      $('daily-btn').click(); await H.settle(0, 10); $('daily-start-btn').click(); await H.settle(10, 20);
+      const barBefore = $('xp-text').textContent;
+      const now0 = H.win.Date.now; H.win.Date.now = () => now0.call(H.win.Date) + 90_000;   // لُعب 90 ثانية (القواعد ترفض فوزاً في أقل من 5 ثوانٍ)
+      await G.endGame({ aiMode: 'ai', aiDifficulty: c.difficulty, online: false, rows: c.gridSize, cols: c.gridSize, players: 2, multiPlayers: null, colors: ['#f00', '#00f'] }, { 1: sq, 2: 0 });
+      await H.settle(0, 30); for (let i = 0; i < 20; i++) await H.settle(100, 2);
+      const row = H.doc.querySelector('#winner-details .xp-row')?.textContent;
+      r.ok(row === `⭐ +${sum} خبرة (${base} للفوز + 20 للتحدي)` && Number(H.fb.get('users/me/xp')) === start + sum, `${name}: السطر "${row}"، والخبرة ${start} ← ${H.fb.get('users/me/xp')}`);
+      r.ok(!!$('xp-gain-popup') === lvUp && lvUp === (start === 95), `${name}: الإشعار العابر ${lvUp ? 'يجب أن يظهر' : 'يجب ألا يظهر'} (${!!$('xp-gain-popup')})`);
+      if (!lvUp) r.ok($('xp-text').textContent !== barBefore, `${name}: شريط الخبرة محدَّث (${barBefore} ← ${$('xp-text').textContent})`);
+      r.ok(H.errors.length === 0, `${name}: أخطاء ${JSON.stringify(H.errors).slice(0, 200)}`);
+    } catch (e) { r.ok(false, name + ' خطأ: ' + String(e.stack || e).split('\n').slice(0, 3).join(' | ')); }
+    H.close();
+  }
+  return r;
+}
+
+export const DAILY_ALL = [dailyXpRow, dailyNoTimer, dailyGenerator, dailyAiSeed, dailyAttemptUI, dailyCountdown, dailyExitButton, gapsWiring];

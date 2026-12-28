@@ -88,7 +88,7 @@ function suite(title) {
 
 // سياق متصفح بكل التزييف: يعيد { context, rtdb, log } — log: الطلبات الخارجية، اتصالات القاعدة، المخالفات، الأخطاء
 // shared: قاعدة سيناريو سابق في السيناريو نفسه (3.6أ: صفحتان لاعبان على قاعدة واحدة — كلٌّ بحسابه)
-async function makeContext(browser, { uid = 'userA', ws = 'ok', sw = 'block', initLocalStorage = null, device = null, tokenTtl = '3600', shared = null } = {}) {
+async function makeContext(browser, { uid = 'userA', ws = 'ok', sw = 'block', initLocalStorage = null, device = null, tokenTtl = '3600', shared = null, registered = null } = {}) {
   const rtdb = shared || new FakeRTDB({ order: 'rules-first' });
   if (!shared) { rtdb.delay = 2; await rtdb.listen(0); }
   // المصافحة تُعلن خادماً فرعياً (كـ s-gke-…firebaseio.com الحقيقي) — فإعادة الاتصال تذهب إليه وتمرّ على السياسة أيضاً
@@ -127,7 +127,7 @@ async function makeContext(browser, { uid = 'userA', ws = 'ok', sw = 'block', in
     let body = {}; try { body = JSON.parse(req.postData() || '{}'); } catch {}
     // tokenTtl قصير ← الحزمة تجدّد الرمز فوراً عبر securetoken (لتُفحص في السياسة)
     if (u.pathname.endsWith('/accounts:signUp')) return json({ kind: 'identitytoolkit#SignupNewUserResponse', idToken: tok, refreshToken: 'r-' + uid, expiresIn: tokenTtl, localId: uid });
-    if (u.pathname.endsWith('/accounts:lookup')) return json({ kind: 'identitytoolkit#GetAccountInfoResponse', users: [{ localId: uid, createdAt: '1700000000000', lastLoginAt: '1700000000000', providerUserInfo: [] }] });
+    if (u.pathname.endsWith('/accounts:lookup')) return json({ kind: 'identitytoolkit#GetAccountInfoResponse', users: [{ localId: uid, createdAt: '1700000000000', lastLoginAt: '1700000000000', providerUserInfo: [], ...(registered ? { email: 'player@example.invalid', emailVerified: true, displayName: registered, providerUserInfo: [{ providerId: 'password', email: 'player@example.invalid', federatedId: 'player@example.invalid', rawId: 'player@example.invalid', displayName: registered }] } : {}) }] });
     if (u.pathname.endsWith('/accounts:update')) return json({ kind: 'identitytoolkit#SetAccountInfoResponse', localId: uid, displayName: body.displayName, providerUserInfo: [], idToken: tok, refreshToken: 'r-' + uid, expiresIn: '3600' });
     if (u.pathname.endsWith('/v1/token')) return json({ access_token: tok, expires_in: '3600', token_type: 'Bearer', refresh_token: 'r-' + uid, id_token: tok, user_id: uid, project_id: 'jazma-e17c5' });
     if (u.pathname.endsWith('/v1/projects')) return json({ projectId: 'jazma-e17c5', authorizedDomains: ['127.0.0.1', 'localhost'] });
@@ -354,7 +354,7 @@ scenario('guest-game', async () => {
 // ثم مباراة ثانية ينفد فيها بنك صاحب الدور: main.js يطلب "نفد الوقت" من الخادم (claimTimeout) — لا نهاية بعدّاد الجهاز وحده
 // جاسوس على دوال onlineManager في الصفحة (الوحدة نفسها التي تستوردها اللعبة — بالرقم نفسه): يسجّل كل نداء ثم يمرّره كما هو.
 // للوصلات التي لا يظهر أثرها في القاعدة إلا في سباق (الحركة الأخيرة تنتظر قبولها) أو في حالة نادرة (الساعة الاحتياطية)
-const SPIED = ['settleFinal', 'ensureClock', 'initClock', 'timeOutSelfMulti', 'markSelfInactive', 'pushTurnSkip'];
+const SPIED = ['settleFinal', 'ensureClock', 'initClock', 'timeOutSelfMulti', 'markSelfInactive', 'pushTurnSkip', 'startMultiGame', 'markWaitStart', 'clearRoundState'];
 async function spy(page) {
   await page.evaluate(async (names) => {
     const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v');
@@ -710,11 +710,21 @@ scenario('online-duo-timeout', async () => {
   try {
     const cp = Number(room().clock?.currentPlayer || 1);
     r.ok(typeof room().clock?.startedAt === 'number', 'بدأت المباراة وساعتها');
+    rtdb.delay = 90;   // شبكة حقيقية (ذهاباً وإياباً ~180ms): يكشف كتابتين متزامنتين للنتيجة (v41.1)
     rtdb.setAt(`rooms/${code}/clock/banks/${cp}`, 2); rtdb.broadcast(`rooms/${code}/clock/banks/${cp}`);   // بنك صاحب الدور ثانيتان
+    // نفد وقته ولم تُكتب النتيجة بعد: خطّ متأخر منه لا يُرسم ولا يُرسل (كان ينقل الدور فتستمر المباراة وبنكه صفر)
+    { const c0 = room().clock, late = cp === 1 ? pa : pb, before = Object.keys(room().moves || {}).length;
+      while (Date.now() < Number(c0.turnStartAt) + 2000 + 250) await sleep(20);
+      const open = !room().result; await clickLine(late, LINES3[0]); await sleep(250); await clickLine(late, LINES3[4]);
+      const drawn = await late.evaluate(async () => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); return (await import('/jazma/js/core/state.js?v=' + v)).state.lines.size; });
+      r.ok(open && drawn === 0 && Object.keys(room().moves || {}).length === before, `بعد نفاد الوقت وقبل النتيجة: لا خط (النتيجة لم تُكتب بعد: ${open}، مرسوم ${drawn})`); }
     let res = null;
     for (let i = 0; i < 100 && !(res = room().result); i++) await sleep(150);
     r.ok(res && res.reason === 'timeout' && res.loser === cp && room().status === 'finished', `نتيجة "نفد الوقت" من الخادم: ${JSON.stringify(res)}`);
-    await sleep(1500);
+    const shownEnd = async (p) => p.evaluate(() => !document.getElementById('winner-screen').classList.contains('hidden'));
+    for (let i = 0; i < 40 && !(await shownEnd(pa) && await shownEnd(pb)); i++) await sleep(200);
+    const twice = (rtdb.denied || []).filter(d => /"reason":"timeout"/.test(String(d.d)));
+    r.ok(twice.length === 0, `النتيجة تكتبها صفحة واحدة — لا رفض في الـconsole (${twice.map(d => d.uid)})`);
     const ended = async (p) => p.evaluate(() => { const w = document.getElementById('winner-screen'); return !!w && !w.classList.contains('hidden'); });
     r.ok(await ended(pa) && await ended(pb), 'الصفحتان أظهرتا النهاية');
   } finally { await W.close(); }
@@ -806,6 +816,31 @@ scenario('online-duo-phone-width', async () => {
       r.ok(st.sw <= st.w && st.over.length === 0 && st.shop === 2 && st.small === 0, `عرض ${n}: ${JSON.stringify(st)}`);
     }
   } finally { await W.close(); }
+});
+
+// ── v41.1 (فحصك 2026-12-28): حساب مسجَّل على الجوال — شريطه كان 442px فيوسّع الصفحة الرئيسية كلها ويُقصّ العنوان. (فحوص العرض قبله
+// كانت بضيف، وشريط الضيف أقصر) ──
+scenario('phone-width-registered', async () => {
+  const r = suite('v41.1 متصفح: حساب مسجَّل على الجوال (430 إلى 320) — الصفحة لا تنزاح أفقياً، والعنوان والأزرار كاملة، في الرئيسية والمباراة');
+  const { context, log, close } = await makeContext(browser, { device: devices['iPhone 13'], registered: 'محمد عبد الرحمن الطويل' });
+  const p = await context.newPage();
+  const look = () => p.evaluate(() => { const w = document.documentElement.clientWidth;
+    const out = [...document.querySelectorAll('body *')].filter(e => { const b = e.getBoundingClientRect(), cs = getComputedStyle(e); return b.width > 0 && b.height > 0 && cs.visibility !== 'hidden' && b.left > -900 && (b.right > w + 1 || b.left < -1); }).map(e => e.id || e.className || e.tagName);
+    return { w, sw: document.documentElement.scrollWidth, out: out.slice(0, 5), bar: !!document.getElementById('user-bar')?.getBoundingClientRect().width }; });
+  try {
+    await guestLogin(p, log);
+    await p.evaluate(() => { document.getElementById('coins-count').textContent = '12450'; document.getElementById('xp-level-label').textContent = '🔥 محترف متقدّم'; });
+    const guest = await p.evaluate(() => !document.getElementById('guest-upgrade-banner')?.classList.contains('hidden') && document.getElementById('guest-upgrade-banner')?.getBoundingClientRect().width > 0);
+    const seen = {};
+    for (const vw of [430, 412, 390, 375, 360, 320]) { await p.setViewportSize({ width: vw, height: 740 }); await sleep(250); seen[vw] = await look(); if (vw === 390) await shot(p, 'home390.png'); }
+    r.ok(!guest && Object.values(seen).every(x => x.bar && x.sw <= x.w && x.out.length === 0), `الرئيسية: ${JSON.stringify(seen)}`);
+    await p.setViewportSize({ width: 360, height: 740 }); await sleep(200);
+    r.ok(await p.evaluate(() => ['friends-btn', 'messages-btn', 'nav-menu-toggle', 'xp-info-btn', 'coins-badge'].every(id => { const e = document.getElementById(id), b = e.getBoundingClientRect(), t = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return b.width > 0 && !!t && (t === e || e.contains(t)); })), 'أزرار الشريط كلها ظاهرة وقابلة للنقر على 360');
+    await p.click('#start-game'); await p.waitForSelector('canvas', { state: 'visible', timeout: 15000 }); await sleep(600);
+    const game = {}; for (const vw of [430, 390, 360, 320]) { await p.setViewportSize({ width: vw, height: 740 }); await sleep(400); game[vw] = await look(); if (vw === 360) await shot(p, 'game360.png'); }
+    r.ok(Object.values(game).every(x => x.sw <= x.w && x.out.length === 0), `المباراة: ${JSON.stringify(game)}`);
+    await settleNoViolations(r, p, log, 'المسجَّل');
+  } finally { await close(); }
 });
 
 // ── v41.0: دليل اللعبة على الجوال — تبويب القواعد مقروء كاملاً (يُمرَّر، ولا يخرج نصّ عن الشاشة)، ومن دليل الخبرة إليه ──
@@ -971,12 +1006,107 @@ scenario('online-multi3-timeout', async () => {
     r.ok(told.every(n => n === 1), `الباقيان أُبلغا مرة واحدة (${told})`);
     const outCard = await byUid[outUid].evaluate(() => document.body.innerText.includes('خرجت من المباراة') || document.body.innerText.includes('نفد وقتك'));
     r.ok(outCard, 'الخارج يرى بطاقة خروجه');
+    // v41.1 (فحصك 2026-12-28): اختار "تابع المشاهدة" — لا توهّج ولا مؤشر يد فوق الخطوط، ومن يلعب ما زال يراهما
+    const po = byUid[outUid], pn = byUid[uidOf(nextSeat)];
+    await po.evaluate(() => [...document.querySelectorAll('#out-card button')].find(b => b.textContent.includes('المشاهدة'))?.click());
+    const over = async (p) => { await p.evaluate(() => { document.querySelectorAll('.power-tut-overlay .ptc-btn').forEach(b => b.click()); document.querySelector('canvas').scrollIntoView({ block: 'center' }); });
+      // الخط العلوي الأيمن (نافذة الإنجاز تغطي أسفل اللوحة)
+      const box = await (await p.$('canvas')).boundingBox(), x = box.x + box.width * 0.69, y = box.y + box.height * 0.12;
+      const light = async () => { const b64 = (await p.screenshot({ clip: { x: x - 20, y: y - 3, width: 40, height: 6 } })).toString('base64');
+        return p.evaluate(async (d) => { const im = new Image(); im.src = 'data:image/png;base64,' + d; await im.decode(); const c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+          const q = g.getImageData(0, 0, im.width, im.height).data; let t = 0; for (let k = 0; k < q.length; k += 4) t += q[k] + q[k + 1] + q[k + 2]; return Math.round(t / (q.length / 4)); }, b64); };
+      await p.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.3); await sleep(300); const before = await light();
+      await p.mouse.move(x - 1, y); await p.mouse.move(x, y); await sleep(400);
+      const cur = await p.evaluate(() => document.querySelector('canvas').style.cursor), up = (await light()) - before;
+      await p.mouse.move(5, 5); return { cur, up }; };
+    const hOut = await over(po), hIn = await over(pn);
+    r.ok(!(await po.$('#out-card')) && Math.abs(hOut.up) < 25 && hOut.cur !== 'pointer', `الخارج يشاهد: لا توهّج تحت المؤشر (${JSON.stringify(hOut)})`);
+    r.ok(hIn.up > 60 && hIn.cur === 'pointer', `ومن يلعب: التوهّج كما هو (${JSON.stringify(hIn)})`);
     // الباقيان يكملان: خط من كلٍّ منهما
     const pages = Object.fromEntries([1, 2, 3].map(n => [n, byUid[uidOf(n)]]));
     const seq = []; for (let i = 0; i < 2; i++) { seq.push(Number(room().clock.currentPlayer)); if (!await playOne(room, pages)) { r.ok(false, `حركة بعد الخروج لم تصل (المقعد ${seq.at(-1)})`); break; } await sleep(500); }
     r.ok(same2(seq.sort(), rest) , `ولعب الباقيان بالتناوب (${seq})`);
     await settleNoViolations(r, pa, A.log, 'أحمد');
   } finally { await C.close(); await B.close(); await A.close(); }
+});
+
+// ── v41.1 (فحصك 2026-12-27): بحث جماعي عشوائي يكتمل — صاحب الغرفة كان يدور في حلقة: يمسح ختم التجميع، فيرى المجموعة بلا ختم
+// فيكتبه، فيرى اللوحة مكتملة فيمسحه... (كتابات Firebase تصل محلياً في اللحظة نفسها) حتى "Maximum call stack size exceeded" ──
+scenario('online-random-full', async () => {
+  for (const want of [3, 4]) {
+    const r = suite(`v41.1 متصفح: لعب عشوائي ${want} لاعبين يكتمل — بلا خطأ في الـconsole، والمباراة تبدأ مرة، وكتابات معدودة`);
+    const uids = ['userA', 'userB', 'userC', 'userD'].slice(0, want), ctx = [];
+    for (const u of uids) ctx.push(await makeContext(browser, { uid: u, ...(ctx.length ? { shared: ctx[0].rtdb } : {}) }));
+    const rtdb = ctx[0].rtdb, pages = [];
+    try {
+      const names = ['أحمد', 'باسل', 'كريم', 'دانا'];
+      let writes = 0; const on = rtdb.onMsg.bind(rtdb);
+      rtdb.onMsg = (c, m) => { const a = m?.d?.a; if (a === 'p' || a === 'm') writes++; return on(c, m); };
+      for (let i = 0; i < want; i++) {
+        const p = await ctx[i].context.newPage(); pages.push(p);
+        await guestLogin(p, ctx[i].log); await spy(p);
+        await p.evaluate(() => { const c = [...document.querySelectorAll('.chip')].find(x => x.textContent.trim() === '3×3'); c && c.click(); });
+        await p.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+        await p.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+        await p.fill('#player-name-input', names[i]);
+        await p.click('#random-match-btn');
+        await p.waitForSelector('#random-count-chips .chip', { state: 'visible', timeout: 8000 });
+        if (i === want - 1) writes = 0;
+        await p.evaluate((n) => [...document.querySelectorAll('#random-count-chips .chip')].find(c => c.textContent.includes(String(n)))?.click(), want);
+        await p.click('#random-search-start');
+        await sleep(1500);
+      }
+      for (const p of pages) await p.waitForSelector('canvas', { state: 'visible', timeout: 15000 }).catch(() => {});
+      const rooms = Object.values(rtdb.root?.rooms || {}), rm = rooms[0] || {};
+      r.ok(rooms.length === 1 && rm.status === 'playing' && Object.keys(rm.players || {}).length === want && rm.waitStartedAt == null && rm.approval == null, `بدأت المباراة بـ${want} (${JSON.stringify({ n: rooms.length, st: rm.status, w: rm.waitStartedAt })})`);
+      const boards = await Promise.all(pages.map(p => p.evaluate(() => { const c = document.querySelector('canvas'); return !!c && c.getBoundingClientRect().width > 0; })));
+      r.ok(boards.every(Boolean), `اللوحة ظهرت عند الجميع (${boards})`);
+      const sp = await Promise.all(pages.map(spied));
+      const starts = sp.reduce((n, s) => n + (s.startMultiGame || []).length, 0), stamps = sp.reduce((n, s) => n + (s.markWaitStart || []).length, 0), clears = sp.reduce((n, s) => n + (s.clearRoundState || []).length, 0);
+      r.ok(starts === 1 && clears <= 3 && stamps <= 2, `بدء واحد بلا تكرار: بدء ${starts}، ختم ${stamps}، مسح ${clears}، كتابات ${writes}`);
+      const errs = ctx.flatMap(c => c.log.pageErrors);
+      r.ok(errs.length === 0, `بلا أخطاء (${errs.length}: ${String(errs[0] || '').slice(0, 90)})`);
+    } finally { for (const c of ctx.reverse()) await c.close(); }
+  }
+});
+
+scenario('online-random-owner-frozen', async () => {
+  for (const want of [3]) {
+    const r = suite('v41.1 متصفح: غرفة عشوائية اكتملت وصاحبها لا يبدؤها (هاتفه مقفل) — يبدؤها المقعد التالي بعد ثوانٍ، مرة واحدة');
+    const uids = ['userA', 'userB', 'userC', 'userD'].slice(0, want), ctx = [];
+    for (const u of uids) ctx.push(await makeContext(browser, { uid: u, ...(ctx.length ? { shared: ctx[0].rtdb } : {}) }));
+    const rtdb = ctx[0].rtdb, pages = [];
+    try {
+      const names = ['أحمد', 'باسل', 'كريم', 'دانا'];
+      let writes = 0; const on = rtdb.onMsg.bind(rtdb);
+      rtdb.onMsg = (c, m) => { const a = m?.d?.a; if (a === 'p' || a === 'm') writes++; return on(c, m); };
+      for (let i = 0; i < want; i++) {
+        const p = await ctx[i].context.newPage(); pages.push(p);
+        await guestLogin(p, ctx[i].log); await spy(p);
+        if (i === 0) await p.evaluate(async () => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); (await import('/jazma/js/firebase.js?v=' + v)).onlineManager.startMultiGame = async () => {}; });
+        await p.evaluate(() => { const c = [...document.querySelectorAll('.chip')].find(x => x.textContent.trim() === '3×3'); c && c.click(); });
+        await p.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+        await p.waitForSelector('#player-name-input', { state: 'visible', timeout: 8000 });
+        await p.fill('#player-name-input', names[i]);
+        await p.click('#random-match-btn');
+        await p.waitForSelector('#random-count-chips .chip', { state: 'visible', timeout: 8000 });
+        if (i === want - 1) writes = 0;
+        await p.evaluate((n) => [...document.querySelectorAll('#random-count-chips .chip')].find(c => c.textContent.includes(String(n)))?.click(), want);
+        await p.click('#random-search-start');
+        await sleep(1500);
+      }
+      for (const p of pages) await p.waitForSelector('canvas', { state: 'visible', timeout: 15000 }).catch(() => {});
+      const rooms = Object.values(rtdb.root?.rooms || {}), rm = rooms[0] || {};
+      r.ok(rooms.length === 1 && rm.status === 'playing' && Object.keys(rm.players || {}).length === want && rm.waitStartedAt == null && rm.approval == null, `بدأت المباراة بـ${want} (${JSON.stringify({ n: rooms.length, st: rm.status, w: rm.waitStartedAt })})`);
+      const boards = await Promise.all(pages.map(p => p.evaluate(() => { const c = document.querySelector('canvas'); return !!c && c.getBoundingClientRect().width > 0; })));
+      r.ok(boards.every(Boolean), `اللوحة ظهرت عند الجميع (${boards})`);
+      const sp = await Promise.all(pages.map(spied));
+      const starts = sp.reduce((n, s) => n + (s.startMultiGame || []).length, 0), stamps = sp.reduce((n, s) => n + (s.markWaitStart || []).length, 0), clears = sp.reduce((n, s) => n + (s.clearRoundState || []).length, 0);
+      r.ok(starts >= 1 && starts <= 2 && Object.keys(rm.startedWith || {}).length === want, `بدأها غيره (${starts} طلب، ${JSON.stringify(rm.startedWith)})`);
+      const errs = ctx.flatMap(c => c.log.pageErrors);
+      r.ok(errs.length === 0, `بلا أخطاء (${errs.length}: ${String(errs[0] || '').slice(0, 90)})`);
+    } finally { for (const c of ctx.reverse()) await c.close(); }
+  }
 });
 
 scenario('online-room', async () => {

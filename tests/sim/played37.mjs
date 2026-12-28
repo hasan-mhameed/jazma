@@ -61,11 +61,35 @@ export async function xpTable(verbose = false) {
   return r;
 }
 
+// ── v41.1 (قرارك 2026-12-27/28): الخبرة سطر ثابت في نافذة النتيجة لكل من كسبها، وتحدي اليوم يفصّل الرقم ──
+export async function xpRow411(verbose = false) {
+  const r = suite('v41.1: سطر الخبرة الثابت في نافذة النتيجة — الثنائي والجماعي (كل مركز) والكمبيوتر والمحلي وتحدي اليوم'); r.verbose = verbose;
+  const row = e => e.noteRows().filter(t => /خبرة/.test(t));
+  const one = async (cfg, scores, daily) => { const e = await env(daily); await e.ns.endGame(cfg, scores, false); await e.flush(); await e.flush(); return row(e); };
+  const mp = (...a) => Object.fromEntries(a.map(([uid, num, name, out]) => [uid, { name, num, uid, active: !out, ...(out ? { outReason: out, outAt: 1000 } : {}) }]));
+  const mcfg = (me, players, n = 3, size = 4) => ({ aiMode: 'online', online: true, rows: size, cols: size, colors: COLORS, players: n, onlinePlayerNum: me, multiPlayers: players, onlinePlayerNames: Object.fromEntries(Object.values(players).map(p => [p.num, p.name])) });
+  r.ok(same(await one(duoCfg(1), { 1: 5, 2: 4 }), ['⭐ +25 خبرة']), 'ثنائي: الفائز');
+  r.ok(same(await one(duoCfg(2), { 1: 5, 2: 4 }), []), 'ثنائي: الخاسر بلا سطر خبرة');
+  r.ok(same(await one({ ...duoCfg(1), rows: 3, cols: 3 }, { 1: 2, 2: 2 }), ['⭐ +12 خبرة']), 'ثنائي: التعادل');
+  const full = mp(['a', 1, 'أ'], ['b', 2, 'ب'], ['c', 3, 'ج'], ['d', 4, 'د']), got = [];
+  for (const me of [1, 2, 3, 4]) got.push((await one(mcfg(me, full, 4), { 1: 4, 2: 3, 3: 2, 4: 0 }))[0] || null);
+  r.ok(same(got, ['⭐ +30 خبرة', '⭐ +20 خبرة', '⭐ +10 خبرة', null]), `جماعي من أربعة: ${JSON.stringify(got)}`);
+  const ai = (d, n = 4) => ({ aiMode: 'ai', aiDifficulty: d, rows: n, cols: n, colors: COLORS, players: 2 });
+  r.ok(same(await one(ai('nightmare', 6), { 1: 20, 2: 5 }), ['⭐ +50 خبرة']), 'الكمبيوتر الصعب 6×6: 50');
+  r.ok(same(await one({ aiMode: 'human', rows: 4, cols: 4, colors: COLORS, players: 2, localPlayerNames: { 1: 'أ', 2: 'ب' } }, { 1: 5, 2: 4 }), []), 'محلي: بلا سطر');
+  const D = (res) => ({ token: { date: 'x', startTime: 0 }, res });
+  r.ok(same(await one(ai('nightmare', 6), { 1: 20, 2: 5 }, D({ gained: 70, base: 50, bonus: 20 })), ['⭐ +70 خبرة (50 للفوز + 20 للتحدي)']), 'تحدي اليوم: فوز مفصّل');
+  r.ok(same(await one(ai('easy', 5), { 1: 8, 2: 8 }, D({ gained: 17, base: 7, bonus: 10 })), ['⭐ +17 خبرة (7 للتعادل + 10 للتحدي)']), 'تحدي اليوم: تعادل مفصّل');
+  r.ok(same(await one(ai('easy', 5), { 1: 3, 2: 13 }, D({ gained: 5, base: 0, bonus: 5 })), ['⭐ +5 خبرة (لإكمال تحدي اليوم)']), 'تحدي اليوم: الخاسر يرى خبرته');
+  r.ok(same(await one(ai('easy', 5), { 1: 13, 2: 3 }, D(null)), []), 'تحدي اليوم لم تُحفظ نتيجته (مسجّلة من قبل أو انقطاع): لا سطر خبرة');
+  return r;
+}
+
 // ── 2) نافذة النتيجة الحقيقية (gameEnd.js) لكل سبب نهاية ──
 const COLORS = ['#1', '#2', '#3', '#4'];
 const duoCfg = (me = 1) => ({ aiMode: 'online', online: true, rows: 4, cols: 4, colors: COLORS, players: 2, onlinePlayerNum: me, onlineOpponentUid: 'opp', multiPlayers: null, onlinePlayerNames: { 1: 'أحمد', 2: 'باسل' } });
-async function env() {
-  const e = await loadGameEnd({ stubs: { 'xp.js': XP_PURE + '\nexport async function addXP(n) { globalThis.__calls.push(["addXP", n]); return n > 0 ? { gained: n } : null; }' } });
+async function env(daily = null) {
+  const e = await loadGameEnd({ stubs: { ...(daily ? { 'dailyChallengeUI.js': `export function isDailyActive() { return false; } export function takeDailyToken() { return ${JSON.stringify(daily.token)}; } export async function finishDailyChallenge() { return ${JSON.stringify(daily.res)}; }` } : {}), 'xp.js': XP_PURE + '\nexport async function addXP(n) { globalThis.__calls.push(["addXP", n]); return n > 0 ? { gained: n } : null; }' } });
   e.xp = () => e.calls.filter(c => c[0] === 'addXP').map(c => c[1]);
   e.coins = () => e.calls.filter(c => c[0] === 'coins').length;
   e.lines = n => { e.state.lines = new Set(Array.from({ length: n }, (_, i) => 'l' + i)); };
@@ -87,7 +111,7 @@ export async function endingsByReason(verbose = false) {
   // النهاية الطبيعية: كاملة دائماً — ولو صُفّرت خطوط اللوحة (خروج سريع) — وبلا سطر خبرة إضافي
   { const e = await env(); e.lines(0);
     await e.ns.endGame(duoCfg(1), { 1: 5, 2: 4 }, false); await e.flush();
-    r.ok(same(e.xp(), [25]) && !e.noteRows().some(t => /خبرة/.test(t)), `اكتملت: 25 كاملة بلا سطر (${e.xp()})`); }
+    r.ok(same(e.xp(), [25]) && e.noteRows().filter(t => /خبرة/.test(t)).join() === '⭐ +25 خبرة', `اكتملت: 25 كاملة وسطرها بلا نسبة (${e.xp()}، ${e.noteRows()})`); }
   // لقطة النسبة لحظة النهاية: النافذة بعد 800ms ومن خرج خلالها صفّر اللوحة
   { const e = await env(); e.lines(12); const played = e.ns.playedNow(duoCfg(1)); e.lines(0);
     await e.ns.endGame(duoCfg(1), { 1: 1, 2: 0 }, true, 2, null, { played }); await e.flush();
@@ -437,4 +461,18 @@ export async function duoCoinsAndTitles(verbose = false) {
   return r;
 }
 
-export const PLAYED37_ALL = [xpTable, endingsByReason, idleRule, timerAfterOnline, multiTimeoutConfirmed, duoCoinsAndTitles];
+// ── v41.1 (المراجعة، منخفض 1): غرفة عشوائية اكتملت وغادر أحدهم قبل وصول معاملة البدء — لا بدء بعدد أقل بلا تصويت ──
+export async function fullStartNeeds(verbose = false) {
+  const r = suite('v41.1: بدء غرفة مكتملة يشترط العدد المطلوب عند الخادم — والبدء اليدوي والتصويت كما كانا'); r.verbose = verbose;
+  const w = new World(); w.quiet = true;
+  const A = await w.client('أحمد'), B = await w.client('باسل'), C = await w.client('كريم');
+  A.createCodeRoom(3); await w.run(600); const code = A.codeShown(); B.joinCode(code); await w.run(1000);
+  A.safe(() => A.om.startMultiGame(null, 3)); await w.run(1500);
+  r.ok(w.server.getAt(`rooms/${code}/status`) === 'lobby', `اثنان والمطلوب ثلاثة: لا بدء (${w.server.getAt(`rooms/${code}/status`)})`);
+  C.joinCode(code); await w.run(1500); A.safe(() => A.om.startMultiGame(null, 3)); await w.run(1500);
+  r.ok(w.server.getAt(`rooms/${code}/status`) === 'playing' && Object.keys(w.server.getAt(`rooms/${code}/startedWith`) || {}).length === 3, 'اكتملوا: بدأت بثلاثة');
+  w.dispose();
+  return r;
+}
+
+export const PLAYED37_ALL = [fullStartNeeds, xpRow411, xpTable, endingsByReason, idleRule, timerAfterOnline, multiTimeoutConfirmed, duoCoinsAndTitles];
