@@ -957,7 +957,7 @@ export async function spectateErrorScreen() {
     'users/x': { uid: 'x', name: 'خصم' }, 'users/y': { uid: 'y', name: 'ثان' },
     'rooms/K7Q4M3XP': { multi: true, status: 'finished', hostUid: 'x', maxPlayers: 3, createdAt: 1, cfg: { rows: 4, cols: 4 } },
     'rooms/M3Q4K7XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'خصم', p1uid: 'x', p2name: 'ثان', p2uid: 'y', createdAt: T - 60_000, public: false,
-      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1,
+      pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1,
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } },
   } });
   try {
@@ -1102,13 +1102,13 @@ export async function provisionalRecord() {
 export async function resumeAndSessionLost() {
   const r = checker('3.6ب (وقرار 2026-12-16): اللعبة كاملة — تحديث الصفحة: غطاء "جاري الرجوع" من أول لحظة (لا قائمة ولا شاشة دخول) ثم الرجوع بلا سؤال: اللوحة الحقيقية من السجل (الخطوط والأدوات) مغبّشة لحظةً ثم تكمل، تنبض بجلستها فوق القواعد؛ وصفحة أخرى تأخذ الحساب فتتوقف هذه');
   const T = Date.now();
-  const mv = (n, o) => [`rooms/R1/moves/${String(n).padStart(4, '0')}`, { seq: T - 9000 + n, s: 'oldpage01', ...o }];
+  const mv = (n, o) => [`log/R1/${String(n).padStart(4, '0')}`, { seq: T - 9000 + n, s: 'oldpage01', ...o }];
   const data = Object.fromEntries([
     ['users/me', { uid: 'me', name: 'أنا', match: { c: 'R1', s: 1, m: false, h: String(T - 60_000), k: 'o', o: 'opp', t: T - 60_000 },
       stats: { online: { opp: { name: 'خصم', history: { [T - 60_000]: { r: 'l' } } } } } }],
     ['users/opp', { uid: 'opp', name: 'خصم', session: { id: 'opppage01', t: T - 120_000 } }],   // نبض الخصم بجلسته (كما يكتبه)
     ['rooms/R1', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'أنا', p1uid: 'me', p2name: 'خصم', p2uid: 'opp', createdAt: T - 60_000, public: false,
-      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: {},
+      pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: {},
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
     ['roomAge/R1', { t: T - 60_000, k: 'tokR1' }],
     ['live/R1/2', { t: T - 1000, s: 'opppage01' }],
@@ -1169,7 +1169,7 @@ export async function resumeAndSessionLost() {
     const BR = await H.import('js/ui/boardRenderer.js'), CF = await H.import('js/config/config.js');
     BR.activatePower('time_reduce', 1, CF.config);
     await H.settle(20, 20);
-    const pwMove = H.fb.get('rooms/R1/moves/0006');
+    const pwMove = H.fb.get('log/R1/0006');
     r.ok(pwMove?.key === '__pw__' && pwMove.pw === 'time_reduce' && pwMove.by === 1 && pwMove.s === sid && !pwMove.nextTurn && PW.getInventory(1).time_reduce == null,
       `استعمال الأداة في السجل (${JSON.stringify(pwMove)})`);
     r.ok(H.fb.denied.length === 0, `لا رفض من القواعد (${JSON.stringify(H.fb.denied.slice(0, 3))})`);
@@ -1389,10 +1389,10 @@ export async function friendWatch() {
     fr('e', 'عمر', { state: 'online', lastSeen: T, by: 'p4:online', c: 'K7Q4M3XP' }),
     ['users/x', { uid: 'x', name: 'خصم' }],
     ['rooms/K7Q4M3XP', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
-      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
+      pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
-    ['rooms/K7Q4M3XP/moves/0000', { key: '0,0-0,1', by: 1, nextTurn: 2, seq: T - 9000, s: 'bpage001' }],
-    ['rooms/FFFF2222', { cfg: { rows: 3, cols: 3 }, status: 'finished', p1name: 'ف', p1uid: 'f1', p2name: 'غ', p2uid: 'g1', createdAt: T - 90_000, pv: 37, p2pv: 37,
+    ['log/K7Q4M3XP/0000', { key: '0,0-0,1', by: 1, nextTurn: 2, seq: T - 9000, s: 'bpage001' }],
+    ['rooms/FFFF2222', { cfg: { rows: 3, cols: 3 }, status: 'finished', p1name: 'ف', p1uid: 'f1', p2name: 'غ', p2uid: 'g1', createdAt: T - 90_000, pv: 38, p2pv: 38,
       move: { key: '', by: 0, seq: 0 }, turn: 1 }],
   ]);
   const H = await bootApp({ data });
@@ -1480,7 +1480,7 @@ export async function inviteWhileWatchingUI() {
     fr('c', 'كريم', { state: 'online', lastSeen: T, by: 'p2:online' }),
     ['users/x', { uid: 'x', name: 'خصم' }],
     ['rooms/K7Q4M3XP', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
-      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
+      pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
   ]);
   const H = await bootApp({ data });
@@ -1519,9 +1519,9 @@ export async function watchThenAcceptRace() {
     fr('c', 'كريم', { state: 'online', lastSeen: T, by: 'p2:online' }),
     ['users/x', { uid: 'x', name: 'خصم' }],
     ['rooms/K7Q4M3XP', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
-      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
+      pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
-    ['rooms/NVTQ2345', { cfg: { rows: 3, cols: 3 }, status: 'waiting', p1name: 'كريم', p1uid: 'c', p2uid: '', p2name: '', createdAt: T - 5000, public: false, pv: 37,
+    ['rooms/NVTQ2345', { cfg: { rows: 3, cols: 3 }, status: 'waiting', p1name: 'كريم', p1uid: 'c', p2uid: '', p2name: '', createdAt: T - 5000, public: false, pv: 38,
       move: { key: '', by: 0, seq: 0 } }],
     ['roomAge/NVTQ2345', { t: T - 5000, k: 'tokA' }], ['ageList/tokA', T - 5000], ['ageCode/tokA', 'NVTQ2345'],
     ['invites/me', { fromUid: 'c', fromName: 'كريم', roomCode: 'NVTQ2345', cfg: { rows: 3, cols: 3 }, sentAt: T - 4000 }],
@@ -1566,9 +1566,9 @@ export async function outgoingInviteThenWatch() {
     fr('d', 'داني', { state: 'watching', lastSeen: T, by: 'p3:watching', c: 'FFFF2222' }),
     ['users/x', { uid: 'x', name: 'خصم' }],
     ['rooms/K7Q4M3XP', { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
-      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
+      pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1, elementMap: { '0,0': 'gem' },
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } }],
-    ['rooms/FFFF2222', { cfg: { rows: 3, cols: 3 }, status: 'finished', p1name: 'ف', p1uid: 'f1', p2name: 'غ', p2uid: 'g1', createdAt: T - 90_000, pv: 37, p2pv: 37,
+    ['rooms/FFFF2222', { cfg: { rows: 3, cols: 3 }, status: 'finished', p1name: 'ف', p1uid: 'f1', p2name: 'غ', p2uid: 'g1', createdAt: T - 90_000, pv: 38, p2pv: 38,
       move: { key: '', by: 0, seq: 0 }, turn: 1 }],
   ]);
   const H = await bootApp({ data });
@@ -1610,7 +1610,7 @@ export async function spectatorResultWindow() {
     'users/me': { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' } } },
     'users/b': { uid: 'b', name: 'باسل', friends: { me: { uid: 'me', name: 'أنا' } }, presence: { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'M3Q4K7XP' } },
     'users/x': { uid: 'x', name: 'خصم' }, 'users/y': { uid: 'y', name: 'ثالث' },
-    'rooms/M3Q4K7XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'b', playerCount: 3, turn: 1, createdAt: T - 60_000, pv: 37,
+    'rooms/M3Q4K7XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'b', playerCount: 3, turn: 1, createdAt: T - 60_000, pv: 38,
       players: { b: { name: 'باسل', num: 1, active: true }, x: { name: 'خصم', num: 2, active: true }, y: { name: 'ثالث', num: 3, active: true } },
       startedWith: { b: true, x: true, y: true }, move: { key: '', by: 0, seq: 0 } },
   };
@@ -1668,7 +1668,7 @@ export async function spectatorNaturalNoBoard() {
     'users/b': { uid: 'b', name: 'باسل', friends: { me: { uid: 'me', name: 'أنا' } }, presence: { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' } },
     'users/x': { uid: 'x', name: 'خصم' },
     'rooms/K7Q4M3XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
-      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1,
+      pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1,
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } },
   };
   const H = await bootApp({ data });
@@ -1703,7 +1703,7 @@ export async function spectatePanelNoStale() {
     'users/b': { uid: 'b', name: 'باسل', friends: { me: { uid: 'me', name: 'أنا' } }, presence: { state: 'playing', lastSeen: T, by: 'p1:playing', c: 'K7Q4M3XP' } },
     'users/x': { uid: 'x', name: 'خصم' },
     'rooms/K7Q4M3XP': { cfg: { rows: 3, cols: 3 }, status: 'playing', p1name: 'باسل', p1uid: 'b', p2name: 'خصم', p2uid: 'x', createdAt: T - 60_000, public: false,
-      pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1,
+      pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1,
       clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 50_000, budget: { 1: 90000, 2: 90000 } } },
   };
   const H = await bootApp({ data });
@@ -1739,7 +1739,7 @@ export async function spectatePanelNoStale() {
 // ── 2ب (2.4): شاشة "👁️ مباريات جارية" — مباريات أصدقائي أولاً (من حضورهم، ولو لم تكن في الأحدث)، ثم الأحدث؛ الجارية بلا نبض
 // تُخفى، والمنتهية يُمحى مدخلها؛ بطاقة بأسماء الملف العام ونوعها وحجمها وعدد مشاهديها؛ والنقر يشاهد ──
 const liveRoom = (T, p1, p2, extra = {}) => ({ cfg: { rows: 4, cols: 4 }, status: 'playing', p1name: p1, p1uid: p1, p2name: p2, p2uid: p2, createdAt: T - 300_000, public: false,
-  pv: 37, p2pv: 37, move: { key: '', by: 0, seq: 0 }, turn: 1,
+  pv: 38, p2pv: 38, move: { key: '', by: 0, seq: 0 }, turn: 1,
   clock: { banks: { 1: 170, 2: 175 }, currentPlayer: 1, turnStartAt: T - 2000, startedAt: T - 200_000, budget: { 1: 90000, 2: 90000 } }, ...extra });
 export async function liveMatchesScreen() {
   const r = checker('2ب: شاشة المباريات الجارية — أصدقائي أولاً ثم الأحدث، الجارية بلا نبض مخفية والمنتهية يُمحى مدخلها، والبطاقة بأسماء الملف العام وحجمها ومشاهديها، والنقر يشاهد');

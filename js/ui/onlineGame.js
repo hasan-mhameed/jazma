@@ -1,19 +1,21 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1798415980";
-import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798415980";
-import { updateScoreboard } from "./scoreboard.js?v=1798415980";
-import { config } from "../config/config.js?v=1798415980";
-import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798415980";
-import { applyOnlineMove, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798415980";
-import { setBank, applyClockState, stopTurnTimer, wasIdle } from "./turnTimer.js?v=1798415980";
-import { state } from "../core/state.js?v=1798415980";
-import { getCurrentUser } from "../auth.js?v=1798415980";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798415980";
-import { endGame, recordForfeit, recordElimination, playedNow } from "./gameEnd.js?v=1798415980";
-import { renderTurnText } from "./turnManager.js?v=1798415980";
-import { esc } from "./safeText.js?v=1798415980";
-import { refreshInventory } from "./powersUI.js?v=1798415980";
+import { audioManager } from "../audio/audioManager.js?v=1798465083";
+import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798465083";
+import { updateScoreboard } from "./scoreboard.js?v=1798465083";
+import { config } from "../config/config.js?v=1798465083";
+import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798465083";
+import { applyOnlineMove, undoLine, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798465083";
+import { applyClockState, stopTurnTimer, wasIdle } from "./turnTimer.js?v=1798465083";
+import { state } from "../core/state.js?v=1798465083";
+import { getCurrentUser } from "../auth.js?v=1798465083";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798465083";
+import { endGame, recordForfeit, recordElimination, playedNow } from "./gameEnd.js?v=1798465083";
+import { renderTurnText } from "./turnManager.js?v=1798465083";
+import { esc } from "./safeText.js?v=1798465083";
+import { refreshInventory } from "./powersUI.js?v=1798465083";
+import { createJudge, isInnocent } from "../core/replay.js?v=1798465083";
+import { getElementMap } from "../core/specialSquares.js?v=1798465083";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
                                  // 2ب: "بدأت — تشاهدها؟" (المحاكي يمرّر جوابه)
@@ -1761,7 +1763,7 @@ export function launchOnlineGame(myPlayerNum, onlineTurnInd, onGameStart) {
 
   // الضيف ينتظر خريطة العناصر من المضيف (تزامن التوزيع)
   const prepare = async () => {
-    config._sharedElementMap = null;
+    config._sharedElementMap = null; config._mapMissing = false;
     if (myPlayerNum === 2) {
       // نحاول جلب الخريطة (مع إعادة محاولة قصيرة لو المضيف لسا ما بثّها)
       for (let i = 0; i < 10; i++) {
@@ -1770,6 +1772,7 @@ export function launchOnlineGame(myPlayerNum, onlineTurnInd, onGameStart) {
         if (map && Object.keys(map).length) { config._sharedElementMap = map; break; }
         await new Promise(r => setTimeout(r, 300));
       }
+      noMapFallback();
     }
   };
 
@@ -1788,6 +1791,10 @@ export function launchOnlineGame(myPlayerNum, onlineTurnInd, onGameStart) {
     wireDuoMatch(onlineTurnInd);
   }, 800);
 }
+
+// 3.8أ: خريطة العناصر لم تصل (اتصال مالكها بطيء): لوحتي بلا عناصر — كانت تولّد عناصر من عندها، فأستعمل سمكة ليست عند
+// خصمي ويبدو خطي الإضافي في غير دوري. والحَكَم عندي لا يحكم على السمك (3.8ب: التوزيع من وقت البدء، فلا انتظار)
+function noMapFallback() { config._mapMissing = !config._sharedElementMap; if (config._mapMissing) config._sharedElementMap = {}; }
 
 // 3.6ب: المؤشر والخسارة المؤقتة عند البدء، والتسجيل في نهايتها يكتب في مفتاحها نفسه (gameEnd.js: _prov/_afterRecord)
 function startPointer(opts) {
@@ -1809,12 +1816,14 @@ function discardPointer() {
 }
 
 // ما بعد بناء اللوحة في الثنائي: الحركات والنبض والنهايات والاتصال (مشترك بين البدء والعودة من صفحة جديدة)
-function wireDuoMatch(onlineTurnInd) {
+function wireDuoMatch(onlineTurnInd, resumed = false) {
   updateOnlineTurnIndicator(onlineTurnInd);
   // 3.6أ: النبض والغياب ومهلة العودة، والنهاية من النتيجة الواحدة (لا من أمر انقطاع ينهيها فوراً)
   startDuoLive();
 
+  if (!resumed) _judge = null;
   requestAnimationFrame(() => {
+    useJudge(false);
     onlineManager.onMove((lineKey, nextTurn, byPlayer, bankLeft) => {
       // الثنائي: صاحب الحركة هو الخصم (byPlayer قد يكون undefined) — نستنتجه
       const mover = (typeof byPlayer === 'number') ? byPlayer
@@ -1822,8 +1831,6 @@ function wireDuoMatch(onlineTurnInd) {
       applyOnlineMove(lineKey, config, nextTurn, mover, bankLeft);
       updateOnlineTurnIndicator(onlineTurnInd);
     });
-    // تحديث بنك فوري (شراء أداة بين الحركات)
-    onlineManager.onBankUpdate((player, bank) => setBank(player, bank));
   });
 
   bindSpectatorCount();   // 👁️ اللاعبون يرون عدد من يشاهدهم
@@ -1880,6 +1887,7 @@ export function launchOnlineResume(info, onlineTurnInd, onGameStart) {
     config.onlinePlayerNames = { 1: room.p1name || "اللاعب 1", 2: room.p2name || "اللاعب 2" };
     config.onlineOpponentUid = (me === 1 ? room.p2uid : room.p1uid) || null;
   }
+  config._mapMissing = !room.elementMap;      // حدّثتُ قبل أن يبثّها مالكها
   config._sharedElementMap = room.elementMap && typeof room.elementMap === "object" ? room.elementMap : {};
   config._resuming = true;                   // main.js: الساعة قائمة — لا تُهيَّأ من جديد
   bindPointer();
@@ -1887,24 +1895,76 @@ export function launchOnlineResume(info, onlineTurnInd, onGameStart) {
   onGameStart?.();
   return (async () => {
     try { await boardReady(); } catch {}
-    replayMoves(info.moves || [], me);
+    newJudge(room.multi);
+    replayMoves(info.moves || []);
     config._resuming = false;
     try { onlineManager.onClock((clk) => applyClockState(clk)); } catch {}   // الساعة كما عند الخادم (بعد بنوك السجل)
     try { updateScoreboard(config); } catch {}
-    if (room.multi) wireMultiMatch(onlineTurnInd); else wireDuoMatch(onlineTurnInd);
+    if (room.multi) wireMultiMatch(onlineTurnInd, true); else wireDuoMatch(onlineTurnInd, true);
     // الجماعي: خرج خصومي وأنا غائب — النهاية الآن (القائمة لن تتغيّر لتُطلقها)
     if (room.multi) { try { handleMultiPlayerLeft(config.multiPlayers, onlineTurnInd); } catch (e) { console.error("resume end", e); } }
   })().catch(e => console.error("resume", e));
 }
-// إعادة السجل بصمت: الحركات كما وصلت حيّة (صاحبها والدور التالي وبنكه)، والأدوات في مخزون صاحبها
-function replayMoves(moves, me) {
+// إعادة السجل بصمت: الحركات كما وصلت حيّة (صاحبها والدور التالي وبنكه)، والأدوات في مخزون صاحبها — وبالحَكَم نفسه (3.8أ):
+// ما رُفض حيّاً يُرفض هنا، فلوحة العائد كلوحة من لم يخرج
+function replayMoves(moves) {
   for (const m of moves) {
     if (!m || typeof m.key !== "string" || typeof m.by !== "number") continue;
+    const v = _judge ? _judge.feed(m) : { ok: true, turn: m.nextTurn };
+    if (!v.ok) { _judge.drop(m); continue; }
     if (m.key === "__pw__") { replayPower(m.by, m.pw, config); continue; }
     if (!config.multiPlayers) state.currentPlayer = m.by;   // الثنائي: صاحب الحركة هو صاحب الدور لحظتها
-    try { applyOnlineMove(m.key, config, m.nextTurn, m.by, m.bank, true); } catch (e) { console.error("replay", e); }
+    try { applyOnlineMove(m.key, config, v.turn, m.by, m.bank, true); } catch (e) { console.error("replay", e); }
     if (state.gameFinished) break;
   }
+}
+
+// ══ 3.8أ: حَكَم السجل (core/replay.js) ══════════════════════════════
+// كل قيد في سجل المباراة يمرّ عليه قبل اللوحة: خط في غير الدور (من صفحة معدّلة) لا يُرسم، والدور التالي يُحسب هنا لا مما كتبه
+// صاحب الخط. الخادم يعيد الحكم نفسه في آخر المباراة (3.8ج)، ونهاية المباراة عند المخالفة مع 3.8د
+let _judge = null, _live = false;
+// multi: غرفة جماعية (ولو بقي فيها اثنان). يُبنى مع أول قيد (لوحة مالك الخريطة جاهزة حينها)، أو الآن للعائد والمشاهد
+function newJudge(multi) {
+  const seats = config.multiPlayers ? Object.values(config.multiPlayers).map(p => p && p.num).filter(n => typeof n === "number") : [1, 2];
+  // خريطة العناصر: المشتركة، أو التي ولّدها جهازي وبثّها (مالكها أصغر مقعد). لم تصل المشتركة: لا نحكم على السمك
+  const mine = !config.spectator && config.onlinePlayerNum === Math.min(...seats);
+  const map = config._mapMissing ? null : config._sharedElementMap || (mine ? { ...getElementMap() } : null);
+  _judge = createJudge({
+    rows: config.rows, cols: config.cols, seats, multi: !!multi, map,
+    // خارجٌ حين كُتب القيد؟ (وقتاهما من القاعدة) — من خرج بعده كان ما زال فيها
+    isOut: (seat, m) => {
+      const p = Object.values(config.multiPlayers || {}).find(q => q && q.num === seat);
+      if (!p || p.active !== false) return false;
+      if (_live && m && m.by === config.onlinePlayerNum) return true;   // خطي لحظة رسمته: خروجٌ أعرفه سبقه (ووقته تقدير جهازي حتى يؤكَّد)
+      return !(typeof p.outAt === "number" && m && typeof m.t === "number" && p.outAt > m.t);
+    },
+  });
+  return _judge;
+}
+function useJudge(multi) {
+  const feed = (m) => { _live = true; try { return (_judge || newJudge(multi)).feed(m); } finally { _live = false; } };
+  onlineManager.setJudge(feed, (m, v) => {
+    _judge?.drop(m);
+    if (isInnocent(v.why) || m.by === config.onlinePlayerNum) { console.debug("log entry", v.why, m); return; }
+    console.warn("log entry rejected:", v.why, m);
+    const who = (config.onlinePlayerNames || {})[m.by];
+    if (v.why === "turn" && m.key !== "__pw__") showLeaveToast(`⚠️ وصل خط من ${who || "خصمك"} في غير دوره — لم يُرسم`);
+  });
+  // خطي رُفض نهائياً والمباراة مستمرة (أُخرجتُ وأنا بلا شبكة ثم تابعتُ المشاهدة): الحَكَم من السجل من جديد، وخطي يُمحى —
+  // وإلا بدت خطوط الباقين كلها في غير دورها
+  onlineManager.onLineLost((mine, log) => {
+    if (state.gameFinished) return;
+    if (!log.some(m => m.key === mine.key)) undoLine(mine.key);
+    newJudge(multi);
+    log.forEach(m => {
+      const v = _judge.feed(m);
+      if (!v.ok) { _judge.drop(m); return; }
+      if (v.kind === "line") applyOnlineMove(m.key, config, v.turn, m.by, m.bank, true);   // خطٌّ رُفض عندي بسبب خطي (المرسوم لا يُعاد)
+    });
+    state.currentPlayer = _judge.turn();
+    try { updateScoreboard(config); } catch {}
+  });
+  onlineManager.onTool((by, pw) => { try { replayPower(by, pw, config); } catch {} });
 }
 
 // ═══ إطلاق اللعب الجماعي (3-4 لاعبين) ═══════════════════════
@@ -2025,7 +2085,7 @@ export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {
     const bar = document.getElementById("online-game-bar"); if (bar) bar.style.visibility = ""; }
 
   // نجلب خريطة العناصر ليطابق توزيع الأدوات ما يراه اللاعبون
-  config._sharedElementMap = null;
+  config._sharedElementMap = null; config._mapMissing = false;
   for (let i = 0; i < 12; i++) {
     const map = await onlineManager.fetchElementMap();
     if (map && Object.keys(map).length) { config._sharedElementMap = map; break; }
@@ -2063,10 +2123,13 @@ export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {
     // 1) نعيد بناء ما فات — استعادة حالة صامتة (بلا أنيميشن ولا صوت)
     //    فيجد المشاهد اللوحة جاهزة فوراً بدل مشاهدة إعادة تشغيل للمباراة
     try {
+      newJudge(config.multiPlayers);
       const history = await onlineManager.fetchMovesHistory();
       history.forEach(m => {
-        if (m.key === "__skip__") return;   // نقل دور بلا خط
-        applyOnlineMove(m.key, config, m.nextTurn, m.by, m.bank, true);
+        const v = _judge.feed(m);           // 3.8أ: ما لم يُرسم عند اللاعبين لا يُرسم عند المشاهد
+        if (!v.ok) { _judge.drop(m); return; }
+        if (m.key === "__pw__") { replayPower(m.by, m.pw, config); return; }
+        applyOnlineMove(m.key, config, v.turn, m.by, m.bank, true);
       });
     } catch {}
     // اكتملت الاستعادة (اللوحة + الدور الصحيح) → نُظهر كل شيء دفعة واحدة
@@ -2078,14 +2141,14 @@ export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {
     const bEl = document.getElementById("board");
     if (bEl) bEl.style.visibility = "";
     document.getElementById("spectator-loading")?.classList.add("hidden");
-    // 2) ثم نتابع الحركات الحيّة
+    // 2) ثم نتابع الحركات الحيّة (السجل يُسلَّم من أوله: ما أعدنا بناءه يعرفه الحَكَم فلا يُعاد)
+    useJudge(config.multiPlayers);
     onlineManager.onMove((lineKey, nextTurn, byPlayer, bankLeft) => {
       const mover = (typeof byPlayer === 'number') ? byPlayer
                   : (state.currentPlayer || 1);
       applyOnlineMove(lineKey, config, nextTurn, mover, bankLeft);
       updateOnlineTurnIndicator(onlineTurnInd);
     });
-    onlineManager.onBankUpdate((player, bank) => setBank(player, bank));
     onlineManager.onClock((clk) => applyClockState(clk));
 
     // خروج نظيف: انتهت المباراة أو غادر اللاعبون → رسالة وعودة للقائمة
@@ -2200,7 +2263,7 @@ export function launchOnlineMultiGame(myPlayerNum, onlineTurnInd, onGameStart) {
 
   // كل من ليس "مالك الخريطة" (أصغر رقم حاضر) ينتظرها منه
   const prepare = async () => {
-    config._sharedElementMap = null;
+    config._sharedElementMap = null; config._mapMissing = false;
     let owner = 1;
     if (config.multiPlayers) {
       const nums = Object.values(config.multiPlayers)
@@ -2214,6 +2277,7 @@ export function launchOnlineMultiGame(myPlayerNum, onlineTurnInd, onGameStart) {
         if (map && Object.keys(map).length) { config._sharedElementMap = map; break; }
         await new Promise(r => setTimeout(r, 300));
       }
+      noMapFallback();
     }
   };
 
@@ -2229,17 +2293,17 @@ export function launchOnlineMultiGame(myPlayerNum, onlineTurnInd, onGameStart) {
 }
 
 // ما بعد بناء اللوحة في الجماعي (مشترك بين البدء والعودة من صفحة جديدة)
-function wireMultiMatch(onlineTurnInd) {
+function wireMultiMatch(onlineTurnInd, resumed = false) {
   updateOnlineTurnIndicator(onlineTurnInd);
 
+  if (!resumed) _judge = null;
   requestAnimationFrame(() => {
+    useJudge(true);
     // تطبيق حركات أي خصم (متعدد) مع رقم الدور التالي وصاحب الحركة
     onlineManager.onMove((lineKey, nextTurn, byPlayer, bankLeft) => {
       applyOnlineMove(lineKey, config, nextTurn, byPlayer, bankLeft);
       updateOnlineTurnIndicator(onlineTurnInd);
     });
-    // تحديث بنك فوري (شراء أداة بين الحركات)
-    onlineManager.onBankUpdate((player, bank) => setBank(player, bank));
   });
 
   bindSpectatorCount();   // 👁️ اللاعبون يرون عدد من يشاهدهم
@@ -2410,8 +2474,8 @@ export async function multiBankEmpty(p, { nextAfter, showTurn }) {
           const next = nextAfter();
           if (onlineManager.roomCode === code && !state.gameFinished && onlineManager.clockTurn() === p && next && next !== p) {
             showTurn(next);
-            onlineManager.pushTurnSkip(next);        // إبلاغ الجميع بنقل الدور
-            onlineManager.pushClock(p, 0, next);     // وبنك النافد صفر وبدء دور التالي
+            // إبلاغ الجميع بنقل الدور، وبنك النافد صفر وبدء دور التالي — كتابة واحدة (3.8أ: كانتا اثنتين)
+            onlineManager.pushTurn({ key: "__skip__", w: p, nextTurn: next, clock: true, bankLeft: 0, bankSeat: p });
           }
           return;
         }

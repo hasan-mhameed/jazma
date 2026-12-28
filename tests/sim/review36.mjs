@@ -148,7 +148,7 @@ export async function returnRacesTurnPass(verbose = false) {
     if (first === 'الحركة') { move(); ret(); } else { ret(); move(); }
     await w.run(8 * SEC);   // إعادة المحاولة بعد 5 ثوانٍ
     const rm = room(w, code), c = rm.clock || {};
-    r.ok(rm.away == null && c.pausedAt == null && c.currentPlayer === 2 && rm.moves?.['0000']?.key === 'h_0_0',
+    r.ok(rm.away == null && c.pausedAt == null && c.currentPlayer === 2 && w.server.getAt(`log/${code}/0000`)?.key === 'h_0_0',
       `${first} أولاً: الغياب مُحي والساعة تعمل والدور لباسل (${JSON.stringify({ away: rm.away || null, paused: c.pausedAt ?? null, cp: c.currentPlayer })})`);
     noDeny(r, w, first + ' أولاً: ', d => /rooms\/[^/]+$|^\/$/.test(d.path)); noErr(r, w); w.dispose();
   }
@@ -169,6 +169,7 @@ export async function finalRacesDeclare(verbose = false) {
     await waitFor(w, () => awayAt(w, code, 1) != null, 10 * SEC);
     const at = awayAt(w, code, 1);
     await waitFor(w, () => clock.now >= at + 31 * SEC, 40 * SEC);
+    w.fillLog(code); await w.run(200);
     let natural = 0;
     const final = () => { A.mods.state.gameFinished = true;
       A.safe(() => A.om.settleFinal(A.om.pushTurn({ key: '__final__', nextTurn: 1, final: { scores: { 1: 5, 2: 4 } } }), () => { natural++; })); };
@@ -206,7 +207,7 @@ export async function movesKeepOrder(verbose = false) {
   A.safe(() => A.om.pushTurn({ key: 'h_0_0', nextTurn: 1 }));       // يصطدم فيُعاد برقم تالٍ
   A.safe(() => A.om.pushTurn({ key: 'h_0_1', nextTurn: 2 }));
   await w.run(4000);
-  const mv = room(w, code).moves || {};
+  const mv = w.server.getAt(`log/${code}`) || {};
   const mine = Object.keys(mv).sort().filter(k => mv[k].by === 1).map(k => mv[k].key);
   r.ok(mine.join(',') === 'h_0_0,h_0_1' && Object.keys(mv).length === 3, `حركات أحمد بالترتيب: ${mine.join(',')} (${Object.keys(mv).length} في السجل)`);
   noErr(r, w); w.dispose();
@@ -229,7 +230,7 @@ export async function multiStuckTurn(verbose = false) {
   await waitFor(w, () => w.server.getAt(`rooms/${code}/clock/currentPlayer`) !== 3, 15 * SEC);
   const c = w.server.getAt(`rooms/${code}/clock`) || {};
   r.ok(c.currentPlayer === 1 && c.pausedAt == null && c.turnStartAt > outAt, `نُقل الدور لأحمد والساعة تعمل بعد ${Math.round((c.turnStartAt - outAt) / 1000)} ثانية`);
-  const skips = Object.values(room(w, code).moves || {}).filter(m => m.key === '__skip__').length;
+  const skips = Object.values(w.server.getAt(`log/${code}`) || {}).filter(m => m.key === '__skip__').length;
   r.ok(skips === 1, `نقلٌ واحد (${skips})`);
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
@@ -284,7 +285,7 @@ export async function multiFinishAfterPending(verbose = false) {
   A.safe(() => A.om.pushMultiMove('__final__', 2, Date.now()));
   A.mods.state.gameFinished = true; A.safe(() => A.om.markMultiFinished());
   await w.run(8 * SEC);
-  const mv = room(w, code).moves || {};
+  const mv = w.server.getAt(`log/${code}`) || {};
   const keys = Object.keys(mv).sort().map(k => mv[k].key);
   r.ok(keys.join(',') === 'h_0_0,__final__' && room(w, code).status === 'finished', `السجل: ${keys.join(',')}، الحالة ${room(w, code).status}`);
   noDeny(r, w); noErr(r, w); w.dispose();
@@ -329,7 +330,7 @@ export async function rereviewClient(verbose = false) {
     C.safe(() => C.om.pushTurn({ key: 'v_0_0', nextTurn: 3 }));     // حركة (مربع — يبقى الدور له) معلّقة بلا شبكة
     C.safe(() => C.mods.og.noteMyExitPending('time', C.om.timeOutSelfMulti(1)));
     await w.run(8 * SEC);
-    const mv = Object.values(room(w, code).moves || {}).map(m => `${m.key}:${m.by}`);
+    const mv = Object.values(w.server.getAt(`log/${code}`) || {}).map(m => `${m.key}:${m.by}`);
     const seatC = w.server.getAt(`rooms/${code}/players/${C.uid}`) || {};
     const c = w.server.getAt(`rooms/${code}/clock`) || {};
     r.ok(mv.includes('__skip__:3') && seatC.active === false && seatC.outReason === 'time' && c.currentPlayer === 1 && c.banks?.[3] === 0,

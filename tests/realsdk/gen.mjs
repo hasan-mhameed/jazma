@@ -19,6 +19,9 @@ export function gen(dev, port, { uid = null } = {}) {
   rep(/from "\.\/auth\.js(\?v=\d+)?"/, `from "./auth_${dev}.mjs"`);
   // 3.3ج-6: رقم الغرفة من core/roomCode.js — الملف المولَّد في .gen فيُشار إليه بمساره الكامل (النسخ الأقدم بلا هذا الاستيراد)
   s = s.replace(/from "\.\/core\/roomCode\.js(\?v=\d+)?"/, `from "${pathToFileURL(path.join(PROJECT, 'js/core/roomCode.js')).href}"`);
+  // 3.8أ: مقدار أداة الوقت من core/powers.js
+  s = s.replace(/from "\.\/core\/powers\.js(\?v=\d+)?"/, `from "${pathToFileURL(path.join(PROJECT, 'js/core/powers.js')).href}"`);
+  s = s.replace(/from "\.\/core\/replay\.js(\?v=\d+)?"/, `from "${pathToFileURL(path.join(PROJECT, 'js/core/replay.js')).href}"`);   // 3.8أ: ترتيب السجل وهوية القيد
   // 3.6أ: حساب الحضور من core/presenceRules.js — بالمسار الكامل كذلك (النسخ الأقدم بلا هذا الاستيراد)
   s = s.replace(/from "\.\/core\/presenceRules\.js(\?v=\d+)?"/, `from "${pathToFileURL(path.join(PROJECT, 'js/core/presenceRules.js')).href}"`);
   rep(/const app = initializeApp\(firebaseConfig\);/,

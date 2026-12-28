@@ -1017,6 +1017,13 @@ for (const k of ['1', '2', '3', '4']) {
 }
 const APPROVED_RISKY = {
   ...risky36,
+  "/rooms/$code/clock/banks/$n/.validate|newData.val() <= (root.child('rooms').child($code).child('cfg').child('rows').val() === 3 ? 120 : (root.child('rooms').child($code).child('cfg').child('rows').val() === 4 ? 180 : (root.child('rooms').child($code).child('cfg').child('rows').val() === 5 ? 240 : (root.child('rooms').child($code).child('cfg').child('rows').val() === 6 ? 300 : 180))))": "3.8أ: newData.isNumber() أول الشرط، والبنك المبدئي رقم حرفي",
+  "/rooms/$code/clock/banks/$n/.validate|newData.val() <= data.val()": "3.8أ: newData.isNumber() أول الشرط وdata.isNumber() قبلها",
+  "/rooms/$code/clock/banks/$n/.validate|newData.val() <= data.val() + 5": "3.8أ: newData.isNumber() أول الشرط وdata.isNumber() قبلها",
+  "/rooms/$code/clock/banks/$n/.validate|newData.val() >= data.val() - 5": "3.8أ: newData.isNumber() أول الشرط وdata.isNumber() قبلها",
+  "/rooms/$code/result/.validate|newData.parent().child('cfg').child('rows').val() < 3": "3.8أ: cfg.rows رقم في كل غرفة (.validate isNumber)، وغرفة بلا cfg لا تُلعب",
+  "/rooms/$code/result/.validate|newData.parent().child('cfg').child('rows').val() > 6": "3.8أ: cfg.rows رقم في كل غرفة (.validate isNumber)، وغرفة بلا cfg لا تُلعب",
+  "/log/$code/$n/.validate|$n.length <= 16": "3.8أ: طول المفتاح رقم دائماً",
   '/users/$uid/lastRead/$key/.validate|newData.val() >= data.val()': 'newData.isNumber() قبلها، و!data.isNumber() قبلها في ||',
   "/rooms/$code/.write|root.child('roomAge').child($code).child('t').val() > now - 3600000": "isNumber() على العمر قبلها مباشرة (ج-6)",
   "/rooms/$code/.write|newData.child('players').child(auth.uid).child('num').val() <= data.child('maxPlayers').val()": 'فرع الانضمام الجماعي: ما بعده فرع الحذف (!newData.exists()) لا يصدق مع وجود اللاعب — الخطأ والرفض سواء',
@@ -1493,4 +1500,126 @@ export function rules2b() {
   return r;
 }
 
-export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics, rules36, rules36Review, rules36b, rules2a, rules2b];
+// ── 3.8أ: سجل المباراة خارج الغرفة (log/<الكود>) — يُضاف إليه ولا يُمحى، بوقت القاعدة؛ وكل تغيير في وقت مقعد معه سببه ──
+export function rules38a() {
+  const r = checker('3.8أ: سجل المباراة يُضاف إليه فقط وبوقت القاعدة، ووقت الخصم لا يُكتب بلا سبب مسجّل، والنهاية الطبيعية للوحة مكتملة، ووقت الخروج من القاعدة، وغرف 37 كما كانت');
+  let NEW;
+  try { NEW = load(RULES_FILE); } catch (e) { r.ok(false, 'database.rules.json: ' + e.message); return r; }
+  const NOW = 1_800_000_000_000, T = (uid, w, root, now = NOW) => checkWrite(NEW, w, { uid, root, now }).ok;
+  const U = { A: { name: 'أ', session: sessOf('A') }, B: { name: 'ب', session: sessOf('B') }, C: { name: 'ج', session: sessOf('C') }, V: { name: 'ض', session: sessOf('V') } };
+  const base = (o = {}, clock = {}, log) => ({ users: U,
+    rooms: { R1: { cfg: { rows: 4, cols: 4 }, status: 'playing', p1name: 'أ', p1uid: 'A', p2name: 'ب', p2uid: 'B', pv: 38, p2pv: 38, createdAt: NOW - 60_000, turn: 1, move: { key: '', by: 0, seq: 0 },
+      clock: { banks: { 1: 170, 2: 160 }, currentPlayer: 1, turnStartAt: NOW - 10_000, startedAt: NOW - 50_000, budget: { 1: 90000, 2: 90000 }, ...clock }, ...o } },
+    live: { R1: { 1: { t: NOW - 1000, s: SID.A }, 2: { t: NOW - 1000, s: SID.B } } },
+    log: { R1: { '0000': { key: '0,0-0,1', by: 1, seq: 1, s: SID.A, t: NOW - 20_000 }, ...log } } });
+  const E = (n, o = {}, who = 'A') => [`log/R1/${n}`, { key: '0,0-1,0', by: who === 'A' ? 1 : 2, seq: 5, s: SID[who], t: NOW, ...o }];
+  const B0 = base();
+  // ── السجل ──
+  r.ok(T('A', [E('0001')], B0) && T('B', [E('0001', {}, 'B')], B0), 'قيد كل لاعب بمقعده رُفض');
+  r.ok(!T('A', [E('0000')], B0) && !T('A', [['log/R1/0000', null]], B0) && !T('A', [['log/R1', null]], B0) && !T('B', [['log/R1/0000/key', '1,0-1,1']], B0), 'قيد قديم عُدّل أو مُحي، أو السجل كله');
+  r.ok(!T('A', [E('0001', { t: NOW - 5 })], B0) && !T('A', [E('0001', { t: undefined })], B0) && !T('A', [E('0001', { t: NOW + 60_000 })], B0), 'قيد بوقت غير وقت القاعدة أو بلا وقت قُبل');
+  r.ok(!T('A', [E('0001', { by: 2 })], B0) && !T('V', [E('0001', { by: 1, s: SID.V })], B0) && !T('A', [E('0001', { s: SID.B })], B0) && !T('A', [E('0001', { s: undefined })], B0), 'قيد باسم الخصم، أو من غريب، أو بجلسة أخرى، قُبل');
+  r.ok(!T('A', [E('0001', { key: '__skip__', w: 1 })], B0), 'نقل الدور بلا خط في الثنائي قُبل');
+  r.ok(!T('A', [E('0001', { x: 1 })], B0) && !T('A', [E('0001', { key: 'k'.repeat(17) })], B0) && !T('A', [E('001')], B0) && !T('A', [E('00001')], B0) && !T('A', [E('00a1')], B0) && !T('A', [E('abcd')], B0) && !T('A', [E('0001', { w: 2 })], B0), 'قيد بحقل زائد أو مفتاح طويل أو رقم بغير أربع خانات قُبل');
+  for (const pw of ['water', 'time_reduce', '+time_reduce', '+time_extend']) r.ok(T('A', [E('0001', { key: '__pw__', pw })], B0), `قيد الأداة ${pw} رُفض`);
+  r.ok(!T('A', [E('0001', { key: '__pw__', pw: 'magic' })], B0) && !T('A', [E('0001', { pw: 'water' })], B0), 'أداة مجهولة، أو أداة على قيد خط، قُبلت');
+  r.ok(!T('A', [E('0001')], base({ status: 'finished', result: { reason: 'resign', by: 1, loser: 1, at: NOW - 1 } })), 'قيد بعد نهاية المباراة قُبل');
+  r.ok(!T('A', [['rooms/R1/moves/0001', { key: 'h', by: 1, seq: 1, s: SID.A }]], B0) && !T('A', [E('0001')], base({ pv: 37, p2pv: 37 })), 'غرفة 38 بسجل قديم داخلها، أو غرفة 37 بالسجل الجديد، قُبل');
+  r.ok(canRead(NEW, 'log/R1', { uid: 'V', root: B0, now: NOW }) && !canRead(NEW, 'log/R1', { uid: null, root: B0, now: NOW }) && !canRead(NEW, 'log', { uid: 'A', root: B0, now: NOW }), 'المشاهد لا يقرأ السجل، أو الزائر يقرؤه، أو يُقرأ السجل كله');
+  const old = NOW + 3 * 3600_000, gone = [['rooms/R1', null], ['roomAge/R1', null], ['live/R1', null], ['watch/R1', null], ['log/R1', null]];
+  r.ok(T('V', gone, base({ status: 'finished', result: { reason: 'resign', by: 1, loser: 1, at: NOW - 1 } }), old) && T('V', [['log/R9', null]], { ...B0, log: { R9: { '0000': { key: 'h' } } } }), 'المنظّف يمحو السجل مع غرفته القديمة (أو سجلاً بلا غرفة): رُفض');
+  // ── الساعة: لا يتغيّر وقت مقعد إلا بسببه ──
+  const bank = (n, v, extra = []) => [[`rooms/R1/clock/banks/${n}`, v], ...extra];
+  r.ok(!T('A', bank(2, 0), B0) && !T('A', bank(2, 155), B0) && !T('A', bank(2, 159), B0), 'وقت الخصم نقص بلا قيد (في دوري أنا)');
+  r.ok(!T('B', bank(1, 0), B0) && !T('B', bank(1, 155), B0) && !T('B', bank(1, 160), B0) && !T('B', bank(1, 169), B0) && T('B', bank(1, 170), B0), 'وقت صاحب الدور نقصه خصمه وهو حاضر (كتابةً بعد كتابة حتى الصفر)');
+  r.ok(!T('B', [...bank(1, 160), ['rooms/R1/clock/turnStartAt', NOW]], B0) && !T('B', [...bank(1, 160), ['rooms/R1/clock/currentPlayer', 2]], B0) && !T('B', [...bank(1, 0), ['rooms/R1/clock/m', '0001'], E('0001', {}, 'B'), ['rooms/R1/clock/turnStartAt', NOW], ['rooms/R1/clock/currentPlayer', 2]], base({}, { turnStartAt: NOW - 171_000 })), 'وقت صاحب الدور في الثنائي نقصه خصمه مع بداية دور جديدة أو نقل الدور');
+  r.ok(!T('B', bank(1, 160), base({}, { currentPlayer: 1, pausedAt: NOW - 4000 })), 'وقت من ساعته موقوفة نقص');
+  r.ok(!T('A', bank(1, 175), B0) && !T('A', bank(1, 171), B0) && T('A', bank(1, 160), B0), 'وقتي زاد بلا شراء، أو كتابة ما بقي لي رُفضت');
+  r.ok(!T('A', [['rooms/R1/clock/banks', null]], B0) && !T('A', [['rooms/R1/clock/banks/2', null]], B0) && !T('A', [['rooms/R1/clock/banks', { 1: 170 }]], B0), 'بنك مقعد مُحي (ثم يُكتب من جديد كاملاً)');
+  const M = ['rooms/R1/clock/m', '0001'];
+  r.ok(T('A', [...bank(2, 155), M, E('0001', { key: '__pw__', pw: 'time_reduce' })], B0) && T('A', [...bank(1, 165, [['rooms/R1/clock/turnStartAt', NOW]]), M, E('0001', { key: '__pw__', pw: '+time_extend' })], B0)
+    && T('A', [...bank(1, 175, [['rooms/R1/clock/turnStartAt', NOW]]), M, E('0001', { key: '__pw__', pw: '+time_extend' })], B0), 'قصّ 5 ثوانٍ أو شراؤها مع قيدها رُفض');
+  r.ok(!T('A', [...bank(2, 154), M, E('0001', { key: '__pw__', pw: 'time_reduce' })], B0) && !T('A', [...bank(1, 176), M, E('0001', { key: '__pw__', pw: '+time_extend' })], B0), 'قصّ أو شراء أكثر من 5 ثوانٍ قُبل');
+  r.ok(!T('A', [...bank(2, 155), M, E('0001', { key: '__pw__', pw: '+time_reduce' })], B0) && !T('A', [...bank(2, 155), M, E('0001')], B0) && !T('A', [...bank(1, 175), M, E('0001', { key: '__pw__', pw: 'time_reduce' })], B0), 'القصّ بقيد شراء أو خط، أو زيادة وقتي بقيد قصّ، قُبل');
+  const used = base({}, { m: '0001' }, { '0001': { key: '__pw__', pw: 'time_reduce', by: 1, seq: 2, s: SID.A, t: NOW - 3000 } });
+  r.ok(!T('A', bank(2, 155), used) && !T('A', [...bank(2, 155), M], used) && !T('A', [...bank(2, 155), ['rooms/R1/clock/m', '0002'], E('0002')], used), 'قصٌّ ثانٍ بقيد قصّ قديم قُبل');
+  // الدور والساعة: لا ينتقل ولا تبدأ من جديد إلا مع قيد جديد (مراجعة M1، M2)
+  const turnTo = (n, extra = []) => [['rooms/R1/clock/currentPlayer', n], ['rooms/R1/clock/turnStartAt', NOW], ...extra];
+  r.ok(T('A', [...turnTo(2, [M, E('0001')]), ...bank(1, 165)], B0), 'خط مع نقل الدور وساعته رُفض');
+  r.ok(!T('A', turnTo(2), B0) && !T('A', [['rooms/R1/clock/currentPlayer', 2]], B0) && !T('A', turnTo(2, [['rooms/R1/clock/m', '0000']]), B0) && !T('A', [['rooms/R1/clock/currentPlayer', 2], ['rooms/R1/clock/m', '0000']], B0) && !T('A', turnTo(2, [M]), B0) && !T('A', turnTo(2, [E('0001')]), B0)
+    && !T('A', [['rooms/R1/clock/currentPlayer', 2], M, E('0001', { key: '__pw__', pw: 'water' })], B0), 'لاعب سلّم الدور (وساعته) لخصمه بلا خط، أو بقيد قديم، أو بقيد أداة');
+  r.ok(!T('A', [['rooms/R1/clock/turnStartAt', NOW]], B0) && !T('A', [['rooms/R1/clock/turnStartAt', NOW], ['rooms/R1/clock/m', '0000']], B0) && !T('B', [['rooms/R1/clock/turnStartAt', NOW]], B0), 'لاعب جدّد ساعة دوره بلا شيء (وقت لا ينفد)');
+  r.ok(!T('A', [['rooms/R1/clock/currentPlayer', null]], B0) && !T('A', [['rooms/R1/clock/turnStartAt', null]], B0) && !T('A', [['rooms/R1/clock', null]], B0) && !T('A', [['rooms/R1/clock/currentPlayer', null], ['rooms/R1/clock/turnStartAt', null]], B0), 'الدور أو ساعته مُحيا (ثم يُكتبان من جديد بلا قيد)');
+  // التهيئة: بنك اللوحة كاملاً للجميع قبل البدء، أو بنكي وحده بعد أن لعبت (ضاعت تهيئة المضيف)
+  const fresh = base({ clock: undefined }); delete fresh.rooms.R1.clock; delete fresh.log;
+  const init = (b) => [['rooms/R1/clock/banks', b], ['rooms/R1/clock/currentPlayer', 1], ['rooms/R1/clock/turnStartAt', NOW], ['rooms/R1/clock/startedAt', NOW], ['rooms/R1/clock/budget', { 1: 90000, 2: 90000 }]];
+  r.ok(T('A', init({ 1: 180, 2: 180 }), fresh) && !T('A', init({ 1: 180, 2: 20 }), fresh) && !T('A', init({ 1: 300, 2: 180 }), fresh), 'تهيئة الساعة ببنك اللوحة رُفضت، أو ببنك أقل للخصم أو أكبر لي قُبلت');
+  for (const [rows, sec] of [[3, 120], [5, 240], [6, 300], [7, 180]]) { const f = JSON.parse(JSON.stringify(fresh)); f.rooms.R1.cfg = { rows, cols: rows }; r.ok(T('A', init({ 1: sec, 2: sec }), f) && !T('A', init({ 1: sec, 2: sec - 1 }), f), `تهيئة ساعة لوحة ${rows}: ${sec} ثانية`); }
+  const noBank = JSON.parse(JSON.stringify(fresh)); noBank.rooms.R1.clock = { currentPlayer: 1, turnStartAt: NOW - 4000 };
+  r.ok(T('A', [E('0000'), ['rooms/R1/clock/banks/1', 171], ['rooms/R1/clock/m', '0000'], ['rooms/R1/clock/currentPlayer', 2]], noBank) && !T('A', [['rooms/R1/clock/banks/2', 171]], noBank), 'خطّي وساعتي بعد ضياع تهيئة المضيف رُفضا، أو كتبتُ بنك خصمي ناقصاً');
+  // ── الغياب والعودة: قيدهما مع كتابتهما ──
+  const awayRoot = base({}, { currentPlayer: 2, turnStartAt: NOW - 20_000 }); awayRoot.live.R1['2'] = { t: NOW - 12_000, s: SID.B };
+  const aw = (o = {}) => [['rooms/R1/away/2', NOW], ['rooms/R1/clock/pausedAt', NOW], ['rooms/R1/clock/banks/2', 152], ['log/R1/a_2_12345678', { w: 2, by: 1, s: SID.A, t: NOW, ...o }]];
+  r.ok(T('A', aw(), awayRoot) && !T('A', aw({ t: NOW - 9 }), awayRoot) && !T('A', aw({ w: 1 }), awayRoot) && !T('A', [aw()[3]], awayRoot), 'قيد الغياب مع علامته رُفض، أو بوقت آخر أو لمقعد آخر أو وحده قُبل');
+  r.ok(!T('A', [...aw().slice(0, 2), ['rooms/R1/clock/banks/2', 138], aw()[3]], awayRoot) && T('A', [...aw().slice(0, 2), ['rooms/R1/clock/banks/2', 139], aw()[3]], awayRoot), 'تعليم الغياب يأخذ من وقت الغائب أكثر مما مضى');
+  const again = base({ away: { 2: NOW - 3000 } }, { currentPlayer: 2, turnStartAt: NOW - 20_000 }); again.live.R1['2'] = { t: NOW - 15_000, s: SID.B };
+  r.ok(!T('A', [['rooms/R1/clock/pausedAt', NOW], ['rooms/R1/clock/banks/2', 152]], again), 'وقت الغائب نقص مرة ثانية وهو معلَّم غائباً');
+  const back = base({ away: { 2: NOW - 8000 } }, { currentPlayer: 2, pausedAt: NOW - 8000 }); back.live.R1['2'] = { t: NOW - 500, s: SID.B };
+  const bk = (o = {}) => [['rooms/R1/away/2', null], ['rooms/R1/clock/budget/2', 90000 - 14_500], ['rooms/R1/clock/pausedAt', null], ['rooms/R1/clock/turnStartAt', NOW], ['log/R1/b_2_12345678', { w: 2, a: NOW - 8000, by: 2, s: SID.B, t: NOW, ...o }]];
+  r.ok(T('B', bk(), back) && !T('B', bk({ a: NOW - 7000 }), back) && !T('B', [bk()[4]], back) && !T('B', [['log/R1/b_2_12345678', { w: 2, a: NOW - 8000, by: 2, s: SID.B, t: NOW }]], B0), 'قيد العودة مع محو علامتها رُفض، أو ببداية أخرى أو والعلامة باقية قُبل');
+  r.ok(!T('A', aw({ key: '0,0-1,0' }), awayRoot) && !T('A', aw({ seq: 1, a: 5 }), awayRoot), 'قيد غياب صحيح معه خط أو حقل عودة قُبل');
+  r.ok(!T('B', [['log/R1/a_2_12345678', { key: '0,0-1,0', w: 2, by: 2, seq: 1, s: SID.B, t: NOW }]], awayRoot) && !T('A', [['log/R1/zz', { by: 1, s: SID.A, t: NOW }]], B0), 'خط متخفٍّ في قيد غياب، أو قيد بلا نوع، قُبل');
+  // غرفة جماعية بثلاثة لاعبين
+  const MU = (players = {}) => ({ users: U, rooms: { R1: { cfg: { rows: 4, cols: 4 }, status: 'playing', multi: true, maxPlayers: 3, hostUid: 'A', pv: 38, createdAt: NOW - 60_000, turn: 1, move: { key: '', by: 0, seq: 0 }, playerCount: 3, startedWith: { A: 1, B: 2, C: 3 },
+    players: { A: { name: 'a', num: 1, active: true }, B: { name: 'b', num: 2, active: true, pv: 38 }, C: { name: 'c', num: 3, active: true, pv: 38 }, ...players },
+    clock: { banks: { 1: 170, 2: 180, 3: 180 }, currentPlayer: 1, turnStartAt: NOW - 5000, startedAt: NOW - 30_000, budget: { 1: 90000, 2: 90000, 3: 90000 } } } },
+    live: { R1: { 1: { t: NOW - 1000, s: 'a' }, 2: { t: NOW - 1000, s: 'b' }, 3: { t: NOW - 1000, s: 'c' } } } });
+  // ── النهاية الطبيعية ──
+  const full = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i).padStart(4, '0'), { key: 'f' + i, by: 1, seq: i, s: SID.A, t: NOW - 1000 }]));
+  const nat = (scores, by = 1) => [['rooms/R1/result', { reason: 'natural', by, at: NOW, s: SID[by === 1 ? 'A' : 'B'], ...(scores ? { scores } : {}) }], ['rooms/R1/status', 'finished']];
+  r.ok(T('A', [E('0023'), ...nat({ 1: 5, 2: 4 })], base({}, {}, full(23))) && T('B', [E('0024', {}, 'B'), ...nat({ 1: 0, 2: 9 }, 2)], base({}, {}, full(24))), 'النهاية الطبيعية مع آخر خط رُفضت');
+  r.ok(!T('A', nat({ 1: 9, 2: 0 }), B0) && !T('A', [E('0001'), ...nat({ 1: 9, 2: 0 })], B0) && !T('A', [E('0022'), ...nat({ 1: 9, 2: 0 })], base({}, {}, full(22))), 'نهاية طبيعية ولوحة غير مكتملة قُبلت');
+  r.ok(!T('A', [E('0023'), ...nat({ 1: 5, 2: 3 })], base({}, {}, full(23))) && !T('A', [E('0023'), ...nat({ 1: 10, 2: 0 })], base({}, {}, full(23))) && !T('A', [E('0023'), ...nat(null)], base({}, {}, full(23))) && !T('A', [E('0023'), ...nat({ 1: 9 })], base({}, {}, full(23))), 'نهاية طبيعية بمجموع نقاط غير عدد المربعات (أو بلا نقاط) قُبلت');
+  const mfull = (n) => { const m = MU(); m.log = { R1: full(n) }; return m; };
+  r.ok(T('A', [E('0023'), ...nat({ 1: 4, 2: 3, 3: 2 })], mfull(23)) && T('A', [E('0023'), ...nat({ 1: 3, 2: 2, 3: 2, 4: 2 })], mfull(23)) && T('A', [E('0023'), ...nat({ 1: 0, 2: 0, 3: 9 })], mfull(23))
+    && !T('A', [E('0023'), ...nat({ 1: 4, 2: 3, 3: 1 })], mfull(23)) && !T('A', [E('0023'), ...nat({ 1: 4, 2: 5, 3: 2 })], mfull(23)), 'نهاية جماعية طبيعية بنقاط ثلاثة أو أربعة رُفضت، أو بمجموع خطأ قُبلت');
+  for (const [rows, last, sq] of [[3, 11, 4], [5, 39, 16], [6, 59, 25]]) {
+    const mk = (n) => base({ cfg: { rows, cols: rows } }, {}, full(n)), k = (n) => String(n).padStart(4, '0');
+    r.ok(T('A', [E(k(last)), ...nat({ 1: sq, 2: 0 })], mk(last)) && !T('A', [E(k(last - 1)), ...nat({ 1: sq, 2: 0 })], mk(last - 1)), `النهاية الطبيعية ${rows}×${rows}: آخر خط رقمه ${last}`);
+  }
+  r.ok(T('A', [['rooms/R1/result', { reason: 'resign', by: 1, loser: 1, winner: 2, at: NOW, s: SID.A }], ['rooms/R1/status', 'finished']], B0), 'الانسحاب رُفض');
+  // ── حجم اللوحة أثناء اللعب، والإلغاء بعد أول خط ──
+  r.ok(!T('A', [['rooms/R1/cfg/rows', 3]], B0) && !T('A', [['rooms/R1/cfg', { rows: 4, cols: 5 }]], B0), 'حجم اللوحة تغيّر والمباراة جارية');
+  r.ok(!T('A', [['rooms/R1/status', 'finished'], ['rooms/R1/abortedBy', 1]], B0), 'مباراة لُعب فيها خط أُلغيت بدل أن تُخسر');
+  r.ok(!T('A', [['rooms/R1/bankUpdate', { player: 2, bank: 0, seq: 1, by: 1 }]], B0), 'القناة القديمة لوقت الخصم (bankUpdate) تُكتب في غرفة 38');
+  // ── الجماعي: وقت الخروج من القاعدة، ونقل الدور مسموح ──
+  const out = (at) => [['rooms/R1/players/A', { name: 'a', num: 1, active: false, outReason: 'left', outAt: at, s: SID.A }]];
+  r.ok(T('A', out(NOW), MU()) && !T('A', out(NOW - 60_000), MU()) && !T('A', out(NOW + 60_000), MU()), 'خروجي بوقت القاعدة رُفض، أو بوقت أختاره (فيتبدّل ترتيب الخارجين) قُبل');
+  const lostSeat = MU(); delete lostSeat.rooms.R1.players.C;
+  r.ok(T('C', [['rooms/R1/players/C', { name: 'c', num: 3, active: false, outReason: 'time', outAt: NOW - 3000, pv: 38 }]], lostSeat), 'استعادة مقعد خارج بوقت خروجه القديم رُفضت');
+  r.ok(!T('A', [E('0000', { key: '__skip__', nextTurn: 2 })], MU()) && !T('A', [E('0000', { key: '__skip__', w: 5, nextTurn: 2 })], MU()), 'نقل دور لا يقول عمّن، أو عن مقعد لا وجود له، قُبل');
+  r.ok(T('A', [E('0000', { key: '__skip__', w: 1, nextTurn: 2 })], MU()) && T('B', [E('0000', { by: 2, key: '__skip__', w: 1, nextTurn: 2 }, 'B')], MU({ A: { name: 'a', num: 1, active: false, outReason: 'left', outAt: NOW - 100 } })), 'نقل الدور في الجماعي رُفض');
+  const MT = (ago) => { const m = MU(); m.rooms.R1.clock.turnStartAt = NOW - ago; return m; };
+  const empty = (v = 0, o = {}, n = 1) => [E('0000', { by: 2, key: '__skip__', w: 1, nextTurn: 2, ...o }, 'B'), [`rooms/R1/clock/banks/${n}`, v], ['rooms/R1/clock/m', '0000'], ['rooms/R1/clock/currentPlayer', 2], ['rooms/R1/clock/turnStartAt', NOW]];
+  r.ok(T('B', empty(), MT(170_500)) && T('B', empty(), MT(169_200)) && !T('B', empty(), MT(168_500)) && !T('B', empty(), MT(100_000)) && !T('B', empty(5), MT(170_500)) && !T('B', empty(0, {}, 3), MT(170_500)) && !T('B', empty().slice(0, 2), MT(170_500)),
+    'الجماعي: صفر لمن نفد وقته مع نقل الدور عنه رُفض، أو قُبل قبل نفاده، أو بغير صفر، أو لمقعد آخر، أو بلا نقل الدور');
+  { const p = MT(170_500); p.rooms.R1.clock.pausedAt = NOW - 100_000; p.rooms.R1.away = { 1: NOW - 100_000 };
+    const un = [['rooms/R1/clock/pausedAt', null]]; r.ok(!T('B', [...empty(), ...un], p) && T('B', [...empty().filter(x => !/banks/.test(x[0])), ...un], p), 'الجماعي: غائب ساعته موقوفة صُفِّر وقته، أو نقل الدور عنه رُفض'); }
+  r.ok(!T('B', [['rooms/R1/clock/banks/1', 165]], MU()) && !T('B', [['rooms/R1/clock/banks/3', 175]], MU()) && !T('C', [['rooms/R1/clock/banks/1', 100]], MU()), 'الجماعي: وقت غيري نقص بلا سبب');
+  r.ok(T('C', [['rooms/R1/clock/banks/3', 170]], MU()) && !T('A', [['log/R1/0000', { key: '0,0-0,1', by: 3, seq: 1, s: SID.A, t: NOW }]], MU()), 'مقعد 3 لا يكتب وقته، أو غيره يكتب باسمه');
+  // ── الإنشاء والانضمام: 37 و38، كلٌّ مع نسخته ──
+  const room = (pv) => ({ cfg: { rows: 4, cols: 4 }, status: 'waiting', p1name: 'أ', p1uid: 'A', p2name: '', p2uid: '', pv, createdAt: NOW, move: { key: '', by: 0, seq: 0 }, turn: 1 });
+  const age = [['roomAge/N1', { t: NOW, k: 'tokN100000000000000000000000001' }], ['ageList/tokN100000000000000000000000001', NOW], ['ageCode/tokN100000000000000000000000001', 'N1']];
+  const mkN = (pv) => T('A', [['rooms/N1', room(pv)], ...age], { users: U });
+  r.ok(mkN(37) && mkN(38) && !mkN(36) && !mkN(39), `إنشاء غرفة بالنسختين ${JSON.stringify([36, 37, 38, 39].map(mkN))}`);
+  const W1 = (pv) => ({ users: U, rooms: { N1: { ...room(pv), createdAt: NOW - 5000 } }, roomAge: { N1: { t: NOW - 5000, k: 'x' } } });
+  const join = (pv, p2pv) => T('B', [['rooms/N1', { ...room(pv), createdAt: NOW - 5000, p2name: 'ب', p2uid: 'B', p2pv, status: 'playing' }]], W1(pv));
+  r.ok(join(37, 37) && join(38, 38) && !join(38, 37) && !join(37, 38), `الانضمام بنسخة الغرفة نفسها فقط ${JSON.stringify([join(37, 37), join(38, 38), join(38, 37), join(37, 38)])}`);
+  // ── غرف 37 (صفحات لم تتحدّث): كما كانت ──
+  const O = base({ pv: 37, p2pv: 37 });
+  r.ok(T('A', [['rooms/R1/moves/0001', { key: 'h', by: 1, seq: 1, s: SID.A }], ['rooms/R1/clock/banks/2', 155], ['rooms/R1/clock/currentPlayer', 2]], O)
+    && T('A', [['rooms/R1/moves/0001', { key: 'h', by: 1, seq: 1, s: SID.A }], ...nat({ 1: 5, 2: 4 })], O), 'مباراة بين صفحتين قديمتين تعطّلت بالقواعد الجديدة');
+  return r;
+}
+
+export const RULES_ALL = [rulesMatrix, rulesLint, rulesShapeSweep, rulesComparisonSemantics, rules36, rules36Review, rules36b, rules2a, rules2b, rules38a];

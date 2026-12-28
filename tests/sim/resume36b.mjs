@@ -88,7 +88,7 @@ export async function pointerAtStart(verbose = false) {
     r.ok(sessId(w, P) === P.mods.fb.pageSession() && w.server.getAt(`live/${code}/${seat}`)?.s === sessId(w, P), `${P.name}: الجلسة لصفحته ونبضه بمعرّفها`);
   }
   A.safe(() => A.om.pushTurn({ key: 'h_0_0', nextTurn: 2, clock: true, bankLeft: 170 })); await w.run(600);
-  r.ok(w.server.getAt(`rooms/${code}/moves/0000`)?.s === sessId(w, A), 'الحركة تحمل معرّف الجلسة');
+  r.ok(w.server.getAt(`log/${code}/0000`)?.s === sessId(w, A), 'الحركة تحمل معرّف الجلسة');
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
 }
@@ -123,10 +123,11 @@ export async function reloadResumeDuo(verbose = false) {
     }
     A2.safe(() => A2.om.pushTurn({ key: 'h_1_0', nextTurn: 2, clock: true, bankLeft: 160 })); await w.run(800);
     B.safe(() => B.om.pushTurn({ key: 'v_1_0', nextTurn: 1, clock: true, bankLeft: 170 })); await w.run(800);
-    r.ok(wb.seen.join(',') === 'h_1_0' && wa.seen.join(',') === 'v_1_0' && w.server.getAt(`rooms/${code}/moves/0004`)?.s === A2.mods.fb.pageSession(),
+    r.ok(wb.seen.join(',') === 'h_1_0' && wa.seen.join(',') === 'v_1_0' && w.server.getAt(`log/${code}/0004`)?.s === A2.mods.fb.pageSession(),
       `${label}: الحركات بعد العودة تصل الطرفين (باسل: ${wb.seen}، أحمد: ${wa.seen})`);
     r.ok(ptrOf(w, A2)?.h === h && h2h(w, A, B, h)?.r === 'l', `${label}: المؤشر والخسارة المؤقتة كما هما حتى النهاية`);
     // (اللوحة في المحاكي بديل: نهاية صاحب الحركة الأخيرة من لوحته — كما في duoNaturalEnd — والخصم من الحركة نفسها)
+    w.fillLog(code); await w.run(200);
     A2.safe(() => A2.om.pushTurn({ key: '__final__', nextTurn: 1, final: { scores: { 1: 6, 2: 3 } } }));
     A2.mods.state.gameFinished = true;
     await w.run(2500);
@@ -146,7 +147,7 @@ export async function joinerToolReload(verbose = false) {
   B.safe(() => B.om.logPower('water').then(v => { ok1 = v; })); await w.run(300);
   B.safe(() => B.om.logPower('+time_reduce').then(v => { ok2 = v; })); await w.run(300);
   B.safe(() => B.om.pushTurn({ key: 'v_0_0', nextTurn: 2 })); await w.run(500);
-  r.ok(ok1 === true && ok2 === true && w.server.getAt(`rooms/${code}/moves/0001`)?.pw === 'water' && w.server.getAt(`rooms/${code}/moves/0001`)?.by === 2,
+  r.ok(ok1 === true && ok2 === true && w.server.getAt(`log/${code}/0001`)?.pw === 'water' && w.server.getAt(`log/${code}/0001`)?.by === 2,
     `أدوات المنضمّ في السجل (${ok1}/${ok2})`);
   B.closeTab(80); await w.run(300);
   const B2 = await w.client('باسل²', { uid: B.uid, tab: B.tab, resume: true });
@@ -207,7 +208,7 @@ export async function secondDeviceMoveHere(verbose = false) {
   // الصفحة القديمة لا تكتب بعد الآن (متوقفة) — ومحاولة كتابة منها لا تصل
   let late = null; A.safe(() => A.om.pushTurn({ key: 'h_2_2', nextTurn: 2 }).then(v => { late = v; }));
   await w.run(1500);
-  r.ok(late === false && !w.server.getAt(`rooms/${code}/moves/0004`), 'حركة من الصفحة المتوقفة لم تُكتب');
+  r.ok(late === false && !w.server.getAt(`log/${code}/0004`), 'حركة من الصفحة المتوقفة لم تُكتب');
   const wb = watchMoves(B); wb.hook();
   A2.safe(() => A2.om.pushTurn({ key: 'h_1_0', nextTurn: 2, clock: true, bankLeft: 160 })); await w.run(800);
   r.ok(wb.seen.join(',') === 'h_1_0', 'حركة الجديدة تصل الخصم');
@@ -248,7 +249,7 @@ export async function secondDeviceDeclines(verbose = false) {
   r.ok(/مباراتك تكمل في المكان الآخر/.test(A2.dormantText() || '') && A2.wentOffline === true && !A2.cover(), `الجديدة: "${(A2.dormantText() || '').slice(0, 50)}…" (والغطاء رُفع)`);
   r.ok(sessId(w, A) === oldSess && !A.dormantText(), 'الجلسة بقيت للقديمة ولم تتوقف');
   A.safe(() => A.om.pushTurn({ key: 'h_0_0', nextTurn: 2, clock: true, bankLeft: 170 })); await w.run(800);
-  r.ok(w.server.getAt(`rooms/${code}/moves/0000`)?.key === 'h_0_0' && awayAt(w, code, 1) == null, 'القديمة تلعب كما كانت');
+  r.ok(w.server.getAt(`log/${code}/0000`)?.key === 'h_0_0' && awayAt(w, code, 1) == null, 'القديمة تلعب كما كانت');
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
 }

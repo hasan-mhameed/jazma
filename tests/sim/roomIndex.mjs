@@ -155,16 +155,16 @@ export async function staleEntries(verbose = false) {
     createdAt: clock.now - 4000, move: { key: '', by: 0, seq: 0 } });
   w.server.setAt('openRooms/d/4/333333', { t: clock.now - 4000, u: 'uid_س' });
   // ومدخل تحت الحجم 4 لغرفة تنتظر بحجم 5 (لا يطابق — من بيانات أقدم من القواعد)
-  w.server.setAt('rooms/343434', { pv: 37, cfg: { rows: 5, cols: 5 }, status: 'waiting', public: true, p1name: 'ش', p1uid: 'uid_ش', p2name: '', p2uid: '',
+  w.server.setAt('rooms/343434', { pv: 38, cfg: { rows: 5, cols: 5 }, status: 'waiting', public: true, p1name: 'ش', p1uid: 'uid_ش', p2name: '', p2uid: '',
     createdAt: clock.now - 3000, move: { key: '', by: 0, seq: 0 } });
   w.server.setAt('openRooms/d/4/343434', { t: clock.now - 3000, u: 'uid_ش' });
   // وغرفة "تنتظر" عامة بعلامة نهاية (leftBy) — قاعدة الانضمام ترفضها (مراجعة R1)
-  w.server.setAt('rooms/353535', { pv: 37, cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'ط', p1uid: 'uid_ط', p2name: '', p2uid: '', leftBy: 1,
+  w.server.setAt('rooms/353535', { pv: 38, cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'ط', p1uid: 'uid_ط', p2name: '', p2uid: '', leftBy: 1,
     createdAt: clock.now - 2500, move: { key: '', by: 0, seq: 0 } });
   w.server.setAt('openRooms/d/4/353535', { t: clock.now - 2500, u: 'uid_ط' });
-  // (pv: 37 — 3.6ب: غرف من نسخة الصفحة نفسها: غرفة نسخة أخرى يتخطّاها البحث قبل أي محاولة — oldVersionRoom في presence36)
+  // (pv: 38 — 3.6ب: غرف من نسخة الصفحة نفسها: غرفة نسخة أخرى يتخطّاها البحث قبل أي محاولة — oldVersionRoom في presence36)
   // وغرفة محا صاحبها خانة الخصم (p2uid): تبدو للصفحة "تنتظر" وترفض القواعد الانضمام إليها مرتين — مدخلها يُمحى (مراجعة R2)
-  w.server.setAt('rooms/363636', { pv: 37, cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'ظ', p1uid: 'uid_ظ', p2name: '',
+  w.server.setAt('rooms/363636', { pv: 38, cfg: { rows: 4, cols: 4 }, status: 'waiting', public: true, p1name: 'ظ', p1uid: 'uid_ظ', p2name: '',
     createdAt: clock.now - 2400, move: { key: '', by: 0, seq: 0 } });
   w.server.setAt('openRooms/d/4/363636', { t: clock.now - 2400, u: 'uid_ظ' });
   await B.startSearch(2); await w.run(2500);
@@ -267,12 +267,15 @@ export async function cleanupByAge(verbose = false) {
       createdAt: old + i, move: { key: '', by: 0, seq: 0 } });
     seedAge(w, c, old + i);
   }
+  // 3.8أ: سجلّا مباراتين — قديمة تُمسح، وحديثة تبقى
+  for (const c of ['757575', '767676']) w.server.setAt('log/' + c, { '0000': { key: '0,0-0,1', by: 1, seq: 1, s: 'x', t: old } });
   w.server.reads = [];
   B.safe(() => B.mods.fb.cleanupOldRooms()); await w.run(1500);   // لا ننتظره: يكمل مع تقدّم الساعة
   const gone = (c) => w.server.getAt('rooms/' + c) === null && w.server.getAt('roomAge/' + c) === null
     && w.server.getAt('ageList/seed' + c) === null && w.server.getAt('ageCode/seed' + c) === null;
   r.ok(gone('777777'), 'الغرفة القديمة وعمرها وتذكرتها مُسحت معاً');
   r.ok(gone('757575'), 'وغرفة قديمة دُفع وقت إنشائها للأمام (بعمرها)');
+  r.ok(w.server.getAt('log/757575') === null && w.server.getAt('log/767676') !== null, 'وسجل المباراة القديمة مُسح مع غرفتها، والحيّة سجلها باقٍ');
   r.ok(gone('888888'), 'العمر والتذكرة بلا غرفة مُسحا');
   r.ok(w.server.getAt('ageList/orphanTok') === null, 'ووقتٌ في القائمة بلا رقم (بقايا) مُحي');
   r.ok(Array.from({ length: 25 }, (_, i) => String(700100 + i)).every(gone), 'وأكثر من صفحة (27 غرفة قديمة) مُسحت في تشغيل واحد');

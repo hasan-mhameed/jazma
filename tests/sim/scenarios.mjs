@@ -93,8 +93,8 @@ export async function noSearchDuringMatch(verbose = false) {
   const before = (A.writes || 0) + (B.writes || 0);
   const wBefore = (A.watchWrites || 0) + (B.watchWrites || 0);
   for (let i = 0; i < 30; i++) {
-    const key = w.server.genKey();
-    w.server.setAt(`rooms/${code}/moves/${key}`, { key: 'h' + i, by: (i % 2) + 1, seq: clock.now, nextTurn: ((i + 1) % 2) + 1 });
+    const key = String(i).padStart(4, '0');
+    w.server.setAt(`log/${code}/${key}`, { key: 'h' + i, by: (i % 2) + 1, seq: clock.now, nextTurn: ((i + 1) % 2) + 1 });
     w.server.setAt(`rooms/${code}/turn`, ((i + 1) % 2) + 1);
     w.server.notify();
     await w.run(2000);

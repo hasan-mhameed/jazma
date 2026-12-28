@@ -213,6 +213,21 @@ export function createFirebase({ win, users = {}, cold = false, rules = null } =
     for (const C of fb.childListeners) {
       if (C.dead || !C.ready) continue;
       const v = readAt(C.ref) || {};
+      if (C.changed) {      // onChildChanged: مفتاح كان موجوداً وتبدّل محتواه
+        for (const k of Object.keys(v)) {
+          const ser = JSON.stringify(v[k]), was = C.changed.get(k);
+          C.changed.set(k, ser);
+          if (was === undefined || was === ser) continue;
+          const cv = clone(v[k]);
+          later(() => { if (!C.dead) C.cb(snap(k, cv)); });
+        }
+        continue;
+      }
+      if (C.removed) {      // onChildRemoved: مفتاح كان موجوداً ومُحي
+        for (const [k, was] of [...C.removed]) if (v[k] === undefined) { C.removed.delete(k); later(() => { if (!C.dead) C.cb(snap(k, was)); }); }
+        for (const k of Object.keys(v)) C.removed.set(k, clone(v[k]));
+        continue;
+      }
       for (const k of Object.keys(v).sort(keyCmp)) {
         if (C.seen.has(k)) continue;
         C.seen.add(k);
@@ -255,6 +270,19 @@ export function createFirebase({ win, users = {}, cold = false, rules = null } =
     },
     onChildAdded(r, cb) {
       const C = { ref: r, path: r._path, cb, dead: false, ready: false, seen: new Set() };
+      fb.childListeners.add(C);
+      later(() => { if (C.dead) return; C.ready = true; notifyAll(); });
+      return () => { C.dead = true; fb.childListeners.delete(C); };
+    },
+    // 3.8أ: محتوى مفتاحٍ وصل من قبل تبدّل
+    onChildChanged(r, cb) {
+      const C = { ref: r, path: r._path, cb, dead: false, ready: false, seen: new Set(), changed: new Map() };
+      fb.childListeners.add(C);
+      later(() => { if (C.dead) return; C.ready = true; notifyAll(); });
+      return () => { C.dead = true; fb.childListeners.delete(C); };
+    },
+    onChildRemoved(r, cb) {
+      const C = { ref: r, path: r._path, cb, dead: false, ready: false, seen: new Set(), removed: new Map() };
       fb.childListeners.add(C);
       later(() => { if (C.dead) return; C.ready = true; notifyAll(); });
       return () => { C.dead = true; fb.childListeners.delete(C); };

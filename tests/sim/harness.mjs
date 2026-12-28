@@ -147,7 +147,23 @@ class Server {
       if (C.dead) continue;
       if (!C.client.connected) continue;   // غير المتصل لا يستلم؛ يستلم ما فاته عند عودته (drop) — مراجعة v35.7
       const cur = this.getAt(C.path);
+      if (C.removed) {
+        const now = cur && typeof cur === 'object' ? cur : {}, c = C.client;
+        for (const [k, v] of [...C.removed]) if (now[k] === undefined) { C.removed.delete(k); clock.setTimeout(() => { if (!C.dead && c.connected) c.safe(() => C.cb(makeSnap(k, v))); }, c.down); }
+        for (const k of Object.keys(now)) C.removed.set(k, clone(now[k]));
+        continue;
+      }
       if (!cur || typeof cur !== 'object') continue;
+      if (C.changed) {
+        for (const k of Object.keys(cur).sort()) {
+          const ser = JSON.stringify(cur[k]), was = C.changed.get(k);
+          C.changed.set(k, ser);
+          if (was === undefined || was === ser) continue;
+          const v = clone(cur[k]), c = C.client;
+          clock.setTimeout(() => { if (!C.dead && c.connected) c.safe(() => C.cb(makeSnap(k, v))); }, c.down);
+        }
+        continue;
+      }
       for (const k of Object.keys(cur).sort()) if (!C.seen.has(k)) {
         C.seen.add(k); const v = clone(cur[k]); const c = C.client;
         const delay = Math.max(c.down, (C.readyAt || 0) - clock.now);
@@ -220,17 +236,19 @@ class Server {
     clock.setTimeout(() => { if (!L.dead) client.safe(() => cb(makeSnap(L.key, v))); }, client.up + client.down);
     return () => { L.dead = true; this.valueL.delete(L); };
   }
-  addChild(client, path, cb, errCb) {
+  addChild(client, path, cb, errCb, changed = false, removed = false) {
     if (!this.allowRead(client, path, 'listen')) {
       if (errCb) clock.setTimeout(() => client.safe(() => errCb(DENIED())), client.up + client.down);
       return () => {};
     }
-    const C = { client, path, cb, seen: new Set(), dead: false, readyAt: clock.now + client.up + client.down };
+    const C = { client, path, cb, seen: new Set(), dead: false, readyAt: clock.now + client.up + client.down, changed: changed ? new Map() : null, removed: removed ? new Map() : null };
     const cur = this.getAt(path);
     const initial = cur && typeof cur === 'object' ? Object.keys(cur).sort() : [];
     initial.forEach(k => C.seen.add(k));
     const snapVals = initial.map(k => [k, clone(cur[k])]);
-    clock.setTimeout(() => { if (!C.dead) for (const [k, v] of snapVals) client.safe(() => cb(makeSnap(k, v))); }, client.up + client.down);
+    if (changed) for (const [k, v] of snapVals) C.changed.set(k, JSON.stringify(v));
+    else if (removed) for (const [k, v] of snapVals) C.removed.set(k, v);
+    else clock.setTimeout(() => { if (!C.dead) for (const [k, v] of snapVals) client.safe(() => cb(makeSnap(k, v))); }, client.up + client.down);
     this.childL.add(C);
     return () => { C.dead = true; this.childL.delete(C); };
   }
@@ -279,6 +297,9 @@ function makeFdb(server, client) {
     runTransaction: (r, fn) => server.transaction(client, r.path, fn),
     onValue: (r, cb, errCb) => server.addValue(client, r.path, cb, typeof errCb === 'function' ? errCb : null),
     onChildAdded: (r, cb, errCb) => server.addChild(client, r.path, cb, typeof errCb === 'function' ? errCb : null),
+    // 3.8أ: محتوى مفتاحٍ وصل من قبل تبدّل
+    onChildChanged: (r, cb, errCb) => server.addChild(client, r.path, cb, typeof errCb === 'function' ? errCb : null, true),
+    onChildRemoved: (r, cb, errCb) => server.addChild(client, r.path, cb, typeof errCb === 'function' ? errCb : null, false, true),
     off: () => {},
     // 3.6ب (3.9): صفحة متوقفة تقطع اتصالها — الخادم ينفّذ ما بقي من أوامر انقطاعها، ولا يصلها شيء بعدها
     goOffline: () => { client.event('act', 'قطع الاتصال (صفحة متوقفة)'); client.wentOffline = true; client.connected = false; client.fireOnDisconnect(150); },
@@ -382,10 +403,12 @@ const STUBS = {
   'boardRenderer.js': `import { state } from './state.js'; import { endGame } from './gameEnd.js'; import { onlineManager } from './firebase.js';
     export function applyOnlineMove(key, cfg, nextTurn, by, bank, silent) {
       if (silent) (globalThis.__replayed ||= []).push({ key, by });
+      else (globalThis.__live ||= []).push({ key, by, nextTurn });   // 3.8أ: ما وصل اللوحة حيّاً، والدور كما حسبه الحَكَم
       if (key === '__final__' && !state.gameFinished) { state.gameFinished = true;
         if (cfg.aiMode === 'online') onlineManager.stopAgeRenewal();
         if (cfg.aiMode === 'online' && cfg.multiPlayers) onlineManager.markMultiFinished().catch(() => {});
         endGame(cfg, state.scores || {}); } }
+    export function undoLine(key) { (globalThis.__undone ||= []).push(key); return true; }
     export function skipInactiveTurn() {} export function waitForRender() { return Promise.resolve(); }
     export function boardReady() { return Promise.resolve(); }
     export function replayPower(by, pw) { (globalThis.__replayed ||= []).push({ pw, by }); }`,
@@ -393,6 +416,13 @@ const STUBS = {
     export function isTimerEnabled() { return false; } export function startTurnTimer() {}
     export function wasIdle() { return !!globalThis.__idle; }`,   // 3.7: الحقيقي في tests/sim/played37.mjs
   'state.js': `export const state = {};`,
+  // 3.8أ: فحوص الشبكة تلعب بخطوط رمزية ('h_0_0') — حَكَمها يقبل كل قيد مرة ويأخذ الدور كما كُتب. والحَكَم الحقيقي بخيار judge
+  // (تعريفا السجل كما في core/replay.js — تستعملهما firebase.js الحقيقية)
+  'replay.js': `export const logKey = (n) => String(n).padStart(4, '0'); export function logSequence(log) { const out = []; for (let m; (m = log && log[logKey(out.length)]); ) out.push(m); return out; }
+export const entryId = (m) => m.by + '|' + m.seq + '|' + m.key + '|' + (m.pw || '');
+export function createJudge() { let turn = 1; const ids = new Set(); return { feed(m) { const id = [m.by, m.seq, m.key, m.pw || ''].join('|');
+      if (ids.has(id)) return { ok: false, why: 'dup', turn }; ids.add(id); if (typeof m.nextTurn === 'number') turn = m.nextTurn; return { ok: true, turn: m.nextTurn }; }, drop() {} }; }
+    export const isInnocent = (w) => w === 'dup' || w === 'stale';`,
   'auth.js': `export function getCurrentUser() { return globalThis.__user; } export function onUserChange() {}`,
   // نافذة النهاية: نلتقط كل نهاية (ومعها من خرج والعنوان) وكل تسجيل انسحاب — v35.6
   // + v35.7: تسجيل الخروج من مباراة جماعية جارية (السبب والمركز)، والترتيب النهائي من
@@ -422,7 +452,7 @@ const STUBS = {
   // 2أ (قرار 2): نهاية المشاهدة تكشف أدوات اللاعبين (شريط الأدوات — عرض فقط)
   'powersUI.js': `export const __inv = []; export function refreshInventory(cfg) { __inv.push(!!(cfg && cfg.spectator)); } export function initPowersUI() {}`,
   'firebase-app.js': `export function initializeApp() { return {}; } export function getApps() { return []; }`,
-  'firebase-database.js': `const F = globalThis.__fdb; export const { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, query, orderByChild, orderByValue, limitToFirst, limitToLast, startAt, endAt, goOffline } = F;`,
+  'firebase-database.js': `const F = globalThis.__fdb; export const { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, onChildChanged, onChildRemoved, push, serverTimestamp, query, orderByChild, orderByValue, limitToFirst, limitToLast, startAt, endAt, goOffline } = F;`,
 };
 const REAL = { 'firebase.js': '/js/firebase.js', 'onlineGame.js': '/js/ui/onlineGame.js', 'matchResult.js': '/js/core/matchResult.js',
   'turnManager.js': '/js/ui/turnManager.js',    // النص الظاهر فوق اللوحة (فحص v35.7)
@@ -430,6 +460,7 @@ const REAL = { 'firebase.js': '/js/firebase.js', 'onlineGame.js': '/js/ui/online
   'presence.js': '/js/presence.js',     // الحضور الحقيقي: ما يكتبه هو ما يراه الأصدقاء (v35.9)
   'safeText.js': '/js/ui/safeText.js',  // تهريب النصوص الحقيقي (v36.0 — 1.10)
   'roomCode.js': '/js/core/roomCode.js',   // رقم الغرفة 8 خانات (3.3ج-6)
+  'powers.js': '/js/core/powers.js', 'specialSquares.js': '/js/core/specialSquares.js', 'utils.js': '/js/utils.js',   // 3.8أ
   'presenceRules.js': '/js/core/presenceRules.js' }; // 3.6أ: الحضور والمهلة ورصيد الغياب
 // 3.3ج-6: شكل رقم الغرفة الجديد (8 خانات من 31 رمزاً بلا 0/O و1/I/L)
 export const isRoomCodeShape = (c) => /^[2-9A-HJKMNP-Z]{8}$/.test(String(c));
@@ -455,10 +486,18 @@ export class World {
   // إنهاء العالم: كل اللاعبين "موتى" + مسح كل المؤقّتات وإعادة الساعة (لتشغيلات متتالية)
   dispose() { this.clients.forEach(c => { c.dead = true; }); clock.reset(); }
   rooms() { return clone(this.server.getAt('rooms')) || {}; }
+  // 3.8أ: القواعد لا تقبل "نهاية طبيعية" قبل أن يكون في السجل قيود بعدد خطوط اللوحة — الفحوص الرمزية تملؤه إلا الأخير
+  fillLog(code) {
+    const c = this.server.getAt(`rooms/${code}/cfg`) || {}, n = c.rows * (c.cols - 1) + c.cols * (c.rows - 1);
+    for (let i = 0; i < n - 1; i++) { const p = `log/${code}/${String(i).padStart(4, '0')}`; if (!this.server.getAt(p)) this.server.setAt(p, { key: 'f' + i, by: 1, seq: -1 - i, s: 'fill0001', t: clock.now }); }
+    this.server.notify();
+    return String(n - 1).padStart(4, '0');
+  }
 }
 
 class Client {
-  constructor(world, name, { up = 30, down = 30, uid, tab = null, resume = false, device = null } = {}) {
+  constructor(world, name, { up = 30, down = 30, uid, tab = null, resume = false, device = null, judge = false } = {}) {
+    this.realJudge = judge;   // 3.8أ: حَكَم السجل الحقيقي (core/replay.js)
     this.world = world; this.name = name; this.uid = uid || ('uid_' + name);
     // 3.6ب: تخزين التبويب (sessionStorage) — صفحة تُحدَّث في التبويب نفسه تأخذ تخزين سابقتها (tab)، وresume: الصفحة تبدأ
     // بالتحقق من مباراتي (checkResume كما يفعل main.js بعد الدخول) لا بأخذ الجلسة مباشرة
@@ -516,7 +555,8 @@ class Client {
     const getMod = (key) => {
       if (cache.has(key)) return cache.get(key);
       let src;
-      if (REAL[key]) src = fs.readFileSync(PROJECT + REAL[key], 'utf8');
+      if (key === 'replay.js' && self.realJudge) src = fs.readFileSync(PROJECT + '/js/core/replay.js', 'utf8');
+      else if (REAL[key]) src = fs.readFileSync(PROJECT + REAL[key], 'utf8');
       else if (STUBS[key] !== undefined) src = STUBS[key];
       else throw new Error('no module: ' + key);
       const m = new vm.SourceTextModule(src, { context: this.ctx, identifier: `${this.name}:${key}` });
@@ -546,7 +586,8 @@ class Client {
         ? Object.values(cfg.multiPlayers || {}).map(p => p.num).sort()
         : [1, 2];
       // كما يفعل main.js (نمط البنك أونلاين): أصغر مقعد يهيّئ الساعة — 3.6أ: ومعها بدء المباراة بساعة الخادم ورصيد الغياب
-      const banks = {}; nums.forEach(n => { banks[n] = 180; });
+      // (بنك اللوحة بحجمها كما في TIME_BANKS — القواعد تشترطه لغرف 38)
+      const banks = {}; nums.forEach(n => { banks[n] = ({ 3: 120, 4: 180, 5: 240, 6: 300 })[cfg.rows] || 180; });
       if (cfg._resuming) {
         // 3.6ب: العودة لمباراة جارية — الساعة قائمة عند الخادم (كما في main.js)
       } else if (!client.noClockInit && nums.length && cfg.onlinePlayerNum === Math.min(...nums)) {
@@ -810,7 +851,17 @@ class Client {
       for (const C of srv.childL) {
         if (C.dead || C.client !== this) continue;
         const cur = srv.getAt(C.path);
+        if (C.removed) {      // ما مُحي أثناء انقطاعه
+          const now = cur && typeof cur === 'object' ? cur : {};
+          for (const [k, v] of [...C.removed]) if (now[k] === undefined) { C.removed.delete(k); this.safe(() => C.cb(makeSnap(k, v))); }
+          for (const k of Object.keys(now)) C.removed.set(k, clone(now[k]));
+          continue;
+        }
         if (!cur || typeof cur !== 'object') continue;
+        if (C.changed) {      // وما تبدّل محتواه
+          for (const k of Object.keys(cur).sort()) { const ser = JSON.stringify(cur[k]), was = C.changed.get(k); C.changed.set(k, ser); if (was !== undefined && was !== ser) { const v = clone(cur[k]); this.safe(() => C.cb(makeSnap(k, v))); } }
+          continue;
+        }
         for (const k of Object.keys(cur).sort()) if (!C.seen.has(k)) {
           C.seen.add(k); const v = clone(cur[k]); this.safe(() => C.cb(makeSnap(k, v)));
         }

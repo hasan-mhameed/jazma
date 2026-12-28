@@ -1,9 +1,9 @@
 // 📄 ui/guideUI.js
 // دليل اللعبة — نافذة بتبويبين: القواعد، والأدوات (كل العناصر والقدرات ووظائفها)
 
-import { GUIDE_ITEMS, GUIDE_RULES } from "./guideData.js?v=1798415980";
-import { getPowerIcon } from "./powerIcons.js?v=1798415980";
-import { esc } from "./safeText.js?v=1798415980";
+import { GUIDE_ITEMS, GUIDE_RULES } from "./guideData.js?v=1798465083";
+import { getPowerIcon } from "./powerIcons.js?v=1798465083";
+import { esc } from "./safeText.js?v=1798465083";
 
 let _built = false;
 

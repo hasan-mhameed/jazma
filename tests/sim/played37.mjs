@@ -280,7 +280,7 @@ export async function multiTimeoutConfirmed(verbose = false) {
     r.ok(!lossToast.test(A.toasts() + B.toasts()), 'الباقون: لا إعلان قبل اعتماد الخادم');
     await w.run(9 * SEC);
     const s = w.server.getAt(`rooms/${code}/players/${C.uid}`) || {}, c = room(w, code).clock || {};
-    const skips = Object.values(room(w, code).moves || {}).filter(m => m.key === '__skip__');
+    const skips = Object.values(w.server.getAt(`log/${code}`) || {}).filter(m => m.key === '__skip__');
     r.ok(s.active === false && s.outReason === 'time' && skips.length === 1 && skips[0].by === 3 && c.currentPlayer === 1 && c.banks[3] === 0, `(أ) خرج "نفد وقته" وانتقل الدور مرة (${skips.length} تخطٍّ، الدور ${c.currentPlayer})`);
     r.ok(byOthers === 0, `(أ) أخرج نفسه — الآخرون انتظروه 4 ثوانٍ ولم يكتبوا (${byOthers})`);
     r.ok(/نفد وقت كريم — خرج من المباراة/.test(A.toasts()) && (A.toasts().match(/نفد وقت كريم/g) || []).length === 1 && /نفد وقت كريم/.test(B.toasts()), '(أ) إشعار واحد عند كلٍّ من الباقين');
@@ -301,7 +301,7 @@ export async function multiTimeoutConfirmed(verbose = false) {
       const c2 = room(w, code).clock || {};
       r.ok(s.active !== false && c2.currentPlayer === 3 && c2.banks[3] > 0, `(ب) عاد بعد ${backAfter} ثانية: ما زال في المباراة ودوره له وبنكه ${c2.banks?.[3]}`);
       r.ok(C.mods.og.isOutOfMatch() === false && C.mods.state.currentPlayer === 3, '(ب) وصفحته: ليس خارجاً، والدور له على شاشته');
-      r.ok(!lossToast.test(A.toasts() + B.toasts()) && !Object.values(room(w, code).moves || {}).some(m => m.key === '__skip__'), '(ب) لم يُعلَن خاسراً ولم يُنقل دوره');
+      r.ok(!lossToast.test(A.toasts() + B.toasts()) && !Object.values(w.server.getAt(`log/${code}`) || {}).some(m => m.key === '__skip__'), '(ب) لم يُعلَن خاسراً ولم يُنقل دوره');
       // ثم ينفد وقته حقاً وهو حاضر: يخرج كالعادة (لا يعلق)
       const c3 = room(w, code).clock; await w.run(Math.max(0, c3.turnStartAt + c3.banks[3] * 1000 - clock.now) + 50);
       for (const k of [A, B, C]) bankEmpty(k, 3);
@@ -320,7 +320,7 @@ export async function multiTimeoutConfirmed(verbose = false) {
       }
       await w.run(6 * SEC);
       const s2 = w.server.getAt(`rooms/${code}/players/${C.uid}`) || {}, c2 = room(w, code).clock || {};
-      r.ok(s2.active === false && s2.outReason === 'time' && c2.currentPlayer === 1 && Object.values(room(w, code).moves || {}).filter(m => m.key === '__skip__').length === 1,
+      r.ok(s2.active === false && s2.outReason === 'time' && c2.currentPlayer === 1 && Object.values(w.server.getAt(`log/${code}`) || {}).filter(m => m.key === '__skip__').length === 1,
         `(ب) عاد بعد ${backAfter}: خرج بنفاد وقته والدور لغيره، مرة واحدة (${JSON.stringify({ a: s2.active ?? null, why: s2.outReason ?? null, cp: c2.currentPlayer })})`);
     }
     noErr(r, w); w.dispose();
@@ -332,7 +332,7 @@ export async function multiTimeoutConfirmed(verbose = false) {
     for (const c of [A, B]) bankEmpty(c, 3);
     await w.run(3900); r.ok((w.server.getAt(`rooms/${code}/players/${C.uid}`) || {}).active !== false && !lossToast.test(A.toasts()), '(ج) خلال أول 4 ثوانٍ: لا إخراج ولا إعلان');
     await w.run(9 * SEC);
-    const s = w.server.getAt(`rooms/${code}/players/${C.uid}`) || {}, c = room(w, code).clock || {}, sk = Object.values(room(w, code).moves || {}).filter(m => m.key === '__skip__');
+    const s = w.server.getAt(`rooms/${code}/players/${C.uid}`) || {}, c = room(w, code).clock || {}, sk = Object.values(w.server.getAt(`log/${code}`) || {}).filter(m => m.key === '__skip__');
     r.ok(s.active === false && s.outReason === 'time' && c.currentPlayer === 1 && c.banks[3] === 0 && sk.length === 1, `(ج) أخرجه غيره ونُقل الدور مرة (${sk.length}، الدور ${c.currentPlayer}، بنكه ${c.banks?.[3]})`);
     r.ok(/نفد وقت كريم/.test(A.toasts() + B.toasts()), '(ج) والإعلان بعد الاعتماد');
     noErr(r, w); w.dispose();
@@ -380,7 +380,7 @@ export async function multiTimeoutConfirmed(verbose = false) {
     let outs = 0; const f = C.om.timeOutSelfMulti; C.om.timeOutSelfMulti = function (...a) { outs++; return f.apply(this, a); };
     const turns = []; for (let k = 0; k < 8; k++) { for (const c of [A, B, C]) bankEmpty(c, 3, c === C ? turns : null); await w.run(250); }
     await w.run(8 * SEC);
-    const skips = Object.values(room(w, code).moves || {}).filter(m => m.key === '__skip__').length;
+    const skips = Object.values(w.server.getAt(`log/${code}`) || {}).filter(m => m.key === '__skip__').length;
     r.ok(outs === 1 && skips === 1 && turns.length === 1, `(ح) 8 نبضات عدّاد: خروج ${outs}، تخطٍّ ${skips}، نقل الدور على شاشته ${turns.length}`);
     noErr(r, w); w.dispose();
   }

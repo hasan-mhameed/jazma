@@ -81,7 +81,7 @@ export async function duoBlipReturns(verbose = false) {
     const n0 = S.om._moveN;
     D.safe(() => D.om.pushTurn({ key: 'h_0_0', nextTurn: d }));
     await w.run(1500);
-    r.ok(S.om._moveN === n0 + 1 && w.server.getAt(`rooms/${code}/moves/${String(n0).padStart(4, '0')}`)?.by === d, `${label}: حركته بعد العودة وصلت (${S.om._moveN})`);
+    r.ok(S.om._moveN === n0 + 1 && w.server.getAt(`log/${code}/${String(n0).padStart(4, '0')}`)?.by === d, `${label}: حركته بعد العودة وصلت (${S.om._moveN})`);
     noDeny(r, w, label + ': '); noErr(r, w); w.dispose();
   }
   // يعود قبل أن يلاحظ الخادم (3 ثوانٍ): نبضه لم يُمحَ ولم يقدم 9 ثوانٍ — لا علامة أصلاً
@@ -206,7 +206,7 @@ export async function duoClockPause(verbose = false) {
   A.safe(() => A.om.pushTurn({ key: 'h_0_0', nextTurn: 2, bankLeft: 170, clock: true }));
   await w.run(1500);
   const c0 = structuredClone(w.server.getAt(`rooms/${code}/clock`));
-  r.ok(c0.currentPlayer === 2 && c0.banks[1] === 170 && w.server.getAt(`rooms/${code}/moves/0000`)?.key === 'h_0_0' && w.server.getAt(`rooms/${code}/turn`) === 2,
+  r.ok(c0.currentPlayer === 2 && c0.banks[1] === 170 && w.server.getAt(`log/${code}/0000`)?.key === 'h_0_0' && w.server.getAt(`rooms/${code}/turn`) === 2,
     'الحركة والدور والساعة في كتابة واحدة');
   await w.run(5 * SEC);
   B.drop({ offlineMs: 20 * SEC, serverDetectMs: 1500 });
@@ -238,7 +238,7 @@ export async function duoMoveLogCatchUp(verbose = false) {
   await w.run(800);
   A.safe(() => A.om.pushTurn({ key: 'h_0_1', nextTurn: 1 }));
   await w.run(14 * SEC);
-  r.ok(Object.keys(w.server.getAt(`rooms/${code}/moves`) || {}).join(',') === '0000,0001', 'السجل برقمي الحركتين');
+  r.ok(Object.keys(w.server.getAt(`log/${code}`) || {}).filter(k => /^\d/.test(k)).join(',') === '0000,0001', 'السجل برقمي الحركتين');
   r.ok(seen.join(',') === 'h_0_0,h_0_1' && B.om._moveN === 2, `وصلتا باسل بالترتيب (${seen.join(',')})`);
   noDeny(r, w); noErr(r, w); w.dispose();
   return r;
@@ -304,11 +304,12 @@ export async function duoNaturalEnd(verbose = false) {
   const r = suite('3.6أ: النهاية الطبيعية — النتيجة مع الحركة الأخيرة، والفائز يغلق صفحته بعدها فلا غياب ولا نتيجة أخرى'); r.verbose = verbose;
   const w = new World(); w.quiet = true;
   const { A, B, code } = await duoMatch(w);
+  const last = w.fillLog(code); await w.run(200);
   B.safe(() => B.om.pushTurn({ key: '__final__', nextTurn: 2, final: { scores: { 1: 3, 2: 6 } } }));
   B.mods.state.gameFinished = true;
   await w.run(2000);
   const res = room(w, code).result || {};
-  r.ok(res.reason === 'natural' && res.by === 2 && res.scores?.[2] === 6 && room(w, code).status === 'finished' && w.server.getAt(`rooms/${code}/moves/0000`)?.key === '__final__',
+  r.ok(res.reason === 'natural' && res.by === 2 && res.scores?.[2] === 6 && room(w, code).status === 'finished' && w.server.getAt(`log/${code}/${last}`)?.key === '__final__',
     `النتيجة الطبيعية والحركة الأخيرة في كتابة واحدة (${JSON.stringify(res)})`);
   r.ok(endsOf(A, 'end').length === 1, 'أحمد رأى النهاية من الحركة الأخيرة');
   B.closeTab();

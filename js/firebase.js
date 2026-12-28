@@ -1,12 +1,14 @@
 // 📄 firebase.js — v11.8
 import { initializeApp }    from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, push, serverTimestamp, goOffline,
+import { getDatabase, ref, set, get, onValue, update, onDisconnect, remove, off, runTransaction, onChildAdded, onChildChanged, onChildRemoved, push, serverTimestamp, goOffline,
          query, orderByChild, orderByValue, limitToFirst, limitToLast, startAt, endAt }
                             from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { getCurrentUser }   from "./auth.js?v=1798415980";
-import { genRoomCode }      from "./core/roomCode.js?v=1798415980";
+import { getCurrentUser }   from "./auth.js?v=1798465083";
+import { genRoomCode }      from "./core/roomCode.js?v=1798465083";
+import { TIME_TOOL_SECONDS } from "./core/powers.js?v=1798465083";
+import { logSequence, entryId } from "./core/replay.js?v=1798465083";
 import { BEAT_MS, ABSENT_MS, seatAbsent, graceTimes, budgetAfterReturn, bankAtPause, BUDGET_MS }
-                            from "./core/presenceRules.js?v=1798415980";
+                            from "./core/presenceRules.js?v=1798465083";
 
 const firebaseConfig = {
   apiKey:            "AIzaSyDnPrPobXSL8vc7Cr_AAVO6K03sc7gAgWA",
@@ -57,6 +59,7 @@ async function txnAsJoiner(path, update) {
 function spectateProblem(room, myUid, liveOnly) {
   if (!room || typeof room !== "object") return "المباراة غير موجودة!";
   if (room.status === "finished") return "انتهت هذه المباراة!";
+  if (room.pv !== PV) return room.pv > PV ? "هذه المباراة على نسخة أحدث من اللعبة — حدّث الصفحة" : "بدأت هذه المباراة قبل تحديث اللعبة — لا يمكن مشاهدتها";   // 3.8أ: سجلها في مكان آخر
   if (liveOnly && room.status !== "playing") return "المباراة لم تبدأ بعد — جرّب بعد قليل";
   if (myUid && (room.p1uid === myUid || room.p2uid === myUid || (room.players && room.players[myUid])
       || (room.startedWith && room.startedWith[myUid] != null))) return "هذه مباراتك — لا تُشاهَد من حسابك";
@@ -97,7 +100,11 @@ const moveKey    = (n) => String(n).padStart(4, "0");
 // 3.6أ (المراجعة H3): نسخة البروتوكول — صفحة قديمة (بلا نبض ولا نتيجة واحدة) لا تنشئ غرفة ولا تنضم لغرفة جديدة، ولا جديدة
 // لقديمة: الغرفة تحمل pv من منشئها، والمنضمّ يكتب نسخته بنفسه (p2pv / players/<أنا>/pv) — القواعد تشترطهما
 // 3.6ب: 37 — صفحات 3.6أ لا تكتب الجلسة في النبض والحركة ولا الأدوات في السجل (العائد من صفحة جديدة يحتاجها)
-export const PV = 37;
+// 3.8أ: 38 — سجل المباراة في log/<الكود> (خارج الغرفة: يُضاف إليه ولا يُمحى منه)، ولكل قيد وقت القاعدة، وكل تغيير في الساعة معه قيده
+export const PV = 38;
+const LOG_HOLD_MS = 2500;                             // مهلة خبر الخروج قبل الحكم على خط في الجماعي
+const logPath = (code) => `log/${code}`;
+const isLogNum = (k) => /^\d{4}$/.test(k);          // قيود اللعب مرقّمة؛ وقيود الغياب والعودة a_/b_ (للخادم وحده)
 // 3.6أ: معرّف هذه الصفحة (جلسة) — يُكتب مع النبض (3.6ب: الجلسة الواحدة تميّز صفحة قديمة من الحالية)
 const SESSION = (() => {
   try { const b = new Uint8Array(8); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, "0")).join(""); }
@@ -259,7 +266,8 @@ async function cleanAgeTok({ tok, t }) {
   try { born = (await get(ref(db, `rooms/${code}/createdAt`))).val(); } catch {}
   // 3.6أ: ونبض لاعبيها (live/<الكود>) — القواعد تسمح بمحوه مع غرفته
   // 2ب: ومدخلها في فهرس المباريات الجارية (القواعد تسمح بمحوه مع غرفته)
-  const full = { [`rooms/${code}`]: null, [`roomAge/${code}`]: null, [`live/${code}`]: null, [`watch/${code}`]: null, ...pair };
+  // 3.8أ: وسجل مباراتها (القواعد تسمح بمحوه مع غرفته وحدها)
+  const full = { [`rooms/${code}`]: null, [`roomAge/${code}`]: null, [`live/${code}`]: null, [`watch/${code}`]: null, [`log/${code}`]: null, ...pair };
   for (const w of (typeof born === "number" && born > t ? [pair, full] : [full, pair])) {
     try { await update(ref(db), w); return true; } catch (e) { if (!isDenied(e)) return false; }
   }
@@ -320,10 +328,7 @@ export class OnlineManager {
     this._cbLeft   = null;
     this._gameStarted = false; // ✅ منع تشغيل اللعبة أكثر من مرة
     this._lastMoveKey = null;  // ✅ منع تطبيق نفس الحركة مرتين
-    this._pendingMove = null;  // ✅ حركة وصلت قبل جاهزية المستقبِل (ثنائي)
-    this._pendingMoves = [];   // ✅ طابور حركات معلّقة (جماعي — سجل كامل)
-    this._lastBankSeq = null;  // ✅ منع تكرار تحديث البنك الفوري
-    this._cbBankUpdate = null;
+    this._logQ = [];           // قيود السجل التي تنتظر اللوحة أو الحكم
     this._serverOffset = 0;    // فرق توقيت الجهاز عن Firebase
     this._cbClock = null;      // مستمع الساعة المركزية
     this._lastClock = null;    // آخر حالة ساعة (تفادي فقدان الأولى)
@@ -437,7 +442,6 @@ export class OnlineManager {
 
     this._listenForPlayer2(code);
     this._listenForMoves(code);
-    this._listenBankUpdate(code);
     this._listenClock(code);
     this._watchServerOffset();
     this._listenForRestart(code);
@@ -469,7 +473,6 @@ export class OnlineManager {
     // 3.6أ: الانقطاع لا ينهي المباراة بأمر عند الخادم (كان droppedN فوراً — انقطاع لحظي على الجوال يخسرها): نبضه يُمحى،
     // وله مهلة عودة، والنتيجة تكتبها صفحة حاضرة بعدها وتتحقق منها القواعد (startMatchLive)
     this._listenForMoves(code);
-    this._listenBankUpdate(code);
     this._listenClock(code);
     this._watchServerOffset();
     this._listenForOpponentLeave(code);
@@ -518,7 +521,6 @@ export class OnlineManager {
       this._lastRoom = null;
       // 3.6أ: لا أمر إنهاء عند الانقطاع — انظر joinRoom
       this._listenForMoves(joinCode);
-      this._listenBankUpdate(joinCode);
       this._listenClock(joinCode);
       this._watchServerOffset();
       this._listenForOpponentLeave(joinCode);
@@ -588,7 +590,6 @@ export class OnlineManager {
     this._startAgeRenewal(code, () => true, { now: false, waiting: true });
     this._listenForPlayer2(code);
     this._listenForMoves(code);
-    this._listenBankUpdate(code);
     this._listenClock(code);
     this._watchServerOffset();
     this._listenForOpponentLeave(code);
@@ -849,7 +850,7 @@ export class OnlineManager {
   // (القواعد لا تقبل حركة من مقعد خارج — إعادة المراجعة N5: حركة معلّقة قبلها كانت تؤخّر التخطّي فيسبقه خروجي فيُرفض)
   timeOutSelfMulti(next) {
     const skip = typeof next === "number" && next !== this.playerNum
-      ? this.pushTurn({ key: "__skip__", nextTurn: next, clock: true, bankLeft: 0 }) : Promise.resolve(true);
+      ? this.pushTurn({ key: "__skip__", w: this.playerNum, nextTurn: next, clock: true, bankLeft: 0 }) : Promise.resolve(true);
     return skip.then(() => this.markSelfInactive(), () => this.markSelfInactive());
   }
   // ── 3.4 (الجماعي): وقت مقعد كما عند الخادم ──
@@ -876,23 +877,44 @@ export class OnlineManager {
   clockTurn() { const n = Number((this._lastClock || {}).currentPlayer); return Number.isInteger(n) && n > 0 ? n : null; }
   // 3.6ب: استعمال أداة أو شراؤها في سجل المباراة (بلا دور ولا ساعة) — صفحة جديدة تعود للمباراة تعيد منه مخزوني كما كان.
   // pw: "water" (سمكة: خط إضافي) | "time_reduce" (قصّ وقت الخصم) | "+time_reduce" (شراؤها من المتجر)
-  logPower(pw) {
+  // 3.8أ: وأداة الوقت تغيّر ساعة مقعد — قيدها والساعة في كتابة واحدة (القواعد لا تقبل وقتاً يتغيّر بلا قيده):
+  //   tool: { seat, cut: 5 } قصٌّ من بنك الخصم كما هو عند الخادم | { seat, value } بنكي بعد شراء ثوانٍ (دوري: تبدأ ساعته من الآن)
+  logPower(pw, tool = null) {
     if (!this._inMatch()) return Promise.resolve(false);
-    return this.pushTurn({ key: "__pw__", pw });
+    return this.pushTurn({ key: "__pw__", pw, tool });
   }
-  async _pushTurnNow({ key, nextTurn, bankLeft = null, clock = false, final = null, pw = null }) {
+  // كتابات الساعة لأداة وقت (القيم أعداد صحيحة، ولا تزيد البنك أكثر مما تقبله القواعد)
+  _toolClock(tool, base, m) {
+    const clk = this._lastClock || {}, cur = clk.banks ? Number(clk.banks[tool.seat]) : NaN;
+    if (!Number.isFinite(cur)) return {};
+    const v = typeof tool.cut === "number" ? Math.min(cur, Math.max(1, cur - tool.cut))
+                                           : Math.min(cur + TIME_TOOL_SECONDS, Math.max(0, Math.round(tool.value)));
+    const w = { [`${base}/clock/banks/${tool.seat}`]: v, [`${base}/clock/m`]: m };
+    if (Number(clk.currentPlayer) === Number(tool.seat)) w[`${base}/clock/turnStartAt`] = serverTimestamp();
+    return w;
+  }
+  // bankSeat: مقعد يُكتب بنكه بدل بنكي (من نفد وقته وأخرجناه نحن)
+  async _pushTurnNow({ key, nextTurn, bankLeft = null, clock = false, final = null, pw = null, tool = null, bankSeat = null, w: skipped = null }) {
     const code = this.roomCode, by = this.playerNum;
     if (!code || !by || this._dormant) return false;
-    const mv = { key, by, seq: Date.now(), s: SESSION, ...(typeof nextTurn === "number" ? { nextTurn } : {}), ...(typeof bankLeft === "number" ? { bank: bankLeft } : {}),
-                 ...(typeof pw === "string" ? { pw } : {}) };
+    // t (3.8أ): وقت القاعدة لكل قيد — seq بساعة الجهاز (تمييز الكتابة المعادة فقط)
+    const mv = { key, by, seq: Date.now(), s: SESSION, t: serverTimestamp(), ...(typeof nextTurn === "number" ? { nextTurn } : {}), ...(typeof bankLeft === "number" ? { bank: bankLeft } : {}),
+                 ...(typeof pw === "string" ? { pw } : {}), ...(typeof skipped === "number" ? { w: skipped } : {}) };
     const build = (n) => {
       const base = `rooms/${code}`;
-      const w = { [`${base}/moves/${moveKey(n)}`]: mv };
+      const w = { [`${logPath(code)}/${moveKey(n)}`]: mv };
+      if (tool) Object.assign(w, this._toolClock(tool, base, moveKey(n)));
       if (typeof nextTurn === "number") w[`${base}/turn`] = nextTurn;
       if (clock && typeof nextTurn === "number") {
+        w[`${base}/clock/m`] = moveKey(n);      // 3.8أ: قيده (القواعد لا تنقل الدور ولا تبدأ ساعته بلا قيد جديد)
         w[`${base}/clock/currentPlayer`] = nextTurn;
         w[`${base}/clock/turnStartAt`] = serverTimestamp();
-        if (typeof bankLeft === "number") w[`${base}/clock/banks/${by}`] = Math.max(0, Math.round(bankLeft));
+        if (typeof bankLeft === "number") {
+          // لا يزيد على ما عند الخادم (تقريب، أو قصٌّ وصل للتوّ): القواعد لا تقبل بنكاً يكبر بلا شراء
+          const seat = bankSeat ?? by, had = this._lastClock && this._lastClock.banks ? Number(this._lastClock.banks[seat]) : NaN;
+          const v = Math.max(0, Math.round(bankLeft));
+          w[`${base}/clock/banks/${seat}`] = Number.isFinite(had) ? Math.min(had, v) : v;
+        }
         w[`${base}/clock/pausedAt`] = typeof (this._awayMap || {})[nextTurn] === "number" ? serverTimestamp() : null;
       }
       if (final) Object.assign(w, this._resultWrites({ reason: "natural", ...final }));
@@ -902,7 +924,8 @@ export class OnlineManager {
     let pendingFinal = !!final;
     const doneFinal = pendingFinal ? this._pendResult() : null;   // (نتيجتي الطبيعية لا يُعمل بها قبل قبولها — R1)
     try {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    // (رقمٌ سبقني إليه غيري ليس رفضاً لقيدي: لا يُعدّ من المحاولات الثلاث — وله حدّ)
+    for (let attempt = 0, tries = 0; attempt < 3 && tries < 20; attempt++, tries++) {
       const n = this._moveN;
       this._moveN = n + 1;
       try {
@@ -914,12 +937,25 @@ export class OnlineManager {
         if (!isDenied(e) || code !== this.roomCode) return false;
         try {
           // (الإيقاف يُبنى من جديد من _awayMap: تغيّرُ الغياب الذي رفض كتابتنا وصل مستمعَه قبل ردّ الرفض — الاتصال نفسه بترتيبه)
-          const snap = await get(ref(db, `rooms/${code}/moves`));
-          let max = -1;
-          snap.forEach(ch => { if (/^\d{4}$/.test(ch.key)) max = Math.max(max, Number(ch.key)); });
-          this._moveN = Math.max(this._moveN - 1, max + 1);
+          const snap = await get(ref(db, logPath(code)));
+          const written = logSequence(snap.val()), landed = written.some(m => entryId(m) === entryId(mv));
+          this._moveN = written.length;
+          if (written.length > n) attempt--;
+          // 3.8أ: وصلت من قبل وضاع ردّها بانقطاع (الحزمة أعادتها فرُفضت: رقمها مكتوب) — لا تُكتب ثانية برقم جديد
+          if (landed) {
+            if (final && this._pendingAgeTok && this._pendingAgeTok.code === code) this._ageTok = this._pendingAgeTok;
+            if (pendingFinal) { pendingFinal = false; doneFinal(); await this._afterMyResult(code); }
+            return true;
+          }
         } catch { return false; }
       }
+    }
+    // رُفض خطي نهائياً (أُخرجتُ وأنا بلا شبكة، مثلاً): لوحتي وحَكَمها يعودان لما في السجل
+    // (ما ينتظر الحكم في الطابور ليس معه: يُحكم عليه بعدها)
+    if (key !== "__pw__" && key !== "__skip__" && !this._dormant && code === this.roomCode) {
+      const waiting = new Set((this._logQ || []).map(entryId));
+      try { this._cbLineLost && this._cbLineLost(mv, logSequence(this._log).filter(m => !waiting.has(entryId(m)))); } catch {}
+      this._logHold = null; this._drainLog();
     }
     return false;
     } finally { if (pendingFinal) doneFinal(); }
@@ -1053,7 +1089,6 @@ export class OnlineManager {
     // نستمع للحركات (نفس قنوات اللاعبين) وللساعة ولحالة الغرفة
     if (room.multi) this._listenForMultiMoves(code);
     else { this._listenForMoves(code); this._listenForOpponentLeave(code); }
-    this._listenBankUpdate(code);
     this._listenClock(code);
     this._watchServerOffset();
     this._listenLobby(code);
@@ -1085,11 +1120,11 @@ export class OnlineManager {
   async fetchMovesHistory() {
     if (!this.roomCode) return [];
     try {
-      const snap = await get(ref(db, `rooms/${this.roomCode}/moves`));
+      const snap = await get(ref(db, logPath(this.roomCode)));
       if (!snap.exists()) return [];
       // بترتيب رقم الحركة (3.6أ: moves/0000…) — لا بساعة كل جهاز
       const v = snap.val() || {};
-      return Object.keys(v).sort().map(k => v[k]).filter(m => m && m.key && m.key !== "__pw__");
+      return logSequence(v).filter(m => m.key);   // 3.8أ: ومعها السمك (لحَكَم السجل)
     } catch { return []; }
   }
 
@@ -1248,9 +1283,8 @@ export class OnlineManager {
     this.roomCode = null; this.isSpectator = false; this._isMulti = false;
     try { sessionStorage.removeItem("jazam.watch"); } catch {}   // 2ب: خرجتُ من المشاهدة — التحديث لا يعيدها
     this._cbConnection = null;   // 2أ (مراجعة الدفعة H1): معالج اتصال مباراة سابقة لا يكتب حضوراً لما بعدها
-    this._gameStarted = false; this._lastApplied = null;
-    this._pendingMove = null; this._pendingMoves = [];
-    this._lastClock = null; this._cbMove = null; this._cbClock = null;
+    this._gameStarted = false;
+    this._lastClock = null; this._cbMove = null; this._cbClock = null; this._cbTool = null; this.setJudge(null); this._logQ = [];
     this._cbLobby = null; this._cbPlayerLeft = null; this._lastPlayers = null;
     // v35.6: معالجات المباراة السابقة لا تبقى لتلتقط أحداث الغرفة التالية
     this._cbLeft = null; this._cbRestart = null; this._lastRoom = null;
@@ -1321,7 +1355,6 @@ export class OnlineManager {
     onDisconnect(ref(db, `rooms/${code}/players/${myUid}`)).remove();
     this._listenLobby(code);
     this._listenForMultiMoves(code);
-    this._listenBankUpdate(code);
     this._listenClock(code);
     this._listenApproval(code);
     this._watchServerOffset();
@@ -1363,7 +1396,6 @@ export class OnlineManager {
     onDisconnect(ref(db, `rooms/${code}/players/${myUid}`)).remove();
     this._listenLobby(code);
     this._listenForMultiMoves(code);
-    this._listenBankUpdate(code);
     this._listenClock(code);
     this._listenApproval(code);
     this._watchServerOffset();
@@ -1584,6 +1616,7 @@ export class OnlineManager {
       // يبقى كما كان: من أُخرج أثناء غيابه وعاد بعد النهاية يُسجَّل خروجه، والخارج الحاضر يرى خسارته (كشفه المحاكي)
       if ((room.status === "playing" || room.status === "finished") && this._gameStarted) {
         this._cbPlayerLeft && this._cbPlayerLeft(players);
+        this._drainLog();   // 3.8أ: خطٌّ انتظر خبر هذا الخروج
       }
     });
     this._unsubs.push(unsub);
@@ -1671,8 +1704,9 @@ export class OnlineManager {
   }
 
   // نقل الدور بدون حركة (انتهاء الوقت) — عبر نفس سجل الحركات (3.6أ: برقمه، والدور معه في كتابة واحدة)
-  async pushTurnSkip(nextTurn) {
-    return this.pushTurn({ key: "__skip__", nextTurn });
+  // w (3.8أ): المقعد الذي يُنقل عنه الدور
+  async pushTurnSkip(nextTurn, w = this.playerNum) {
+    return this.pushTurn({ key: "__skip__", w, nextTurn });
   }
 
   // ══ مطابقة عشوائية جماعية (3-4) — تطابق العدد والحجم ══════════
@@ -1834,31 +1868,6 @@ export class OnlineManager {
     return this._markOutWhere((uid, p) => p.num === num, "time");
   }
 
-  // بثّ فوري لتحديث بنك لاعب (عند شراء أداة وقت بين الحركات — لا ننتظر الحركة التالية)
-  async pushBankUpdate(player, bankLeft) {
-    if (this._dormant) return;
-    if (!this.roomCode || typeof bankLeft !== 'number') return;
-    try {
-      await update(ref(db, `rooms/${this.roomCode}`), {
-        bankUpdate: { player, bank: bankLeft, seq: Date.now(), by: this.playerNum },
-      });
-    } catch {}
-  }
-
-  _listenBankUpdate(code) {
-    const unsub = onValue(ref(db, `rooms/${code}/bankUpdate`), (snap) => {
-      if (!snap.exists()) return;
-      const d = snap.val();
-      if (!d || typeof d.player !== 'number' || typeof d.bank !== 'number') return;
-      if (d.by === this.playerNum) return;         // تحديثاتنا لا تُعاد علينا
-      if (d.seq === this._lastBankSeq) return;      // منع التكرار
-      this._lastBankSeq = d.seq;
-      this._cbBankUpdate && this._cbBankUpdate(d.player, d.bank);
-    });
-    this._unsubs.push(unsub);
-  }
-  onBankUpdate(cb) { this._cbBankUpdate = cb; }
-
   // ══ الساعة المركزية (بنك الوقت أونلاين — مرجع Firebase موحّد) ══
   // فرق توقيت الجهاز عن سيرفر Firebase (يُحسب مرة، للتزامن الدقيق)
   _watchServerOffset() {
@@ -1879,31 +1888,6 @@ export class OnlineManager {
     });
   }
 
-  // تحديث الساعة عند حركة: نخصم المستهلك من بنك اللاعب الحالي ونبدأ دور التالي
-  async pushClock(prevPlayer, prevBankLeft, nextPlayer) {
-    if (!this.roomCode || this._dormant) return;
-    const upd = { currentPlayer: nextPlayer, turnStartAt: serverTimestamp(),
-      pausedAt: typeof (this._awayMap || {})[nextPlayer] === "number" ? serverTimestamp() : null };   // 3.6أ
-    if (typeof prevBankLeft === 'number') upd[`banks/${prevPlayer}`] = Math.max(0, Math.round(prevBankLeft));
-    await update(ref(db, `rooms/${this.roomCode}/clock`), upd);
-  }
-
-  // تعديل بنك لاعب مباشرة (أداة ±وقت) — مرجع واحد يراه الجميع فوراً
-  async updateClockBank(player, newBank) {
-    if (!this.roomCode || typeof newBank !== 'number' || this._dormant) return;
-    // إذا كان اللاعب صاحب الدور الحالي: نعيد ضبط turnStartAt أيضاً
-    // (وإلا يُطرح الزمن المنقضي من القيمة الجديدة فتظهر أقل)
-    const upd = { [`banks/${player}`]: Math.max(0, Math.round(newBank)) };
-    try {
-      const snap = await get(ref(db, `rooms/${this.roomCode}/clock/currentPlayer`));
-      if (snap.exists() && Number(snap.val()) === Number(player)) {
-        upd.turnStartAt = serverTimestamp();
-      }
-    } catch {}
-    await update(ref(db, `rooms/${this.roomCode}/clock`), upd);
-  }
-
-  // الاستماع لحالة الساعة (كل الأجهزة)
   _listenClock(code) {
     const unsub = onValue(ref(db, `rooms/${code}/clock`), snap => {
       if (!snap.exists()) return;
@@ -2091,7 +2075,7 @@ export class OnlineManager {
     const k = "stuck:" + cp;
     if (this._firstSeen[k] == null) { this._firstSeen[k] = Date.now(); return; }
     if (Date.now() - this._firstSeen[k] < 3000) return;
-    if (this._mineToWrite(cp, "stuckw", 3000)) this._once(k, () => this.pushTurn({ key: "__skip__", nextTurn: next, clock: true }));
+    if (this._mineToWrite(cp, "stuckw", 3000)) this._once(k, () => this.pushTurn({ key: "__skip__", w: cp, nextTurn: next, clock: true }));
   }
   // المراجعة #9: ساعة المباراة يكتبها أصغر مقعد حين تظهر لوحته — لم تظهر (أُغلقت صفحته بين الانضمام والإطلاق): بلا بدء لا غياب
   // يُحكم ولا نفاد، فتتجمّد. كل لاعب يكتبها بعد مهلة (بترتيب مقعده) إن لم تُكتب — بالقيم نفسها؛ القواعد تقبل أول تهيئة وحدها
@@ -2123,7 +2107,14 @@ export class OnlineManager {
       const b = clk.banks ? clk.banks[s] : undefined;
       if (typeof b === "number") upd[`clock/banks/${s}`] = bankAtPause(b, clk.turnStartAt, this._lastBeatT[s]);
     }
-    return update(ref(db, `rooms/${code}`), upd);
+    return update(ref(db), this._withAbsenceEntry(code, upd, "a", { w: Number(s) }));
+  }
+  // 3.8أ: الغياب والعودة يُسجَّلان مع كتابتهما (علامة الغياب تُمحى عند العودة) — ليعرف الخادم متى كانت الساعة موقوفة
+  _withAbsenceEntry(code, upd, kind, extra) {
+    const w = {};
+    for (const [k, v] of Object.entries(upd)) w[`rooms/${code}/${k}`] = v;
+    w[`${logPath(code)}/${kind}_${extra.w}_${newAgeTok().slice(0, 8)}`] = { ...extra, by: this._liveSeat, s: SESSION, t: serverTimestamp() };
+    return w;
   }
   _writeReturn(s) {
     if (this._dormant) return Promise.resolve(false);
@@ -2136,7 +2127,7 @@ export class OnlineManager {
     if (typeof clk.pausedAt === "number" && Number(clk.currentPlayer) === Number(s)) {
       upd["clock/pausedAt"] = null; upd["clock/turnStartAt"] = serverTimestamp();
     }
-    return update(ref(db, `rooms/${code}`), upd);
+    return update(ref(db), this._withAbsenceEntry(code, upd, "b", { w: Number(s), a: at }));
   }
   // تجاوز المهلة الفعلية: الثنائي = نتيجة بالغياب لي. (الجماعي: خروجه — 3.6أ المرحلة هـ)
   _expireAbsent(s) {
@@ -2180,7 +2171,7 @@ export class OnlineManager {
     if (r && r.ok && wasTurn && this.roomCode === code) {
       const act = Object.values(r.players || {}).filter(p => p && p.active !== false && typeof p.num === "number").map(p => p.num).sort((a, b) => a - b);
       const next = act.find(n => n > num) ?? act[0];
-      if (next != null) await this.pushTurn({ key: "__skip__", nextTurn: next, clock: true });
+      if (next != null) await this.pushTurn({ key: "__skip__", w: num, nextTurn: next, clock: true });
     }
     return !!(r && r.ok);
   }
@@ -2385,26 +2376,73 @@ export class OnlineManager {
     if (this._lastApproval) cb(this._lastApproval);
   }
 
-  // مستمع سجل الحركات الجماعي — onChildAdded يسلّم كل الحركات (حتى القديمة) بالترتيب
-  // 3.6ب: from — العائد من صفحة جديدة أعاد بناء ما قبل هذا الرقم بنفسه (من لقطة الغرفة): لا يُطبَّق ثانية
+  // مستمع سجل المباراة — onChildAdded يسلّم كل القيود (حتى القديمة) بالترتيب
+  // 3.6ب: from — العائد من صفحة جديدة أعاد بناء ما قبل هذا الرقم بنفسه (من السجل): لا يُطبَّق ثانية
+  // 3.8أ: القيود تمرّ واحداً واحداً على حَكَم السجل (setJudge — core/replay.js) قبل أن تصل اللوحة: خطٌّ في غير الدور لا يُرسم.
+  // وقيدي الذي لم يقبله الخادم بعد يُعرض محلياً برقمه؛ إن سبقه غيره إلى الرقم رُفض قيدي وتبدّل المحتوى (onChildChanged) —
+  // كان قيد غيري يضيع عندي (رقمه "وصل من قبل")
   _listenForMultiMoves(code, from = 0) {
     this._moveN = from;
-    const seen = new Set();   // المراجعة #19: رقمٌ طُبّق لا يُطبَّق ثانية (حركة مُحيت وأُعيدت بمحتوى آخر)
-    const unsub = onChildAdded(ref(db, `rooms/${code}/moves`), (snap) => {
-      if (seen.has(snap.key)) return;
-      seen.add(snap.key);
-      if (/^\d{4}$/.test(snap.key)) {
-        this._moveN = Math.max(this._moveN, Number(snap.key) + 1);
-        if (Number(snap.key) < from) return;
-      }
-      const data = snap.val();
+    this._logQ = []; this._logHold = null;
+    const log = this._log = {};   // السجل كما هو عند الخادم (وقيدي المعلّق)
+    // الرقم ← صاحب ما وصل به. رقمٌ وصل لا يُطبَّق ثانية (المراجعة #19) — إلا إن كان ما وصل قيدي أنا (معروضاً محلياً) ورُفض
+    const seen = new Map();
+    const taken = new Set();  // الكتابة نفسها برقمين (وصلت وضاع ردّها): مرة واحدة
+    const ahead = new Map();  // قيود بعد فراغ (logSequence): تنتظر حتى يمتلئ
+    let next = from;
+    const take = (n, data) => {
+      if (n === next) next++;
+      this._moveN = Math.max(this._moveN, next);
       if (!data || !data.by || !data.key) return;
-      if (data.key === "__pw__") return;      // 3.6ب: أداة استُعملت أو اشتُريت — للعائد من صفحة جديدة وحده
-      if (data.by === this.playerNum) return; // حركاتنا لا تُعاد علينا
-      if (!this._cbMove) { this._pendingMoves.push(data); return; } // لسا نحمّل: نخزّن بالطابور
-      this._cbMove(data.key, data.nextTurn, data.by, data.bank);
-    });
-    this._unsubs.push(unsub);
+      const sig = entryId(data);
+      if ((seen.has(n) && seen.get(n) !== this.playerNum) || taken.has(sig)) return;
+      seen.set(n, data.by); taken.add(sig);
+      this._logQ.push(data);
+    };
+    const onEntry = (snap) => {
+      const n = isLogNum(snap.key) ? Number(snap.key) : -1;
+      if (n < 0) return;
+      log[snap.key] = snap.val();
+      if (n < from) return;
+      if (n > next) { ahead.set(n, snap.val()); return; }
+      take(n, snap.val());
+      while (ahead.has(next)) { const d = ahead.get(next); ahead.delete(next); take(next, d); }
+      this._drainLog();
+    };
+    // قيدي المعروض محلياً رُفض ولم يأخذ غيره رقمه: الرقم ما زال التالي (وإلا كتبتُ بعد فراغ فلا يُحسب خطي عند أحد)
+    const onGone = (snap) => {
+      const n = isLogNum(snap.key) ? Number(snap.key) : -1;
+      if (n < 0) return;
+      delete log[snap.key];
+      if (seen.get(n) !== this.playerNum) return;
+      next = Math.min(next, n); this._moveN = Math.min(this._moveN, n);
+    };
+    const at = ref(db, logPath(code));
+    this._unsubs.push(onChildAdded(at, onEntry), onChildChanged(at, onEntry), onChildRemoved(at, onGone));
+  }
+  // fn(entry) → { ok, turn, kind, why } (core/replay.js). null: بلا حَكَم (القيود كما هي)
+  setJudge(fn, onBad = null) { this._judge = fn; this._cbBadEntry = onBad; }
+  // خطٌّ لي رُفض نهائياً: fn(خطي، السجل كما هو عند الخادم)
+  onLineLost(cb) { this._cbLineLost = cb; }
+  // تسليم القيود بالترتيب (بعد أن تجهز اللوحة: onMove). في الجماعي قد يسبق خطُّ التالي خبرَ خروج من قبله: ننتظره لحظة قبل الحكم
+  _drainLog() {
+    const q = this._logQ || [];
+    while (this._cbMove && q.length) {
+      const m = q[0], v = this._judge ? this._judge(m) : null;
+      if (v && !v.ok && v.why === "turn" && this._isMulti) {
+        if (!this._logHold || this._logHold.m !== m) {
+          this._logHold = { m, until: Date.now() + LOG_HOLD_MS };
+          setTimeout(() => { if (this._logQ === q) this._drainLog(); }, LOG_HOLD_MS + 20);
+        }
+        if (Date.now() < this._logHold.until) return;
+      }
+      this._logHold = null;
+      q.shift();
+      if (v && !v.ok) { try { this._cbBadEntry && this._cbBadEntry(m, v); } catch {} continue; }
+      if (m.by === this.playerNum) continue;                       // حركاتنا لا تُعاد علينا
+      if (m.key === "__pw__") { try { this._cbTool && this._cbTool(m.by, m.pw); } catch {} continue; }
+      this._cbMove(m.key, v ? v.turn : m.nextTurn, m.by, m.bank);  // الدور كما حسبه الحَكَم، لا كما كتبه صاحب القيد
+    }
   }
 
   onLobbyUpdate(cb)  { this._cbLobby = cb; }
@@ -2608,17 +2646,12 @@ export class OnlineManager {
     this.isSpectator = false;  // وضع المشاهدة (قراءة فقط)
     this._gameStarted = false;
     this._lastMoveKey = null;
-    this._lastApplied = null;
-    this._pendingMove = null;
-    this._pendingMoves = [];
     // تصفير كل الحالة المخزّنة والمستمعات (وإلا تُسلَّم بيانات غرفة قديمة للبحث الجديد)
     this._lastClock = null;
     this._lastPlayers = null;
     this._lastApproval = null;
-    this._lastBankSeq = null;
     this._cbClock = null;
     this._cbApproval = null;
-    this._cbBankUpdate = null;
     this._cbLobby = null;
     this._cbMultiStart = null;
     this._cbPlayerLeft = null;
@@ -2627,7 +2660,7 @@ export class OnlineManager {
     // في معالج قديم بدل أن تنتظر في الطابور). ما يصل قبل التسجيل يُسلَّم عنده (onOpponentLeft).
     this._cbLeft = null;
     this._cbRestart = null;
-    this._cbMove = null;
+    this._cbMove = null; this._cbTool = null; this.setJudge(null); this._logQ = [];
     this._cbConnection = null;   // 2أ (مراجعة الدفعة H1): معالج اتصال مباراة سابقة كان يكتب "في مباراة" وكود الغرفة التالية
     this._leaving = false;
     this._rearmPending = false;
@@ -2676,22 +2709,11 @@ export class OnlineManager {
   }
 
   onRestart(cb)       { this._cbRestart = cb; }
+  // أداة استعملها غيري أو اشتراها (3.8أ: مخزونه عندي كما هو عنده، فلا يبدو خطّه الإضافي في غير دوره)
+  onTool(cb) { this._cbTool = cb; }
   onMove(cb) {
     this._cbMove = cb;
-    // تسليم طابور الحركات الجماعية المعلّقة (بالترتيب)
-    if (this._pendingMoves && this._pendingMoves.length) {
-      const q = this._pendingMoves; this._pendingMoves = [];
-      q.forEach(d => cb(d.key, d.nextTurn, d.by, d.bank));
-    }
-    // تسليم حركة معلّقة (الثنائي)
-    if (this._pendingMove) {
-      const d = this._pendingMove; this._pendingMove = null;
-      const moveId = `${d.key}_${d.seq}`;
-      if (moveId !== this._lastApplied) {
-        this._lastApplied = moveId;
-        cb(d.key, d.nextTurn, d.by, d.bank);
-      }
-    }
+    this._drainLog();   // ما وصل واللوحة تُحمَّل، بالترتيب
   }
   onOpponentJoined(cb){ this._cbJoined  = cb; }
   onOpponentLeft(cb)  {
@@ -2805,7 +2827,7 @@ export class OnlineManager {
     if (this._liveCode && this._liveSeat) cancel(`live/${this._liveCode}/${this._liveSeat}`);
     this.stopMatchLive({ remove: false });       // (النبض للمقعد نفسه تكتبه الآن الصفحة الفعّالة — لا نمحوه)
     this._cbLeft = this._cbMove = this._cbPlayerLeft = this._cbRestart = this._cbClock = this._cbResult = this._cbAway = null;
-    this._cbBankUpdate = this._cbFinalDenied = this._cbMultiStart = this._cbJoined = this._cbApproval = null;
+    this._cbTool = this._cbBadEntry = this._cbLineLost = this._cbFinalDenied = this._cbMultiStart = this._cbJoined = this._cbApproval = null;
     if (inMatch) { this._unsubs.forEach(u => { try { u(); } catch {} }); this._unsubs = []; }
     try { await cap(this._cbSessionLost && this._cbSessionLost(why), 2000); } catch {}
     this._stopAgeRenewal();
@@ -2938,7 +2960,9 @@ export class OnlineManager {
   async rejoinMatch(code, ptr = null, cancelled = null) {
     const uid = getCurrentUser()?.uid;
     if (!uid || this._dormant) throw new Error("تعذّرت العودة للمباراة");
+    // 3.8أ: السجل بعد الغرفة (كلاهما من الخادم): ما يُكتب بينهما يصل السجل، والساعة تصل حيّة
     const snap = await get(ref(db, `rooms/${code}`));
+    const logSnap = snap.exists() ? await get(ref(db, logPath(code))) : null;
     // (مراجعة: اتصال بطيء — ضغط "القائمة" فوق غطاء الرجوع وهذه القراءة تنتظر: لا نبني حالة المباراة بعد الآن)
     if (cancelled && cancelled()) throw new Error("أُلغيت العودة");
     if (this._dormant) throw new Error("تعذّرت العودة للمباراة");
@@ -2948,18 +2972,18 @@ export class OnlineManager {
     const seat = room.multi ? (mine && mine.active !== false && typeof mine.num === "number" ? mine.num : null)
                             : (room.p1uid === uid ? 1 : room.p2uid === uid ? 2 : null);
     if (seat == null || room.status !== "playing" || room.result) throw new Error("انتهت المباراة");
+    if (room.pv !== PV) throw new Error("تحدّثت اللعبة أثناء مباراتك — لا يمكن العودة إليها بالنسخة الجديدة");   // سجلها داخل الغرفة
     this.roomCode = code; this.playerNum = seat; this.isSpectator = false;
     this._isMulti = !!room.multi; this._gameStarted = true; this._myUid = uid; this._lastRoom = room;
     this._lastPlayers = room.players || null; this._duoPublic = !!room.public; this._duoHostData = null;
     if (mine && typeof mine.name === "string") this._myName = mine.name;
     if (mine) this._mySeatSeen = { code, seat: mine };
-    this._leaving = false; this._matchResult = null; this._pendingMoves = []; this._lastClock = room.clock || null;
-    const keys = Object.keys(room.moves || {}).filter(k => /^\d{4}$/.test(k)).sort();
-    const from = keys.length ? Number(keys[keys.length - 1]) + 1 : 0;
+    this._leaving = false; this._matchResult = null; this._lastClock = room.clock || null;
+    const log = (logSnap && logSnap.val()) || {};
+    const moves = logSequence(log), from = moves.length;
     if (ptr && ptr.c === code) { this._matchPtr = { ...ptr }; setMatchHint(uid); }
     if (room.multi) { this._listenForMultiMoves(code, from); this._listenLobby(code); }
     else { this._listenForMultiMoves(code, from); this._listenForOpponentLeave(code); }
-    this._listenBankUpdate(code);
     this._listenClock(code);
     this._watchServerOffset();
     this._listenForRestart(code);
@@ -2967,7 +2991,7 @@ export class OnlineManager {
     this._listenSpectators(code);
     if (room.multi) this._startAgeRenewal(code, () => this._lowestActiveSeat(this._lastPlayers || room.players) === this.playerNum);
     else if (seat === 1) this._startAgeRenewal(code);
-    return { room, seat, moves: keys.map(k => room.moves[k]) };
+    return { room, seat, moves };
   }
 }
 

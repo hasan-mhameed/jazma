@@ -1086,23 +1086,22 @@ async function gameplayWritesReal() {
   const before = S.denied.length;
   const step = async (name, fn) => { try { await fn(); } catch (e) { r.ok(false, `${name}: ${e && (e.code || e.message)}`); } await wait(150); };
   await step('تهيئة الساعة', () => M.A.initClock({ 1: 180, 2: 180 }, 1));
-  await step('حركة مع البنك والدور التالي', () => M.A.pushMove('h_0_0', Date.now(), 172.4, 2));
-  await step('تحديث الساعة', () => M.A.pushClock(1, 172.4, 2));
-  await step('±وقت', () => M.B.updateClockBank(1, 200));
   await step('توزيع العناصر', () => M.A.shareElementMap({ '0,0': 'water', '0,2': 'water', '2,1': 'gem', '10,10': 'gem' }));
-  await step('تحديث البنك الفوري', () => M.B.pushBankUpdate(2, 150));
-  await step('حركة جماعية', () => M.B.pushMultiMove('v_1_1', 1, Date.now(), 149));
-  await step('تخطّي الدور', () => M.A.pushTurnSkip(2));
+  await step('حركة مع البنك والساعة', () => M.A.pushTurn({ key: 'h_0_0', nextTurn: 2, bankLeft: 172.4, clock: true }));
+  await step('شراء وقت (3.8أ)', () => M.B.logPower('+time_extend', { seat: 2, value: 184 }));
+  await step('شراء قصّ ثم استعماله', () => M.B.logPower('+time_reduce').then(() => M.B.logPower('time_reduce', { seat: 1, cut: 5 })));
+  await step('حركة بلا نقل دور', () => M.B.pushMultiMove('v_1_1', 2, Date.now(), 149));
   await step('إعادة المباراة', () => M.B.sendRestart());
   await wait(300);
   const denied = S.denied.slice(before);
   r.ok(denied.length === 0, `رُفض من كتابات اللعب: ${JSON.stringify(denied)}`);
   const rm = room(code) || {};
-  r.ok(rm.clock?.currentPlayer === 2 && rm.clock?.banks?.[1] === 200 && typeof rm.clock?.turnStartAt === 'number', `الساعة: ${JSON.stringify(rm.clock)}`);
-  const m0 = (rm.moves || {})['0000'] || {};
-  r.ok(rm.elementMap?.['2,1'] === 'gem' && rm.bankUpdate?.player === 2 && m0.bank === 172.4 && m0.by === 1 && m0.key === 'h_0_0' && rm.signals?.restart === 2 && rm.turn === 2,
-    `العناصر/البنك/الحركة/الإشارة: ${JSON.stringify({ e: rm.elementMap, b: rm.bankUpdate, m: m0, s: rm.signals, t: rm.turn })}`);
-  r.ok(Object.keys(rm.moves || {}).join(',') === '0000,0001,0002', `سجل الحركات بأرقامه (3.6أ): ${Object.keys(rm.moves || {}).join(',')}`);
+  const lg = S.getAt(`log/${code}`) || {}, m0 = lg['0000'] || {};
+  r.ok(rm.clock?.currentPlayer === 2 && rm.clock?.banks?.[1] === 167 && rm.clock?.banks?.[2] === 184 && typeof rm.clock?.turnStartAt === 'number', `الساعة: ${JSON.stringify(rm.clock)}`);
+  r.ok(rm.elementMap?.['2,1'] === 'gem' && rm.moves == null && m0.bank === 172.4 && m0.by === 1 && m0.key === 'h_0_0' && rm.signals?.restart === 2 && rm.turn === 2,
+    `العناصر/الحركة/الإشارة: ${JSON.stringify({ e: rm.elementMap, m: m0, s: rm.signals, t: rm.turn })}`);
+  r.ok(Object.keys(lg).join(',') === '0000,0001,0002,0003,0004' && Object.values(lg).every(m => typeof m.t === 'number' && Math.abs(m.t - Date.now()) < 20000) && lg['0003'].pw === 'time_reduce',
+    `السجل بأرقامه وبوقت القاعدة (3.8أ): ${JSON.stringify(lg)}`);
   W.S.close();
 }
 
@@ -1620,8 +1619,8 @@ async function presenceWritesReal() {
     r.ok(rm2.clock?.turnStartAt > rm1.clock?.pausedAt, `الاستئناف من لحظة العودة (turnStartAt بعد الإيقاف): ${JSON.stringify({ p: rm1.clock?.pausedAt, t: rm2.clock?.turnStartAt })}`);
     r.ok(used >= 9000 - 2500, `العودة الموقوفة دفعت ثواني الاكتشاف التسع (بهامش 2.5 ثانية): ${used}`);
     // المراجعة #19: حركة مُحيت وأُعيدت برقمها نفسه (عبث بالسجل) — الحزمة الحقيقية تطلق child_added ثانية؛ لا تُطبَّق مرتين
-    S.setAt(`rooms/${code}/moves/0000`, null); S.broadcast(`rooms/${code}/moves/0000`); await wait(200);
-    S.setAt(`rooms/${code}/moves/0000`, { key: 'v_3_3', by: 1, seq: 1 }); S.broadcast(`rooms/${code}/moves/0000`); await wait(300);
+    S.setAt(`log/${code}/0000`, null); S.broadcast(`log/${code}/0000`); await wait(200);
+    S.setAt(`log/${code}/0000`, { key: 'v_3_3', by: 1, seq: 1 }); S.broadcast(`log/${code}/0000`); await wait(300);
     r.ok(applied.join(',') === 'h_0_0', `حركة أُعيدت برقم طُبّق لا تُطبَّق ثانية (${JSON.stringify(applied)})`);
     const res = await M.A.writeMatchResult({ reason: 'resign', loser: 1, winner: 2 }, { leftBy: 1 });
     await wait(600);
@@ -1747,7 +1746,7 @@ async function sessionTakeoverReal() {
     const sA = devs.A.pageSession();
     r.ok(S.getAt('users/uA/session/id') === sA && S.getAt(`live/${code}/1`)?.s === sA, 'الصفحة الأولى أخذت الجلسة عند الإنشاء ونبضها بمعرّفها');
     await A.pushTurn({ key: 'h_0_0', nextTurn: 2, bankLeft: 170, clock: true }); await wait(200);
-    r.ok(S.getAt(`rooms/${code}/moves/0000`)?.s === sA, 'حركتها بمعرّفها قُبلت');
+    r.ok(S.getAt(`log/${code}/0000`)?.s === sA, 'حركتها بمعرّفها قُبلت');
     let lost = null; A.onSessionLost((why) => { lost = why; });
     // الثانية تأخذ الجلسة (بعد "نعم، انقلها هنا")
     r.ok(await A2.takeSession() === true, 'الثانية أخذت الجلسة');
@@ -1764,15 +1763,15 @@ async function sessionTakeoverReal() {
     const applied = []; B.onMove((k) => applied.push(k));
     await B.pushTurn({ key: 'v_0_0', nextTurn: 1, bankLeft: 175, clock: true }); await wait(200);
     await A2.pushTurn({ key: 'h_1_1', nextTurn: 2, bankLeft: 165, clock: true }); await wait(300);
-    r.ok(S.getAt(`rooms/${code}/moves/0002`)?.s === s2 && applied.includes('h_1_1'), 'حركة الجديدة قُبلت ووصلت الخصم');
+    r.ok(S.getAt(`log/${code}/0002`)?.s === s2 && applied.includes('h_1_1'), 'حركة الجديدة قُبلت ووصلت الخصم');
     // صفحة قديمة "متجمّدة" لم تلحظ: تعود للاتصال وتكتب بمعرّفها القديم — مرفوض
     devs.A.__on(); await wait(300);
     const d0 = S.denied.length;
     let denied = false;
-    try { await dbUpdate(dbRef(devs.A.__db), { [`rooms/${code}/moves/0003`]: { key: 'h_2_2', by: 1, seq: 1, s: sA } }); } catch { denied = true; }
+    try { await dbUpdate(dbRef(devs.A.__db), { [`log/${code}/0003`]: { key: 'h_2_2', by: 1, seq: 1, s: sA } }); } catch { denied = true; }
     try { await dbUpdate(dbRef(devs.A.__db), { [`live/${code}/1`]: { t: { '.sv': 'timestamp' }, s: sA } }); } catch { denied = denied && true; }
     await wait(200);
-    r.ok(denied && !S.getAt(`rooms/${code}/moves/0003`) && S.getAt(`live/${code}/1`)?.s === s2 && S.denied.length - d0 >= 2, 'كتابة القديمة بمعرّفها (حركة ونبض) رُفضت');
+    r.ok(denied && !S.getAt(`log/${code}/0003`) && S.getAt(`live/${code}/1`)?.s === s2 && S.denied.length - d0 >= 2, 'كتابة القديمة بمعرّفها (حركة ونبض) رُفضت');
     devs.A.__off();
     // 2ب (حدّ مقبول): الخصم يُدرج المباراة في الفهرس ونبض مقعدي ما زال بجلسة الصفحة القديمة (انتقلتُ للتوّ) — القواعد ترفض
     // (المقعد يُثبته نبض صاحبه بجلسته الحالية) ويُعاد الإدراج بعد مهلة بنبض الجديدة؛ رفض واحد على مدخل الفهرس متوقَّع هنا
@@ -1850,6 +1849,48 @@ async function presenceCodeReal() {
   } finally { console.info = info; for (const m of mods) { try { m.__off(); } catch {} } S.close(); }
 }
 
+// ── 3.8أ: سجل المباراة بالحزمة الحقيقية — (أ) خط وصل وضاع ردّه بانقطاع: الحزمة تعيده فيُرفض، فلا يُكتب ثانية برقم جديد؛ (ب) قيدان
+// بلحظة واحدة على الرقم نفسه (شراء أداة تأخّر، وخط الخصم): من رُفض قيده يصله قيد غيره بالرقم نفسه (child_changed) — كان يضيع ──
+async function matchLogReal() {
+  const r = suite('3.8أ: السجل بالحزمة الحقيقية — خط ضاع ردّه يبقى مرة واحدة، وقيدان على رقم واحد لا يضيع أحدهما عند الآخر، والسجل لا يُمحى');
+  const W = await duoWorld(['A', 'B']);
+  const { S, M, devs, room } = W;
+  try {
+    const code = await M.A.createRoom(CFG, 'أحمد'); await wait(150);
+    await M.B.joinRoom(code, 'باسل'); await wait(300);
+    M.A._gameStarted = true;
+    await M.A.initClock({ 1: 180, 2: 180 }, 1); await wait(150);
+    const gotA = [], gotB = []; M.A.onMove((k) => gotA.push(k)); M.B.onMove((k) => gotB.push(k)); M.A.onTool((by, pw) => gotA.push(pw)); M.B.onTool((by, pw) => gotB.push(pw));
+    const nums = () => Object.keys(S.getAt(`log/${code}`) || {}).filter(k => /^\d{4}$/.test(k));
+    // (أ) الردّ لا يصل، ثم انقطاع وعودة
+    const isLog = (m) => m.d && m.d.a === 'm' && Object.keys((m.d.b && m.d.b.d) || {}).some(k => k.startsWith(`log/${code}/0`));
+    let lost = 0; S.replyDelayFor = (m) => (isLog(m) && !lost++ ? 60000 : null);
+    let done = null; M.A.pushTurn({ key: 'h_0_0', nextTurn: 2, bankLeft: 170, clock: true }).then(v => { done = v; });
+    await wait(300);
+    r.ok(nums().length === 1 && done === null, `وصل القاعدة والردّ معلّق (${nums()}، ${done})`);
+    devs.A.__off(); await wait(300); S.replyDelayFor = null; devs.A.__on();
+    await W.until(() => done !== null, 9000); await wait(300);
+    r.ok(done === true && nums().join() === '0000' && gotB.join() === 'h_0_0' && M.A._moveN === 1, `أُعيد فرُفض ولم يُكتب ثانية: ${JSON.stringify({ done, n: nums(), gotB, next: M.A._moveN })}`);
+    // (ب) أحمد يشتري أداة وباسل يلعب بلحظة واحدة: كتابة أحمد تتأخر في الطريق
+    S.delayFor = (m, conn) => (isLog(m) && conn.uid === 'uA' ? 400 : null);
+    const p1 = M.A.logPower('+time_reduce'), p2 = M.B.pushTurn({ key: 'v_0_0', nextTurn: 1, bankLeft: 171, clock: true });
+    const both = await Promise.all([p1, p2]); S.delayFor = null; await wait(500);
+    const lg = S.getAt(`log/${code}`) || {};
+    r.ok(both.join() === 'true,true' && lg['0001']?.key === 'v_0_0' && lg['0002']?.pw === '+time_reduce' && nums().length === 3, `القيدان في السجل (${JSON.stringify(Object.fromEntries(Object.entries(lg).map(([k, m]) => [k, m.pw || m.key])))})`);
+    r.ok(gotA.join() === 'v_0_0' && gotB.join() === 'h_0_0,+time_reduce', `خط باسل وصل أحمد ولو سبقه إلى الرقم (${gotA} | ${gotB})`);
+    // خطٌّ معروض محلياً رُفض نهائياً: يُبلَّغ به مع السجل كما هو، ورقمه يبقى التالي (لا فراغ يوقف قيودي عند الباقين)
+    const lostL = []; M.A.onLineLost((m, log) => lostL.push([m.key.length, log.map(x => x.pw || x.key).join()]));
+    const bad = await M.A.pushTurn({ key: 'x'.repeat(17), nextTurn: 2 }); await wait(200);
+    r.ok(bad === false && JSON.stringify(lostL) === JSON.stringify([[17, 'h_0_0,v_0_0,+time_reduce']]) && M.A._moveN === 3, `رفض نهائي (${JSON.stringify({ bad, lostL, n: M.A._moveN })})`);
+    await M.A.pushTurn({ key: 'h_0_1', nextTurn: 2, bankLeft: 160, clock: true }); await wait(300);
+    r.ok(nums().join() === '0000,0001,0002,0003' && gotB[gotB.length - 1] === 'h_0_1', `الخط التالي بلا فراغ (${nums()} | ${gotB})`);
+    // (ج) محو قيد أو تعديله من لاعب في المباراة
+    const d0 = S.denied.length, { update: up, ref: rf } = await import('firebase/database');
+    let ok = 0; for (const w of [{ [`log/${code}/0000`]: null }, { [`log/${code}`]: null }, { [`log/${code}/0000/key`]: 'x' }]) { try { await up(rf(devs.B.__db), w); ok++; } catch {} }
+    r.ok(ok === 0 && nums().length === 4 && S.denied.length - d0 === 3, `محو السجل أو تعديله مرفوض (${ok})`);
+  } finally { for (const d of Object.values(devs)) { try { d.__off(); } catch {} } S.close(); }
+}
+
 const all = [offlineExitThenReconnect, blipDuringWithdraw, onlineExit, creatorStamp, timeoutDuringBlip,
   secondExitClick, dropBeforeStartAcks, quietLeaveDuringDrop, spectatorLeaveDuringDrop,
   duoTwoJoiners, duoHostCancelAlone, duoCancelAfterJoin, duoCancelJoinSimultaneous, duoCancelOffline,
@@ -1857,7 +1898,7 @@ const all = [offlineExitThenReconnect, blipDuringWithdraw, onlineExit, creatorSt
   duoCancelThenClose, duoJoinAckLost, duoCodeJoinAckLost, duoCreateBlip, duoAbortRetried, duoCancelDuringReopen,
   duoHostBlipRestores, duoRestoreKeepsGuestOut, duoEvictedGuestOp, duoOrphanNodeRestores, duoCancelStrayFinished,
   inviteConditionalRemovals, registrationProfile, friendsRealRules, presenceHealsReal, mixedVersions, twoTabAccept,
-  chatRealRules, chatLastReadReal, roomCodeCollisionReal, lobbyRacesReal, friendsCodeFirstReal, friendsClockSkewReal, gameplayWritesReal, presenceWritesReal, beatDeniedNoLoop, ownResultUnconfirmed, sessionTakeoverReal, numbersRealC4, profileSyncRaceReal, dailyLostAckReal, friendLostAckReal, roomIndexReal, roomCleanSkewReal, presenceCodeReal, liveIndexReal];
+  chatRealRules, chatLastReadReal, roomCodeCollisionReal, lobbyRacesReal, friendsCodeFirstReal, friendsClockSkewReal, gameplayWritesReal, matchLogReal, presenceWritesReal, beatDeniedNoLoop, ownResultUnconfirmed, sessionTakeoverReal, numbersRealC4, profileSyncRaceReal, dailyLostAckReal, friendLostAckReal, roomIndexReal, roomCleanSkewReal, presenceCodeReal, liveIndexReal];
 // ONLY=اسم1,اسم2 npm test — تشغيل فحوص بعينها (للتطوير وفحص الطفرات)
 const pick = process.env.ONLY ? all.filter(f => process.env.ONLY.split(',').includes(f.name)) : all;
 console.log('\n🔬 firebase.js بحزمة Firebase الحقيقية');

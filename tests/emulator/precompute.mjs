@@ -73,6 +73,10 @@ const PROBES = [
   // دوال النصوص
   ['strReplaceAll', { p: { '.write': "newData.val().replace('a', '') === 'bc'" } }, null, [['p', 'abca']]],
   ['strBeginsWith', { p: { $k: { '.write': "$k.beginsWith('u_') && newData.val().length <= 3" } } }, null, [['p/u_1', 'abc']]],
+  // 3.8أ: مفتاح القيد أربعة أرقام
+  ['strMatchesYes', { p: { $k: { '.write': '$k.matches(/^[0-9][0-9][0-9][0-9]$/)' } } }, null, [['p/0012', 1]]],
+  ['strMatchesNo', { p: { $k: { '.write': '$k.matches(/^[0-9][0-9][0-9][0-9]$/)' } } }, null, [['p/00a2', 1]]],
+  ['strMatchesLong', { p: { $k: { '.write': '$k.matches(/^[0-9][0-9][0-9][0-9]$/)' } } }, null, [['p/00123', 1]]],
   ['strContains', { p: { '.write': "newData.val().contains('_')" } }, null, [['p', 'a_b']]],
   // الجولة الثانية (بعد أن أثبتت الأولى أن مقارنة null برقم خطأ): التقصير، والنصوص، والمنطقي، والمساواة غير الصارمة، والجمع مع null
   ['orShortCircuit', { p: { '.write': "newData.val() === 1 || data.child('t').val() > 5" } }, null, [['p', 1]]],

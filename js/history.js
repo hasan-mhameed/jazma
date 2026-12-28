@@ -3,7 +3,7 @@
 
 import { getDatabase, ref, push, get, query, orderByKey, limitToLast }
   from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
-import { currentUser } from "./auth.js?v=1798415980";
+import { currentUser } from "./auth.js?v=1798465083";
 
 const db = getDatabase();
 const PAGE_SIZE = 20;

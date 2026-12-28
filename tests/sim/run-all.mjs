@@ -13,6 +13,7 @@ import { RESUME36B_ALL } from './resume36b.mjs';
 import { PHASE2A_ALL } from './phase2a.mjs';
 import { PHASE2B_ALL } from './phase2b.mjs';
 import { PLAYED37_ALL } from './played37.mjs';
+import { JUDGE38_ALL } from './judge38.mjs';
 
 const N = Number(process.argv.find(a => /^\d+$/.test(a)) || 100);
 const verbose = process.argv.includes('-v');
@@ -58,6 +59,7 @@ const sections = [
   ['👁️ 2أ: المشاهدة من قائمة الأصدقاء — "يشاهد" وكود المباراة في الحضور', PHASE2A_ALL.map(f => () => f(verbose))],
   ['👁️ 2ب: فهرس المباريات الجارية — يُدرجه لاعبوها ويُمحى بالنهاية', PHASE2B_ALL.map(f => () => f(verbose))],
   ['⭐ 3.7: الخبرة بقدر ما لُعب، والوقوف بلا لعب، ونفاد الوقت في الجماعي من الخادم (3.4)', PLAYED37_ALL.map(f => () => f(verbose))],
+  ['⚖️ 3.8أ: سجل المباراة وحَكَمه — خط في غير الدور لا يُرسم، والسجل كامل بوقت القاعدة', JUDGE38_ALL.map(f => () => f(verbose))],
 ];
 
 for (const [title, runs] of sections) {

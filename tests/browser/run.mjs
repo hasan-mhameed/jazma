@@ -394,7 +394,7 @@ async function duoPages(browser, label, { deviceA = null } = {}) {
   await pb.click('#join-room-btn');
   await pa.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
   await pb.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
-  const rtdb = A.rtdb, room = () => (rtdb.root && rtdb.root.rooms && rtdb.root.rooms[code]) || {};
+  const rtdb = A.rtdb, room = () => roomWithLog(rtdb, code);
   for (let i = 0; i < 60 && typeof room().clock?.startedAt !== 'number'; i++) await sleep(250);
   return { A, B, pa, pb, code, rtdb, room, close: async () => { await B.close(); await A.close(); } };
 }
@@ -411,6 +411,69 @@ async function clickLine(page, [r1, c1, r2, c2]) {
   const f = i => 0.12 + 0.76 * i / (N3 - 1);
   await page.mouse.click(box.x + box.width * f((c1 + c2) / 2), box.y + box.height * f((r1 + r2) / 2));
 }
+
+// 3.8أ: أدوات الوقت بالنقر، ثم صفحة معدّلة (كود اللعبة نفسه يُستدعى من الـconsole) تلعب في غير دورها وتصفّر وقت الخصم
+scenario('online-duo-judge', async () => {
+  const r = suite('3.8أ متصفح: أدوات الوقت مع قيدها بلا رفض، وخط في غير الدور لا يُرسم عند الخصم ويُبلَّغ عنه، ووقت الخصم لا يُصفَّر، والمباراة تكمل بين الصفحتين');
+  const W = await duoPages(browser);
+  const { pa, pb, room, rtdb, code } = W;
+  // استدعاء كود الصفحة نفسه (بلا eval — السياسة تمنعه): قيد يُرسل، أو صاحب الدور
+  const push = (p, u) => p.evaluate(async (u) => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); return (await import('/jazma/js/firebase.js?v=' + v)).onlineManager.pushTurn(u); }, u).catch(e => 'ERR ' + e.message.slice(0, 160));
+  const turnOf = (p) => p.evaluate(async () => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); return (await import('/jazma/js/core/state.js?v=' + v)).state.currentPlayer; });
+  const lines = (p) => p.evaluate(async () => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); return [...(await import('/jazma/js/core/state.js?v=' + v)).state.lines]; });
+  const K = ([a, b, c, d]) => `${a},${b}-${c},${d}`;
+  try {
+    const X = Number(room().clock.currentPlayer), px = X === 1 ? pa : pb, py = X === 1 ? pb : pa, Y = X === 1 ? 2 : 1, uidX = X === 1 ? 'userA' : 'userB';
+    // ── أدوات الوقت بالنقر ──
+    rtdb.root.users[uidX].coins = 40; rtdb.notify?.(); const d0 = (rtdb.denied || []).length;
+    const shop = (p, i) => p.evaluate((i) => { const b = document.querySelectorAll('#inventory-bar .shop-btn')[i]; b && b.click(); return !!b && !b.classList.contains('disabled'); }, i);
+    const n0 = () => Object.keys(room().moves).length;
+    r.ok(await shop(px, 0), 'زر شراء الوقت فعّال في دوري'); for (let i = 0; i < 40 && n0() < 1; i++) await sleep(100);
+    const c1 = JSON.parse(JSON.stringify(room().clock));
+    r.ok(room().moves['0000']?.pw === '+time_extend' && c1.m === '0000' && c1.banks[X] > 110 && c1.banks[X] <= 125, `شراء الوقت: القيد والساعة (${JSON.stringify({ m: room().moves['0000'], b: c1.banks })})`);
+    await shop(px, 1); for (let i = 0; i < 40 && n0() < 2; i++) await sleep(100); await sleep(300);
+    const invAt = (p, n) => p.evaluate(async (n) => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); const m = await import('/jazma/js/core/powers.js?v=' + v); return [m.hasPower(n, 'time_reduce'), m.hasPower(n, 'water')].join(); }, n);
+    r.ok(await invAt(py, X) === 'true,false', `أداة اشتراها خصمي تظهر عنده على شاشتي (${await invAt(py, X)})`);
+    await px.evaluate(() => document.querySelector('#inventory-bar .inv-slot.filled')?.click()); for (let i = 0; i < 40 && n0() < 3; i++) await sleep(100); await sleep(300);
+    r.ok(room().moves['0001']?.pw === '+time_reduce' && room().moves['0002']?.pw === 'time_reduce' && room().clock.banks[Y] === 115, `القصّ: من بنك الخصم 5 (${JSON.stringify(room().clock.banks)} ${JSON.stringify(Object.values(room().moves).map(m => m.pw))})`);
+    await sleep(300); r.ok(await invAt(py, X) === 'false,false', 'وتختفي حين يستعملها');
+    r.ok((rtdb.denied || []).length === d0, `الأدوات بلا رفض من القواعد (${JSON.stringify((rtdb.denied || []).slice(d0, d0 + 2))})`);
+    // ── خط قانوني، ثم خطّ ثانٍ لي في دور خصمي ──
+    await clickLine(px, LINES3[0]); for (let i = 0; i < 40 && n0() < 4; i++) await sleep(100); await sleep(500);
+    r.ok((await lines(py)).join() === K(LINES3[0]), `الخط القانوني عند الخصم (${await lines(py)})`);
+    const forged = await push(px, { key: K(LINES3[8]), nextTurn: X });
+    await sleep(900);
+    const toast = await py.evaluate(() => document.body.innerText.includes('في غير دوره'));
+    r.ok(forged === true && n0() === 5 && (await lines(py)).length === 1 && toast, `وصل السجل ولم يُرسم عند الخصم، وعرف به (${JSON.stringify({ forged, n: n0(), l: await lines(py), toast })})`);
+    const turnY = await turnOf(py);
+    r.ok(turnY === Y, `الدور بقي للخصم (${turnY})`);
+    if (process.env.JAZAM_SHOTS) await shot(py, 'judge-toast.png');
+    // ── تصفير وقت الخصم ──
+    const zero = await push(px, { key: '__pw__', pw: 'time_reduce', tool: { seat: Y, value: 0 } });
+    const before = room().clock.banks[Y];
+    r.ok(before > 100, `وقت الخصم لم يُصفَّر (${before}، ${zero})`);
+    // ── خط رُسم على لوحتي ثم رُفض نهائياً: يُمحى، ويُرسم مكانه لاحقاً (undoLine — اللوحة الحقيقية) ──
+    const undo = await py.evaluate(async ([k, by]) => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v');
+      const b = await import('/jazma/js/ui/boardRenderer.js?v=' + v), { state } = await import('/jazma/js/core/state.js?v=' + v), { config } = await import('/jazma/js/config/config.js?v=' + v), cp = state.currentPlayer;
+      b.applyOnlineMove(k, config, cp, by, null, false); const on = state.lines.has(k); const u = b.undoLine(k); await new Promise(r => setTimeout(r, 400)); state.currentPlayer = cp;
+      return [on, u, state.lines.has(k), b.undoLine(k)].join(); }, [K(LINES3[8]), Y]).catch(e => 'ERR ' + e.message.slice(0, 200));
+    r.ok(undo === 'true,true,false,false', `الخط المرفوض يُمحى من اللوحة (${undo})`);
+    // ── المباراة تكمل بالنقر حتى آخر خط ──
+    let guard = 0;
+    while (room().status === 'playing' && guard++ < 40) {
+      const drawn = new Set(await lines(py)), next = LINES3.find(l => !drawn.has(K(l))); if (!next) break;
+      const s = await turnOf(py), n = drawn.size;
+      for (const p of [px, py]) await p.evaluate(() => document.querySelectorAll('.power-tut-overlay .ptc-btn').forEach(b => b.click())).catch(() => {});
+      await clickLine(s === X ? px : py, next);
+      for (let i = 0; i < 25 && (await lines(py)).length === n; i++) await sleep(100);
+      await sleep(300);
+    }
+    await sleep(1500);
+    const lx = (await lines(px)).sort().join(), ly = (await lines(py)).sort().join();
+    r.ok(room().status === 'finished' && room().result?.reason === 'natural' && lx === ly && ly.split(',').length > 20, `اكتملت اللوحة نفسها عند الاثنين بنهاية طبيعية (${JSON.stringify(room().result)})`);
+    await settleNoViolations(r, py, X === 1 ? W.B.log : W.A.log, 'الخصم');
+  } finally { await W.close(); }
+});
 
 scenario('online-duo-wiring', async () => {
   const r = suite('3.6أ متصفح: مباراة ثنائية كاملة بين صفحتين بالنقر — كل حركة مع الدور والساعة، والأخيرة تكتب النتيجة الطبيعية (main.js وboardRenderer.js الحقيقيان)');
@@ -467,6 +530,11 @@ scenario('online-duo-wiring', async () => {
   } finally { await W.close(); }
 });
 
+// الغرفة كما هي في القاعدة، ومعها قيود اللعب من سجلها (3.8أ: log/<الكود> خارج الغرفة)
+function roomWithLog(rtdb, code) {
+  const root = rtdb.root || {}, rm = (root.rooms || {})[code] || {}, lg = (root.log || {})[code] || {};
+  return { ...rm, moves: Object.fromEntries(Object.entries(lg).filter(([k]) => /^\d{4}$/.test(k))) };
+}
 // 3.6ب: حركة واحدة بالنقر من صاحب الدور (pages: مقعد ← صفحته) — true إن وصلت الخادم
 async function playOne(room, pages) {
   const rm = room(), moves = rm.moves || {}, n0 = Object.keys(moves).length;
@@ -927,7 +995,7 @@ scenario('online-duo-multi-timeout', async () => {
     await pa.click('#multi-start-btn');
     await pa.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
     await pb.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
-    const rtdb = A.rtdb, room = () => (rtdb.root && rtdb.root.rooms && rtdb.root.rooms[code]) || {};
+    const rtdb = A.rtdb, room = () => roomWithLog(rtdb, code);
     for (let i = 0; i < 60 && typeof room().clock?.startedAt !== 'number'; i++) await sleep(250);
     const cp = Number(room().clock?.currentPlayer || 1);
     const seatOf = uid => Number(room().players?.[uid]?.num);
@@ -986,7 +1054,7 @@ scenario('online-multi3-timeout', async () => {
     await pa.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
     await pb.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
     await pc.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
-    const rtdb = A.rtdb, room = () => (rtdb.root && rtdb.root.rooms && rtdb.root.rooms[code]) || {};
+    const rtdb = A.rtdb, room = () => roomWithLog(rtdb, code);
     for (let i = 0; i < 60 && typeof room().clock?.startedAt !== 'number'; i++) await sleep(250);
     const cp = Number(room().clock?.currentPlayer || 1);
     const seatOf = uid => Number(room().players?.[uid]?.num);

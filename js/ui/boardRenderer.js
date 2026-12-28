@@ -1,20 +1,20 @@
 // 📄 boardRenderer.js — v18.0 (Living Board — clean architecture)
 // طبقات منظمة + ticker مركزي + نظام جاهز للعناصر الخاصة
 
-import { state }                              from "../core/state.js?v=1798415980";
-import { makeKey }                            from "../utils.js?v=1798415980";
-import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1798415980";
-import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1798415980";
-import { endGame }                            from "./gameEnd.js?v=1798415980";
-import { audioManager }                       from "../audio/audioManager.js?v=1798415980";
-import { checkSquaresAround }                 from "../core/logic.js?v=1798415980";
-import { onlineManager }                      from "../firebase.js?v=1798415980";
-import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1798415980";
-import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798415980";
-import { refreshInventory } from "./powersUI.js?v=1798415980";
-import { maybeShowTutorial } from "./powerTutorial.js?v=1798415980";
-import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank, noteMyAct, outOfTime } from "./turnTimer.js?v=1798415980";
-import { resetMatchCoins, addMatchCoins, GEM_COINS } from "../core/wallet.js?v=1798415980";
+import { state }                              from "../core/state.js?v=1798465083";
+import { makeKey }                            from "../utils.js?v=1798465083";
+import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1798465083";
+import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1798465083";
+import { endGame }                            from "./gameEnd.js?v=1798465083";
+import { audioManager }                       from "../audio/audioManager.js?v=1798465083";
+import { checkSquaresAround }                 from "../core/logic.js?v=1798465083";
+import { onlineManager }                      from "../firebase.js?v=1798465083";
+import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1798465083";
+import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798465083";
+import { refreshInventory } from "./powersUI.js?v=1798465083";
+import { maybeShowTutorial } from "./powerTutorial.js?v=1798465083";
+import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank, noteMyAct, outOfTime } from "./turnTimer.js?v=1798465083";
+import { resetMatchCoins, addMatchCoins, GEM_COINS } from "../core/wallet.js?v=1798465083";
 
 // ═══════════════════════════════════════════════════════
 //  الحالة العامة
@@ -589,6 +589,7 @@ function animateLineDraw(obj, player) {
   const step = () => {
     t = Math.min(t + 0.14, 1);
     const mx = x1+(x2-x1)*t, my = y1+(y2-y1)*t;
+    if (!obj.drawn) return;   // مُحي أثناء رسمه (undoLine)
     drawLine(line, x1,y1,mx,my, color, 4.5);
     drawLine(glow, x1,y1,mx,my, glowC, 10, 0.3); glow.alpha = 1;
     if (t < 1) requestAnimationFrame(step);
@@ -894,17 +895,13 @@ export function activatePower(elementType, player, cfg) {
     flashMessage('🐟 لك خط إضافي!');
   } else if (elementType === 'time_reduce') {
     consumePower(player, 'time_reduce');
-    logPowerOnline(cfg, 'time_reduce');
     // نحدّد الخصم (التالي النشط)
     const opponent = nextActivePlayer(player, cfg);
+    // 3.8أ: القيد والقصّ في كتابة واحدة (كانتا اثنتين) — المقصوص من بنك الخصم كما هو عند الخادم
+    logPowerOnline(cfg, 'time_reduce', { seat: opponent, cut: TIME_TOOL_SECONDS });
     if (getTimerMode() === 'bank') {
       // نمط البنك: قصّ فوري ودائم من بنك الخصم
-      const cutVal = cutBank(opponent, TIME_TOOL_SECONDS);
-      // الساعة المركزية: نكتب القيمة الجديدة في المرجع (يراها الجميع فوراً)
-      if (cfg.aiMode === 'online') {
-        const newVal = (typeof cutVal === 'number') ? cutVal : getBank(opponent);
-        onlineManager.updateClockBank(opponent, newVal);
-      }
+      cutBank(opponent, TIME_TOOL_SECONDS);
     } else {
       // نمط الدور: علامة قصّ على دوره القادم
       setEffect(opponent, 'time_cut', TIME_TOOL_SECONDS);
@@ -916,9 +913,9 @@ export function activatePower(elementType, player, cfg) {
 }
 
 // 3.6ب: استعمال أداة أو شراؤها أونلاين يُكتب في سجل المباراة (بلا دور ولا ساعة) — لا للمشاهد
-export function logPowerOnline(cfg, pw) {
+export function logPowerOnline(cfg, pw, tool = null) {
   if (!cfg || cfg.aiMode !== 'online' || cfg.spectator) return;
-  try { onlineManager.logPower(pw).catch(() => {}); } catch {}
+  try { onlineManager.logPower(pw, tool).catch(() => {}); } catch {}
 }
 // إعادة سجل الأداة بصمت (العائد من صفحة جديدة): المخزون والخط الإضافي كما كانا
 export function replayPower(player, pw, cfg) {
@@ -981,8 +978,23 @@ export function waitForRender() {
   });
 }
 
+// 3.8أ: خطٌّ لي لم يقبله الخادم نهائياً — يُمحى من لوحتي (أكمل مربعاً: يبقى مرسوماً، والدور من السجل)
+export function undoLine(lineKey) {
+  const obj = edgeObjects.find(e => e.key === lineKey);
+  if (!obj || !obj.drawn || state.gameFinished) return false;
+  const full = ([r, c]) => [[r, c, r, c + 1], [r + 1, c, r + 1, c + 1], [r, c, r + 1, c], [r, c + 1, r + 1, c + 1]].every(l => state.lines.has(makeKey(...l)));
+  const around = obj.r1 === obj.r2 ? [[obj.r1 - 1, obj.c1], [obj.r1, obj.c1]] : [[obj.r1, obj.c1 - 1], [obj.r1, obj.c1]];
+  if (around.some(full)) return false;
+  obj.drawn = false; state.lines.delete(lineKey);
+  drawLine(obj.line, obj.x1, obj.y1, obj.x2, obj.y2, THEME.edgeIdle, 2.5); obj.glow.clear(); obj.glow.alpha = 0;
+  return true;
+}
 export function applyOnlineMove(lineKey, cfg, nextTurn, byPlayer, bankLeft, silent=false) {
-  if (state.lines.has(lineKey)) return;
+  if (state.lines.has(lineKey)) {
+    // مرسوم عندي من قبل (خطٌّ لي رُفض وكان أكمل مربعاً، ثم رسمه غيري): الدور وحده
+    if (!silent && !state.gameFinished && typeof nextTurn === 'number' && nextTurn > 0) { state.currentPlayer = nextTurn; updateTurn(cfg); refreshInventory(cfg); }
+    return;
+  }
   const obj = edgeObjects.find(e => e.key === lineKey);
   // في التعدد: نمرّر صاحب الحركة صريحاً (byPlayer) حتى تُنسب للّاعب الصحيح
   if (obj && !obj.drawn) {

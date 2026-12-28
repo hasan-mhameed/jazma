@@ -16,7 +16,8 @@
 //    null/false. ومقارنة null برقم في Firebase ليست true (أنواع مختلفة) بينما JS يجعل null <= 10 صحيحاً — فقواعدنا تكتب
 //    "!= null &&" قبل كل مقارنة حدّ، والمحرّك يرفض قاعدة قراءة تقارن query.* بلا هذا الفحص (حارس أدناه).
 //  • 3.3ج-5ج: child() بمسار من البيانات — غير النص الصالح خطأ (= رفض) كما في Firebase.
-// غير مغطّى (لا تستعمله قواعدنا): الأولويات، matches (التعابير النمطية).
+//  • 3.8أ: matches(/…/) على نص، بتعبير حرفي بلا خيارات (غير النص خطأ = رفض).
+// غير مغطّى (لا تستعمله قواعدنا): الأولويات.
 
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -112,7 +113,6 @@ const STRING_FNS = { beginsWith: 'startsWith', endsWith: 'endsWith', contains: '
 // أسماء JS ليست في لغة قواعد Firebase: لو كُتبت في القواعد لنجحت الفحوص هنا ورفض Firebase النشر — نرفضها هنا أولاً
 const JS_ONLY = /\.(startsWith|includes|replaceAll|slice|substring|substr|indexOf|lastIndexOf|split|trim|padStart|padEnd|charAt|at|map|filter|some|every|keys)\(/;
 function toJS(expr) {
-  if (/\.matches\(/.test(expr)) throw new Error('rulesEngine: matches() غير مدعوم في المحرّك — أضِفه قبل استعماله في القواعد');
   if (JS_ONLY.test(expr)) throw new Error('rulesEngine: دالة JS ليست في لغة قواعد Firebase: ' + expr.match(JS_ONLY)[0]);
   return relToGoogle(String(expr).replace(/\.(beginsWith|endsWith|contains|replace)\(/g, (_, f) => '.' + STRING_FNS[f] + '('));
 }
@@ -148,6 +148,11 @@ export function __num(op, a, b) {
   }
   return op === '-' ? a - b : op === '*' ? a * b : op === '/' ? a / b : a % b;
 }
+// 3.8أ: نص.matches(/…/) — المفتاح $n في سجل المباراة أربعة أرقام
+export function __match(s, re) {
+  if (typeof s !== 'string') throw new Error('rulesEngine: matches على غير نص — خطأ عند Google');
+  return re.test(s);
+}
 const ARITH = new Set(['-', '*', '/', '%']);
 const REL = new Set(['<', '>', '<=', '>=']);
 const STRICT = { '==': '===', '!=': '!==' };
@@ -156,7 +161,13 @@ function genJS(n) {
     case 'Literal': return n.raw;
     case 'Identifier': return n.name;
     case 'MemberExpression': return n.computed ? `${genJS(n.object)}[${genJS(n.property)}]` : `${genJS(n.object)}.${n.property.name}`;
-    case 'CallExpression': return `${genJS(n.callee)}(${n.arguments.map(genJS).join(', ')})`;
+    case 'CallExpression':
+      if (n.callee.type === 'MemberExpression' && n.callee.property.name === 'matches') {
+        const re = n.arguments[0];
+        if (n.arguments.length !== 1 || !re || !re.regex || re.regex.flags) throw new Error('rulesEngine: matches يقبل تعبيراً نمطياً حرفياً واحداً بلا خيارات');
+        return `__match(${genJS(n.callee.object)}, ${re.raw})`;
+      }
+      return `${genJS(n.callee)}(${n.arguments.map(genJS).join(', ')})`;
     case 'ArrayExpression': return `[${n.elements.map(genJS).join(', ')}]`;
     case 'UnaryExpression': return n.operator === '-' ? `__num('-', 0, ${genJS(n.argument)})` : `(${n.operator}${genJS(n.argument)})`;
     case 'BinaryExpression':
@@ -219,10 +230,10 @@ function evalRule(expr, ctx, vars) {
   let fn = compiled.get(key);
   if (!fn) {
     if (/query\./.test(expr)) assertQueryGuards(expr);
-    fn = new Function('__rel', '__add', '__num', 'auth', 'now', 'root', 'data', 'newData', 'query', ...names, `"use strict"; return (${toJS(expr)});`);
+    fn = new Function('__match', '__rel', '__add', '__num', 'auth', 'now', 'root', 'data', 'newData', 'query', ...names, `"use strict"; return (${toJS(expr)});`);
     compiled.set(key, fn);
   }
-  try { return fn(__rel, __add, __num, ctx.auth, ctx.now, ctx.root, ctx.data, ctx.newData, ctx.query || NO_QUERY, ...names.map(n => vars[n])) === true; }
+  try { return fn(__match, __rel, __add, __num, ctx.auth, ctx.now, ctx.root, ctx.data, ctx.newData, ctx.query || NO_QUERY, ...names.map(n => vars[n])) === true; }
   catch { return false; }
 }
 
