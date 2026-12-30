@@ -1,7 +1,7 @@
 // 📄 ui/statsModal.js
 // عرض modal الإحصائيات مع فلتر زمني
-import { getAllStats } from "../auth.js?v=1798465083";
-import { esc } from "./safeText.js?v=1798465083";
+import { getAllStats } from "../auth.js?v=1798586826";
+import { esc } from "./safeText.js?v=1798586826";
 
 let _statsFilter = 'all';
 // v36.2 (1.15): تحميل واحد عند فتح النافذة (أو تحديثها بعد مباراة)، والتبديل بين التبويبات من الذاكرة فوراً — كانت كل

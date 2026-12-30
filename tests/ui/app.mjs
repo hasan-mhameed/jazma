@@ -1660,8 +1660,7 @@ export async function spectatorResultWindow() {
 
 // ── (مراجعة v39.1 V2) ثنائي: النتيجة "طبيعية" وصلت ولوحة المشاهد لم تكتمل (فاتته آخر حركة) — لن تظهر نافذة نتيجة: التنبيه فوراً
 // (لا انتظار 4 ثوانٍ)، وخرج أثناء الانتظار في الحالة الأخرى: لا تنبيه فوق القائمة ──
-export async function spectatorNaturalNoBoard() {
-  const r = checker('v39.1 (مراجعة): مشاهد ثنائي — "طبيعية" ولوحته لم تكتمل: تنبيه "انتهت المباراة" فوراً بلا انتظار نافذة لن تظهر');
+async function specNoLastLine(r, scores, want, leave = false) {
   const T = Date.now();
   const data = {
     'users/me': { uid: 'me', name: 'أنا', friends: { b: { uid: 'b', name: 'باسل' } } },
@@ -1678,17 +1677,32 @@ export async function spectatorNaturalNoBoard() {
     cardOf(H, 'باسل')?.querySelector('.btn-watch')?.click();
     await H.settle(100, 80);
     r.ok(shown($(H, 'board')) && H.fb.get('rooms/K7Q4M3XP/spectators/me') != null, `أشاهد${errText(H)}`);
-    H.fb.set('rooms/K7Q4M3XP/result', { reason: 'natural', at: T, s: 'bpage001' });
+    H.fb.set('rooms/K7Q4M3XP/result', { reason: 'natural', at: T, s: 'bpage001', scores });
     H.fb.set('rooms/K7Q4M3XP/status', 'finished');
     const t0 = Date.now();
-    let n = 0;
-    for (let i = 0; i < 30 && !(n = H.doc.querySelectorAll('.end-alert').length); i++) await H.settle(50, 2);
-    const dt = Date.now() - t0;
-    r.ok(n === 1 && !shown($(H, 'winner-screen')) && dt < 2500, `تنبيه واحد بعد ${dt}ms (لا انتظار 4 ثوانٍ) ولا نافذة نتيجة`);
-    r.ok((H.fb.get('users/me/presence') || {}).state === 'online', 'حضوري "متصل"');
+    if (leave) {      // خرج وهو ينتظر آخر خط: لا تنبيه فوق القائمة
+      await H.settle(400, 5);
+      $(H, 'restart').click();
+      await H.settle(5500, 5);
+      r.ok(H.doc.querySelectorAll('.end-alert').length === 0 && shown($(H, 'setup-screen')), 'خرج أثناء الانتظار: لا تنبيه فوق القائمة');
+    } else {
+      let n = 0;
+      for (let i = 0; i < 140 && !(n = H.doc.querySelectorAll('.end-alert').length); i++) await H.settle(50, 2);
+      const dt = Date.now() - t0, said = H.doc.querySelector('.end-alert')?.textContent || '';
+      r.ok(n === 1 && !shown($(H, 'winner-screen')) && dt >= 3500 && dt < 7000 && said.includes(want), `تنبيه واحد بعد ${dt}ms: "${said}" (${want}) ولا نافذة نتيجة`);
+      r.ok((H.fb.get('users/me/presence') || {}).state === 'online', 'حضوري "متصل"');
+    }
     r.ok(H.errors.length === 0, 'أخطاء' + errText(H));
   } catch (err) { r.ok(false, 'خطأ: ' + String(err.stack || err).split('\n').slice(0, 3).join(' | ')); }
   H.close();
+}
+export async function spectatorNaturalNoBoard() {
+  const r = checker('v39.1 (مراجعة): مشاهد ثنائي — "طبيعية" ولوحته لم تكتمل: ينتظر آخر خط 4 ثوانٍ (v42.1)، ثم تنبيه واحد بالفائز ونقاطهما');
+  await specNoLastLine(r, { 1: 3, 2: 1 }, 'فاز باسل (3 – 1)');
+  await specNoLastLine(r, { 1: 1, 2: 3 }, 'فاز خصم (3 – 1)');
+  await specNoLastLine(r, { 1: 2, 2: 2 }, 'تعادل (2 – 2)');
+  await specNoLastLine(r, undefined, 'انتهت المباراة');
+  await specNoLastLine(r, { 1: 3, 2: 1 }, '', true);
   return r;
 }
 

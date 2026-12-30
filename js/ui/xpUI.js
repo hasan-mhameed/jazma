@@ -1,9 +1,9 @@
 // 📄 ui/xpUI.js
 // شريط XP في user-bar + popup ترقية المستوى
 
-import { getXP, getLevelFromXP, LEVELS, XP_RULES } from "../xp.js?v=1798465083";
-import { getCurrentUser } from "../auth.js?v=1798465083";
-import { esc } from "./safeText.js?v=1798465083";
+import { getXP, getLevelFromXP, LEVELS, XP_RULES } from "../xp.js?v=1798586826";
+import { getCurrentUser } from "../auth.js?v=1798586826";
+import { esc } from "./safeText.js?v=1798586826";
 
 // ── تحديث شريط XP ─────────────────────────────────────────────────
 export async function refreshXPBar() {
@@ -117,6 +117,6 @@ function renderXPGuide(container) {
     </div>`;
   container.querySelector('#xpg-rules-btn')?.addEventListener('click', () => {
     document.getElementById('xp-guide-modal')?.classList.add('hidden');
-    import('./guideUI.js?v=1798465083').then(m => m.openGuide('rules')).catch(() => {});
+    import('./guideUI.js?v=1798586826').then(m => m.openGuide('rules')).catch(() => {});
   });
 }

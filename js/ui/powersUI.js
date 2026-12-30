@@ -1,10 +1,10 @@
 // 📄 ui/powersUI.js
 // شريط المخزون — يعرض قدرات اللاعب الحالي + التفعيل
 
-import { POWERS, getInventory } from "../core/powers.js?v=1798465083";
-import { state } from "../core/state.js?v=1798465083";
-import { getPowerIcon } from "./powerIcons.js?v=1798465083";
-import { esc } from "./safeText.js?v=1798465083";
+import { POWERS, getInventory } from "../core/powers.js?v=1798586826";
+import { state } from "../core/state.js?v=1798586826";
+import { getPowerIcon } from "./powerIcons.js?v=1798586826";
+import { esc } from "./safeText.js?v=1798586826";
 
 let _onActivate = null;
 let _onBuy = null;
@@ -58,8 +58,8 @@ function renderSpectatorInventory(cfg, bar) {
         const p = POWERS[type]; if (!p) return;
         const slot = document.createElement('div');
         slot.className = 'inv-slot filled spectator';   // بلا مستمع نقر إطلاقاً
-        slot.innerHTML = `<span class="inv-icon">${esc(p.icon)}</span>` +
-                         (inv[type] > 1 ? `<span class="inv-count">${esc(inv[type])}</span>` : '');
+        // كما يراها أصحابها (فحصك 2026-12-30: كانت رموزاً نصية بدل رسوم الأدوات، وبلا العدد)
+        slot.innerHTML = `<span class="inv-icon">${getPowerIcon(type, p.icon)}</span><span class="inv-count">${esc(inv[type])}</span>`;
         slot.title = p.name || '';
         slots.appendChild(slot);
       });
@@ -141,7 +141,7 @@ function addGuideButton(bar) {
   btn.textContent = '؟';
   btn.title = 'دليل اللعبة';
   btn.addEventListener('click', () => {
-    import('./guideUI.js?v=1798465083').then(m => m.openGuide());
+    import('./guideUI.js?v=1798586826').then(m => m.openGuide());
   });
   bar.appendChild(btn);
 }

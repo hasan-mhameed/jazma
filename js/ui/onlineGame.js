@@ -1,21 +1,21 @@
 // 📄 ui/onlineGame.js
 // منطق الأونلاين — إنشاء غرفة، انضمام، حركات
-import { audioManager } from "../audio/audioManager.js?v=1798465083";
-import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798465083";
-import { updateScoreboard } from "./scoreboard.js?v=1798465083";
-import { config } from "../config/config.js?v=1798465083";
-import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798465083";
-import { applyOnlineMove, undoLine, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798465083";
-import { applyClockState, stopTurnTimer, wasIdle } from "./turnTimer.js?v=1798465083";
-import { state } from "../core/state.js?v=1798465083";
-import { getCurrentUser } from "../auth.js?v=1798465083";
-import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798465083";
-import { endGame, recordForfeit, recordElimination, playedNow } from "./gameEnd.js?v=1798465083";
-import { renderTurnText } from "./turnManager.js?v=1798465083";
-import { esc } from "./safeText.js?v=1798465083";
-import { refreshInventory } from "./powersUI.js?v=1798465083";
-import { createJudge, isInnocent } from "../core/replay.js?v=1798465083";
-import { getElementMap } from "../core/specialSquares.js?v=1798465083";
+import { audioManager } from "../audio/audioManager.js?v=1798586826";
+import { setMyPresence, presenceNote, presenceCode } from "../presence.js?v=1798586826";
+import { updateScoreboard } from "./scoreboard.js?v=1798586826";
+import { config } from "../config/config.js?v=1798586826";
+import { onlineManager, matchHint, listLiveMatches, getLiveEntry, liveMatchState, readMyFriends, readPresenceOnce, LIVE_LIMIT } from "../firebase.js?v=1798586826";
+import { applyOnlineMove, undoLine, skipInactiveTurn, waitForRender, boardReady, replayPower } from "./boardRenderer.js?v=1798586826";
+import { applyClockState, stopTurnTimer, wasIdle } from "./turnTimer.js?v=1798586826";
+import { state } from "../core/state.js?v=1798586826";
+import { getCurrentUser } from "../auth.js?v=1798586826";
+import { normalizeRoomCode, isJoinableRoomCode, formatRoomCode } from "../core/roomCode.js?v=1798586826";
+import { endGame, recordForfeit, recordElimination, playedNow } from "./gameEnd.js?v=1798586826";
+import { renderTurnText } from "./turnManager.js?v=1798586826";
+import { esc } from "./safeText.js?v=1798586826";
+import { refreshInventory } from "./powersUI.js?v=1798586826";
+import { createJudge, isInnocent } from "../core/replay.js?v=1798586826";
+import { getElementMap } from "../core/specialSquares.js?v=1798586826";
 
 export function initOnlineGame({ onGameStart, gameSetupApi, onDormant = null,
                                  // 2ب: "بدأت — تشاهدها؟" (المحاكي يمرّر جوابه)
@@ -2179,6 +2179,8 @@ export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {
       }
       showAlert("#60a5fa", msg, "🏠 العودة للقائمة");
     };
+    const watchedCode = onlineManager.roomCode;
+    const watching = () => config.spectator && !config._spectatorEnded && onlineManager.roomCode === watchedCode;
     // الثنائي: مغادرة أحد اللاعبين تُعلَن عبر status=finished (بلا هوية)
     // فنستنتج المغادر بالاسم من لقطة الغرفة (من بقي مقابل من كان)
     onlineManager.onOpponentLeft(async () => {
@@ -2189,8 +2191,15 @@ export async function launchSpectator(code, onlineTurnInd, onGameStart, opts = {
         const names = config.onlinePlayerNames || {};
         // 3.6أ: من النتيجة الواحدة (الخاسر وسببها) — وقبلها: leftBy (انسحب بالزر) أو droppedN (انقطع — v35.6)
         const res = room && room.result && typeof room.result === 'object' ? room.result : null;
-        // (مراجعة v39.1 V2) نافذة النتيجة تُنتظر فقط إن اكتملت لوحته (وصلت آخر حركة أثناء قراءة الغرفة) — وإلا لن تظهر: التنبيه فوراً
-        if (res && res.reason === 'natural') { endSpectating("👁️ انتهت المباراة", { resultWindow: !!state.gameFinished }); return; }
+        // v42.1 (فحصك 2026-12-30): السجل خارج الغرفة، فخبر النهاية قد يسبق آخر خط — كان التنبيه يظهر بلا فائز ويُمنع الخط بعده.
+        // ننتظر آخر خط (ومعه نافذة النتيجة)؛ لم يصل: التنبيه بالفائز ونقاطه من النتيجة
+        if (res && res.reason === 'natural') {
+          const until = Date.now() + LAST_LINE_MS;
+          while (!state.gameFinished && watching() && Date.now() < until) await new Promise(r => setTimeout(r, 100));
+          if (!watching()) return;   // خرج أو انتقل أثناء الانتظار
+          endSpectating(naturalEndText(res.scores, names), { resultWindow: !!state.gameFinished });
+          return;
+        }
         const outNum = (res && typeof res.loser === 'number') ? res.loser
                      : (room && typeof room.leftBy === 'number') ? room.leftBy
                      : (room && room.dropped1 === true) ? 1
@@ -2887,6 +2896,14 @@ export function updateOnlineTurnIndicator(el) {
 }
 
 // v39.1: نافذة النتيجة ظاهرة (أو تظهر خلال 4 ثوانٍ — endGame ينتظر الشبكة قبل عرضها)؟
+const LAST_LINE_MS = 4000;   // كم ينتظر المشاهد آخر خط بعد خبر النهاية
+// نهاية طبيعية لم يصل آخر خطها: من فاز ونقاطهما
+function naturalEndText(scores, names) {
+  const a = Number(scores && scores[1]), b = Number(scores && scores[2]);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return "👁️ انتهت المباراة";
+  if (a === b) return `🤝 تعادل (${a} – ${b})`;
+  return `🏆 فاز ${(names && names[a > b ? 1 : 2]) || "اللاعب " + (a > b ? 1 : 2)} (${Math.max(a, b)} – ${Math.min(a, b)})`;
+}
 async function resultWindowShown(ms = 4000) {
   const shown = () => { const w = document.getElementById("winner-screen"); return !!w && !w.classList.contains("hidden"); };
   const until = Date.now() + ms;   // بالوقت لا بعدد النبضات: تبويب في الخلفية يبطّئ المؤقّتات (مراجعة v39.1 V2)

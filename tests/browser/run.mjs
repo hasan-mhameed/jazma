@@ -771,6 +771,51 @@ scenario('online-duo-spectator-natural-end', async () => {
   } finally { if (C) await C.close(); await W.close(); }
 });
 
+// v42.1 (فحصك 2026-12-30): السجل خارج الغرفة (3.8أ)، فخبر "انتهت" قد يسبق آخر خط — عند المشاهد كانت تظهر "انتهت المباراة" بلا فائز
+scenario('online-duo-end-before-last-line', async () => {
+  const r = suite('v42.1 متصفح: خبر النهاية يصل قبل آخر خط — المشاهد والخصم يريان نافذة النتيجة بالفائز وحدها، واللوحة كاملة');
+  const W = await duoPages(browser);
+  const { pa, pb, room, code, rtdb } = W;
+  let C = null; const send0 = rtdb.send;
+  try {
+    C = await makeContext(browser, { uid: 'userC', shared: rtdb });
+    const pc = await C.context.newPage();
+    await guestLogin(pc, C.log);
+    await pc.evaluate(() => [...document.querySelectorAll('#mode-cards .mode-card')].find(c => c.textContent.includes('أونلاين'))?.click());
+    await pc.waitForSelector('#room-code-input', { state: 'visible', timeout: 8000 });
+    pc.once('dialog', d => d.accept().catch(() => {}));
+    await pc.fill('#player-name-input', 'كريم'); await pc.fill('#room-code-input', code); await pc.click('#join-room-btn');
+    await pc.waitForSelector('canvas', { state: 'visible', timeout: 15000 });
+    await sleep(2000);
+    // أداة يشتريها صاحب الدور ولا يستعملها: تُكشف للمشاهد في النهاية بشكلها عند صاحبها
+    const X = Number(room().clock.currentPlayer), px = X === 1 ? pa : pb;
+    rtdb.root.users[X === 1 ? 'userA' : 'userB'].coins = 40; rtdb.notify?.();
+    await px.evaluate(() => document.querySelectorAll('#inventory-bar .shop-btn')[1]?.click()); await sleep(900);
+    const slot = (p, sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)].map(e => e.innerHTML.replace(/\s+/g, ' ')).join('|'), sel);
+    const mine = await slot(px, '#inventory-bar .inv-slot.filled');
+    // قيود السجل تصل بعد أخبار الغرفة بـ600ms (قناتان: لا ترتيب مضموناً بينهما)
+    rtdb.send = function (conn, msg, ms) { const b = msg && msg.d && msg.d.a === 'd' && msg.d.b; return send0.call(this, conn, msg, b && /^\/log\//.test(b.p) ? 600 : ms); };
+    let ok = true;
+    for (let i = 0; i < LINES3.length && room().status === 'playing' && ok; i++) { ok = await playOne(room, { 1: pa, 2: pb }); await sleep(800); }
+    r.ok(room().status === 'finished' && room().result?.reason === 'natural', `انتهت طبيعياً: ${JSON.stringify({ st: room().status, res: room().result })}`);
+    await sleep(6000);
+    const total = LINES3.length;
+    const look = (p) => p.evaluate(async () => { const v = new URL(document.querySelector('script[type=module]').src).searchParams.get('v'); const { state } = await import('/jazma/js/core/state.js?v=' + v);
+      return { alerts: [...document.querySelectorAll('.end-alert')].map(e => e.textContent.slice(0, 80)), win: !document.getElementById('winner-screen')?.classList.contains('hidden'),
+        msg: document.getElementById('winner-message')?.textContent || '', lines: state.lines.size ?? state.lines.length }; });
+    const seen = await slot(pc, '#inventory-bar .inv-slot.spectator');
+    const own = [await slot(pa, '#inventory-bar .inv-slot.filled'), await slot(pb, '#inventory-bar .inv-slot.filled')].filter(Boolean).join('|');
+    r.ok(/<svg/.test(mine) && seen.split('|').includes(mine) && seen === own, `أدوات اللاعبين عند المشاهد بالرسم والعدد نفسهما (${own.length} ≟ ${seen.length})`);
+    if (process.env.JAZAM_SHOTS) for (const [n, p] of [['spec', pc], ['p', px]]) { await p.evaluate(() => { const w = document.getElementById('winner-screen'); w.style.visibility = 'hidden'; document.querySelector('#inventory-bar').scrollIntoView(); }); await sleep(200); await (await p.$('#inventory-bar')).screenshot({ path: process.env.JAZAM_SHOTS + '/bar-' + n + '.png' }); await p.evaluate(() => { document.getElementById('winner-screen').style.visibility = ''; }); }
+    if (process.env.JAZAM_SHOTS) await shot(pc, 'spectator-end.png');
+    for (const [n, p] of [['المشاهد', pc], ['اللاعب 1', pa], ['اللاعب 2', pb]]) {
+      const s = await look(p);
+      r.ok(s.win && s.alerts.length === 0 && /فاز|فزت|تعادل|خسرت/.test(s.msg) && s.lines === total, `${n}: نافذة النتيجة وحدها واللوحة كاملة ${JSON.stringify(s)}`);
+    }
+    await settleNoViolations(r, pc, C.log, 'كريم (المشاهد)');
+  } finally { rtdb.send = send0; if (C) await C.close(); await W.close(); }
+});
+
 scenario('online-duo-timeout', async () => {
   const r = suite('3.6أ متصفح: نفد بنك صاحب الدور — main.js يطلب "نفد الوقت" من الخادم فتُكتب النتيجة وتظهر عند الصفحتين');
   const W = await duoPages(browser);

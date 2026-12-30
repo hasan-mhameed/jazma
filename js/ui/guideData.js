@@ -3,13 +3,13 @@
 // يُعرض من زر ؟ جنب المخزون، ومن نافذة "كيف تكسب XP؟"
 // ⚠️ أي قاعدة جديدة في اللعبة يراها اللاعب تُكتب هنا (قرارك 2026-12-26)، وأرقامها من ثوابت الكود نفسها فلا تختلف عنه
 
-import { FISH_SVG, GEM_SVG, TIME_EXTEND_SVG, TIME_REDUCE_SVG } from "./powerIcons.js?v=1798465083";
+import { FISH_SVG, GEM_SVG, TIME_EXTEND_SVG, TIME_REDUCE_SVG } from "./powerIcons.js?v=1798586826";
 
-import { TIME_BANKS, IDLE_SECONDS, IDLE_WARN_SECONDS } from "./turnTimer.js?v=1798465083";
-import { GRACE_MS, BUDGET_MS } from "../core/presenceRules.js?v=1798465083";
-import { XP_RULES } from "../xp.js?v=1798465083";
-import { POWERS, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798465083";
-import { GEM_COINS } from "../core/wallet.js?v=1798465083";
+import { TIME_BANKS, IDLE_SECONDS, IDLE_WARN_SECONDS } from "./turnTimer.js?v=1798586826";
+import { GRACE_MS, BUDGET_MS } from "../core/presenceRules.js?v=1798586826";
+import { XP_RULES } from "../xp.js?v=1798586826";
+import { POWERS, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798586826";
+import { GEM_COINS } from "../core/wallet.js?v=1798586826";
 
 const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const banks = Object.entries(TIME_BANKS).map(([n, s]) => `${n}×${n}: ${mmss(s)}`).join("، ");

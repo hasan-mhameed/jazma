@@ -1,20 +1,20 @@
 // 📄 boardRenderer.js — v18.0 (Living Board — clean architecture)
 // طبقات منظمة + ticker مركزي + نظام جاهز للعناصر الخاصة
 
-import { state }                              from "../core/state.js?v=1798465083";
-import { makeKey }                            from "../utils.js?v=1798465083";
-import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1798465083";
-import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1798465083";
-import { endGame }                            from "./gameEnd.js?v=1798465083";
-import { audioManager }                       from "../audio/audioManager.js?v=1798465083";
-import { checkSquaresAround }                 from "../core/logic.js?v=1798465083";
-import { onlineManager }                      from "../firebase.js?v=1798465083";
-import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1798465083";
-import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798465083";
-import { refreshInventory } from "./powersUI.js?v=1798465083";
-import { maybeShowTutorial } from "./powerTutorial.js?v=1798465083";
-import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank, noteMyAct, outOfTime } from "./turnTimer.js?v=1798465083";
-import { resetMatchCoins, addMatchCoins, GEM_COINS } from "../core/wallet.js?v=1798465083";
+import { state }                              from "../core/state.js?v=1798586826";
+import { makeKey }                            from "../utils.js?v=1798586826";
+import { renderScoreboard, updateScoreboard } from "./scoreboard.js?v=1798586826";
+import { updateTurn, updateTurnUI }           from "./turnManager.js?v=1798586826";
+import { endGame }                            from "./gameEnd.js?v=1798586826";
+import { audioManager }                       from "../audio/audioManager.js?v=1798586826";
+import { checkSquaresAround }                 from "../core/logic.js?v=1798586826";
+import { onlineManager }                      from "../firebase.js?v=1798586826";
+import { generateSpecialSquares, getElementAt, ELEMENTS, setElementMap, getElementMap } from "../core/specialSquares.js?v=1798586826";
+import { resetPowers, addPower, getEffect, clearEffect, consumePower, setEffect, hasPower, TIME_TOOL_SECONDS } from "../core/powers.js?v=1798586826";
+import { refreshInventory } from "./powersUI.js?v=1798586826";
+import { maybeShowTutorial } from "./powerTutorial.js?v=1798586826";
+import { isTimerEnabled, startTurnTimer, stopTurnTimer, cutBank, getTimerMode, getBank, setBank, noteMyAct, outOfTime } from "./turnTimer.js?v=1798586826";
+import { resetMatchCoins, addMatchCoins, GEM_COINS } from "../core/wallet.js?v=1798586826";
 
 // ═══════════════════════════════════════════════════════
 //  الحالة العامة
